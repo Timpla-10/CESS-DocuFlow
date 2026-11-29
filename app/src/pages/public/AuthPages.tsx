@@ -668,7 +668,7 @@ export function SignInPage() {
               </Callout>
             )}
 
-            <form onSubmit={submit} noValidate className="space-y-4">
+            <form onSubmit={submit} noValidate className="mt-6 sm:mt-7 space-y-4">
           {/* Field 1: University Gmail Account */}
           <div>
             <div className="mb-1.5 flex items-center justify-between">
