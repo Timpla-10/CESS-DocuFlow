@@ -5,7 +5,6 @@ import {
   ArrowRight,
   Building2,
   CheckCircle2,
-  Clock,
   Download,
   Edit3,
   FilePlus2,
@@ -14,6 +13,7 @@ import {
   FolderOpen,
   FolderPlus,
   GraduationCap,
+  Info,
   School,
   Send,
   Trash2,
@@ -899,87 +899,103 @@ export function AllDocumentsPage() {
           <Card className="overflow-hidden border-brand-200 bg-gradient-to-b from-brand-50/60 to-white">
             <div className="p-6">
               <div className="flex flex-wrap items-start justify-between gap-4">
-                <div className="max-w-2xl">
-                  <div className="flex items-center gap-2.5">
-                    <div className="flex size-11 items-center justify-center rounded-xl bg-brand-600 text-white shadow-xs">
-                      <Folder className="size-6" />
-                    </div>
-                    <div>
+                <div className="flex items-center gap-2.5">
+                  <div className="flex size-11 items-center justify-center rounded-xl bg-brand-600 text-white shadow-xs">
+                    <Folder className="size-6" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
                       <span className="text-2xs font-bold uppercase tracking-wider text-brand-700">
                         {unitTab} Records Folder
                       </span>
-                      <h2 className="text-xl font-extrabold text-brand-950 sm:text-2xl">
-                        {selectedFolderType.name}
-                      </h2>
+                      <Tooltip
+                        content={
+                          <div className="space-y-1.5 p-1 text-left text-xs max-w-xs">
+                            <div className="font-bold text-white border-b border-white/20 pb-1">
+                              {selectedFolderType.name} Details
+                            </div>
+                            <div>
+                              <span className="font-semibold text-brand-200">Turnaround:</span>{' '}
+                              <span>
+                                {selectedFolderType.processingDays[0]}–{selectedFolderType.processingDays[1]} working days
+                              </span>
+                            </div>
+                            <div>
+                              <span className="font-semibold text-brand-200">Routing Workflow:</span>{' '}
+                              <span>
+                                Secretary →{' '}
+                                {(unitTab === 'IDS'
+                                  ? (selectedFolderType.idsRoute && selectedFolderType.idsRoute.length > 0
+                                      ? selectedFolderType.idsRoute
+                                      : ['chairperson', 'ids_principal', 'dean'])
+                                  : (selectedFolderType.cessRoute && selectedFolderType.cessRoute.length > 0
+                                      ? selectedFolderType.cessRoute
+                                      : ['chairperson', 'dean'])
+                                )
+                                  .map((r) => OFFICE_LABEL[r as keyof typeof OFFICE_LABEL] || r)
+                                  .join(' → ')}{' '}
+                                → Release
+                              </span>
+                            </div>
+                            <div>
+                              <span className="font-semibold text-brand-200">Official Template:</span>{' '}
+                              <span>{selectedFolderType.templateName || 'No template uploaded'}</span>
+                            </div>
+                          </div>
+                        }
+                        placement="bottom"
+                      >
+                        <button
+                          type="button"
+                          className="inline-flex items-center gap-1 rounded-full bg-brand-100/90 px-2 py-0.5 text-2xs font-semibold text-brand-800 hover:bg-brand-200 transition-colors"
+                        >
+                          <Info className="size-3 text-brand-600" />
+                          <span>Routing & Specs Info</span>
+                        </button>
+                      </Tooltip>
                     </div>
-                  </div>
-
-                  <p className="mt-3 text-sm leading-relaxed text-ink-700">
-                    {selectedFolderType.summary}
-                  </p>
-
-                  <div className="mt-4 flex flex-wrap items-center gap-3 text-xs text-ink-600">
-                    <span className="inline-flex items-center gap-1 rounded-md bg-white px-2.5 py-1 font-semibold text-ink-800 ring-1 ring-ink-200">
-                      <Clock className="size-3.5 text-brand-600" />
-                      Turnaround: {selectedFolderType.processingDays[0]}–{selectedFolderType.processingDays[1]} working days
-                    </span>
-                    <span className="inline-flex items-center gap-1 rounded-md bg-white px-2.5 py-1 text-ink-700 ring-1 ring-ink-200">
-                      Routing:{' '}
-                      <strong className="font-semibold text-ink-900">
-                        Secretary →{' '}
-                        {(unitTab === 'IDS'
-                          ? (selectedFolderType.idsRoute && selectedFolderType.idsRoute.length > 0
-                              ? selectedFolderType.idsRoute
-                              : ['chairperson', 'ids_principal', 'dean'])
-                          : (selectedFolderType.cessRoute && selectedFolderType.cessRoute.length > 0
-                              ? selectedFolderType.cessRoute
-                              : ['chairperson', 'dean'])
-                        )
-                          .map((r) => OFFICE_LABEL[r as keyof typeof OFFICE_LABEL] || r)
-                          .join(' → ')}{' '}
-                        → Release
-                      </strong>
-                    </span>
-                    <span className="inline-flex items-center gap-1 rounded-md bg-white px-2.5 py-1 text-ink-700 ring-1 ring-ink-200">
-                      <Files className="size-3.5 text-brand-600" />
-                      Official Template:{' '}
-                      <strong className="font-semibold text-ink-900">
-                        {selectedFolderType.templateName || 'No template uploaded'}
-                      </strong>
-                    </span>
+                    <h2 className="text-xl font-extrabold text-brand-950 sm:text-2xl">
+                      {selectedFolderType.name}
+                    </h2>
                   </div>
                 </div>
+              </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    variant="secondary"
-                    icon={Download}
-                    onClick={() => handleDownloadTemplate(selectedFolderType)}
-                    disabled={!selectedFolderType.templateUrl}
-                  >
-                    Download Template
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    icon={UploadCloud}
-                    onClick={() => templateInputRef.current?.click()}
-                  >
-                    Upload / Replace Template
-                  </Button>
-                  <input
-                    type="file"
-                    ref={templateInputRef}
-                    className="hidden"
-                    accept=".pdf,.doc,.docx,.xlsx,.xls"
-                    onChange={(e) => handleUploadTemplate(e, selectedFolderType)}
-                  />
-                  <Button
-                    onClick={() => handleOpenWalkIn(selectedFolderType.id)}
-                    icon={FilePlus2}
-                  >
-                    Encode Walk-In for this Type
-                  </Button>
-                </div>
+              {/* Short Description */}
+              <p className="mt-3 text-sm leading-relaxed text-ink-700 max-w-3xl">
+                {selectedFolderType.summary}
+              </p>
+
+              {/* Action Buttons: Moved below the description */}
+              <div className="mt-5 flex flex-wrap items-center gap-2.5 border-t border-brand-100/60 pt-4">
+                <Button
+                  variant="secondary"
+                  icon={Download}
+                  onClick={() => handleDownloadTemplate(selectedFolderType)}
+                  disabled={!selectedFolderType.templateUrl}
+                >
+                  Download Template
+                </Button>
+                <Button
+                  variant="secondary"
+                  icon={UploadCloud}
+                  onClick={() => templateInputRef.current?.click()}
+                >
+                  Upload / Replace Template
+                </Button>
+                <input
+                  type="file"
+                  ref={templateInputRef}
+                  className="hidden"
+                  accept=".pdf,.doc,.docx,.xlsx,.xls"
+                  onChange={(e) => handleUploadTemplate(e, selectedFolderType)}
+                />
+                <Button
+                  onClick={() => handleOpenWalkIn(selectedFolderType.id)}
+                  icon={FilePlus2}
+                >
+                  Encode Walk-In for this Type
+                </Button>
               </div>
             </div>
           </Card>
@@ -1290,17 +1306,9 @@ export function AllDocumentsPage() {
                             >
                               {t.name}
                             </h3>
-                            <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-ink-600">
+                            <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-ink-600">
                               {t.summary}
                             </p>
-                          </div>
-
-                          <div className="mt-4 flex items-center gap-2 text-2xs text-ink-500">
-                            <Clock className="size-3.5 text-brand-600" />
-                            <span>
-                              Turnaround: {t.processingDays[0]}–{t.processingDays[1]} working days ·{' '}
-                              {unitTab} Origin
-                            </span>
                           </div>
                         </div>
 
