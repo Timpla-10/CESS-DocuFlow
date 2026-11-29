@@ -2,7 +2,6 @@ import {
   Archive,
   BarChart3,
   BookOpen,
-  Building2,
   ClipboardCheck,
   ClipboardList,
   FileSpreadsheet,
@@ -72,7 +71,6 @@ const syllabiNav: NavItem = { to: '/app/syllabi', label: 'Course Syllabi', icon:
 const tosNav: NavItem = { to: '/app/tos', label: 'Table of Specifications', icon: FileSpreadsheet }
 const classRecords: NavItem = { to: '/app/class-records', label: 'Faculty Class Records', icon: ClipboardList }
 const facultyProfile: NavItem = { to: '/app/faculty-profile', label: 'My Faculty Profile', icon: UserRound }
-const profileOverview: NavItem = { to: '/app/faculty-profiles', label: 'Faculty Profile Overview', icon: Users }
 const serviceFeedback: NavItem = { to: '/app/service-feedback', label: 'Service Feedback', icon: MessageSquare }
 const feedbackResults: NavItem = { to: '/app/feedback-results', label: 'Service Feedback Results', icon: BarChart3 }
 const notices: NavItem = {
@@ -162,23 +160,19 @@ export function navFor(role: Role): NavSection[] {
             consultations,
             { to: '/app/requirements-check', label: 'Check Requirements', icon: ClipboardCheck, count: (db) => secretaryQueues(db).toCheck.length, countTone: 'warning' },
             { to: '/app/release', label: 'Ready to Release', icon: PackageCheck, count: (db) => { const q = secretaryQueues(db); return q.toProcess.length + q.ready.length }, countTone: 'brand' },
-            { to: '/app/external-offices', label: 'External Offices', icon: Building2, count: (db) => secretaryQueues(db).external.length, countTone: 'warning' },
           ],
         },
         {
           heading: 'Records',
           items: [
             { to: '/app/documents', label: 'All Documents', icon: Files },
-            syllabiNav,
-            tosNav,
-            classRecords,
             { to: '/app/archive', label: 'Archive', icon: Archive },
             { to: '/app/email-log', label: 'Email Log', icon: Mail },
           ],
         },
         {
           heading: 'College information',
-          items: [notices, directory, profileOverview, feedbackResults],
+          items: [notices, directory, feedbackResults],
         },
         {
           heading: 'Administration',
@@ -215,7 +209,7 @@ export function navFor(role: Role): NavSection[] {
         },
         {
           heading: 'College information',
-          items: [notices, syllabiNav, tosNav, classRecords, directory, profileOverview, feedbackResults],
+          items: [notices, syllabiNav, tosNav, classRecords, directory, feedbackResults],
         },
       ]
     case 'dean':
@@ -239,7 +233,7 @@ export function navFor(role: Role): NavSection[] {
         },
         {
           heading: 'College information',
-          items: [notices, syllabiNav, tosNav, classRecords, directory, profileOverview, feedbackResults],
+          items: [notices, syllabiNav, tosNav, classRecords, directory, feedbackResults],
         },
       ]
     case 'chairperson':
