@@ -29,10 +29,11 @@ const DocumentController = {
    */
   async createDocumentType(req, res, next) {
     try {
-      const created = await DocumentTypeModel.createDocumentType(req.body);
+      const created = await DocumentTypeModel.createDocumentType(req.body, { actor: req.user });
       res.status(201).json({
         message: 'Document type created successfully.',
         documentType: created,
+        folder: DocumentTypeModel.toFolderRecord(created, req.user),
       });
     } catch (err) {
       next(err);
@@ -197,6 +198,106 @@ const DocumentController = {
       res.json({
         message: 'Requirement successfully removed.',
         requirement: deleted,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * GET /api/documents/folders or GET /api/folders
+   * PB WANMILYON: List document folders backed by the canonical document_type catalog
+   */
+  async listFolders(req, res, next) {
+    try {
+      const includeInactive = req.query.includeInactive === 'true' || req.query.all === 'true';
+      const folders = await DocumentTypeModel.listFolders(req.user, {
+        includeInactive,
+        origin: req.query.origin,
+        audience: req.query.audience,
+        category: req.query.category,
+      });
+      res.json({
+        role: req.user.role,
+        origin: req.user.origin,
+        roleLabel: req.user.roleLabel,
+        count: folders.length,
+        folders,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * GET /api/documents/folders/:id or GET /api/folders/:id
+   * PB WANMILYON: Retrieve a single folder and its synchronized document type record
+   */
+  async getFolder(req, res, next) {
+    try {
+      const result = await DocumentTypeModel.getFolderById(req.params.id);
+      if (!result) {
+        return res.status(404).json({ error: 'Document folder not found.' });
+      }
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * POST /api/documents/folders or POST /api/folders
+   * PB WANMILYON: College Secretary creates a folder that immediately appears in requester Document Type choices
+   */
+  async createFolder(req, res, next) {
+    try {
+      const { folder, documentType } = await DocumentTypeModel.createFolder(req.body, req.user);
+      res.status(201).json({
+        message: 'Document folder created and added to available document types.',
+        folder,
+        documentType,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * PUT /api/documents/folders/:id or PUT /api/folders/:id
+   * PB WANMILYON: College Secretary updates/renames a folder and immediately syncs Document Type choices
+   */
+  async updateFolder(req, res, next) {
+    try {
+      const result = await DocumentTypeModel.updateFolder(req.params.id, req.body, req.user);
+      if (!result) {
+        return res.status(404).json({ error: 'Document folder not found.' });
+      }
+      res.json({
+        message: 'Document folder updated successfully.',
+        folder: result.folder,
+        documentType: result.documentType,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * DELETE /api/documents/folders/:id or DELETE /api/folders/:id
+   * PB WANMILYON: College Secretary soft-deactivates a folder, hiding it from new request choices
+   * while keeping existing submitted documents intact
+   */
+  async deleteFolder(req, res, next) {
+    try {
+      const result = await DocumentTypeModel.deleteFolder(req.params.id, req.user);
+      if (!result) {
+        return res.status(404).json({ error: 'Document folder not found.' });
+      }
+      res.json({
+        message: 'Document folder deactivated and removed from active request choices. Existing requests remain intact.',
+        deleted: true,
+        folder: result.folder,
+        documentType: result.documentType,
       });
     } catch (err) {
       next(err);

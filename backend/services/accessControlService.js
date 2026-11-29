@@ -762,11 +762,11 @@ const AccessControlService = {
     }
 
     const origin = user.origin || input.origin || 'CESS';
-    let docTypeId = input.docTypeId;
+    let docTypeId = input.docTypeId ?? input.doc_type_id ?? input.folderId ?? input.folder_id;
 
     if (!docTypeId && input.typeId) {
       const resolved = await DocumentTypeModel.findById(input.typeId);
-      if (resolved && resolved.audience === user.role) {
+      if (resolved && (resolved.audience === user.role || resolved.audience === 'all')) {
         docTypeId = resolved.doc_type_id;
       }
     }

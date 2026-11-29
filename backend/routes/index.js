@@ -32,6 +32,13 @@ router.post('/document-types/:id/requirements', verifyUser, requireAction('manag
 router.put('/document-types/:id/requirements/:formId', verifyUser, requireAction('manage_requirements'), DocumentController.updateDocumentTypeRequirement);
 router.delete('/document-types/:id/requirements/:formId', verifyUser, requireAction('manage_requirements'), DocumentController.deleteDocumentTypeRequirement);
 
+// PB WANMILYON: Alias /api/folders synchronized with /api/documents/folders and /api/document-types
+router.get('/folders', verifyUser, DocumentController.listFolders);
+router.post('/folders', verifyUser, requireAction('manage_requirements'), DocumentController.createFolder);
+router.get('/folders/:id', verifyUser, DocumentController.getFolder);
+router.put('/folders/:id', verifyUser, requireAction('manage_requirements'), DocumentController.updateFolder);
+router.delete('/folders/:id', verifyUser, requireAction('manage_requirements'), DocumentController.deleteFolder);
+
 router.use('/auth', authRoutes);
 router.use('/documents', documentRoutes);
 router.use('/workflow/routes', workflowRouteRoutes);

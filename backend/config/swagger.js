@@ -198,6 +198,42 @@ Mindanao State University at Naawan
           },
         },
       },
+      DocumentFolderRequest: {
+        type: 'object',
+        required: ['name'],
+        properties: {
+          name: { type: 'string', example: 'Research Ethics Endorsement' },
+          description: { type: 'string', example: 'Endorsement requests for CESS research ethics review.' },
+          summary: { type: 'string', example: 'Endorsement requests for CESS research ethics review.' },
+          category: {
+            type: 'string',
+            enum: ['academic', 'administrative', 'accreditation', 'financial', 'general'],
+            example: 'academic',
+          },
+          purpose: { type: 'string', example: 'Track faculty and student ethics endorsement filings.' },
+          origin: { type: 'string', enum: ['CESS', 'IDS'], example: 'CESS' },
+          audience: {
+            type: 'string',
+            enum: ['student', 'faculty', 'all', 'both'],
+            example: 'all',
+            description: "Target requester audience ('both' is normalized to 'all'; defaults to 'all' for folders).",
+          },
+          standard_processing_days: { type: 'integer', example: 3 },
+          template_url: { type: 'string', example: '/templates/Ethics_Endorsement_Form.pdf' },
+          requirements: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                form_name: { type: 'string', example: 'Ethics Review Form' },
+                is_required: { type: 'boolean', example: true },
+                source_office: { type: 'string', example: 'College Secretary' },
+                template_url: { type: 'string', nullable: true, example: null },
+              },
+            },
+          },
+        },
+      },
       WorkflowRouteUpdateRequest: {
         type: 'object',
         required: ['sequence'],
@@ -966,6 +1002,79 @@ Mindanao State University at Naawan
         },
         responses: {
           200: { description: 'Template replaced successfully' },
+        },
+      },
+    },
+
+    // --- DOCUMENT FOLDERS SYNCHRONIZED WITH DOCUMENT TYPES (PB WANMILYON) ---
+    '/api/documents/folders': {
+      get: {
+        summary: 'List document folders synchronized with the document_type catalog (Alias: /api/folders)',
+        tags: ['Document Types'],
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'origin', in: 'query', required: false, schema: { type: 'string', enum: ['CESS', 'IDS'] } },
+          { name: 'audience', in: 'query', required: false, schema: { type: 'string', enum: ['student', 'faculty', 'all'] } },
+          { name: 'category', in: 'query', required: false, schema: { type: 'string' } },
+          { name: 'includeInactive', in: 'query', required: false, schema: { type: 'boolean' } },
+        ],
+        responses: {
+          200: { description: 'Array of document folders synced with selectable Document Types' },
+        },
+      },
+      post: {
+        summary: 'Create a folder and immediately expose it in requester Document Type choices (Secretary only - Alias: /api/folders)',
+        tags: ['Document Types'],
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/DocumentFolderRequest' } } },
+        },
+        responses: {
+          201: { description: 'Folder created and added to GET /api/document-types choices' },
+          400: { description: 'Validation error (missing name, invalid origin/audience/processing days)' },
+          403: { description: 'Forbidden: Only College Secretary can create folders' },
+          409: { description: 'Conflict: Active folder/document type with the same name already exists for this origin' },
+        },
+      },
+    },
+    '/api/documents/folders/{id}': {
+      get: {
+        summary: 'Retrieve a single document folder and its synced Document Type record (Alias: /api/folders/{id})',
+        tags: ['Document Types'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: {
+          200: { description: 'Folder and documentType details' },
+          404: { description: 'Folder not found' },
+        },
+      },
+      put: {
+        summary: 'Update or rename a folder and sync Document Type choices (Secretary only - Alias: /api/folders/{id})',
+        tags: ['Document Types'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/DocumentFolderRequest' } } },
+        },
+        responses: {
+          200: { description: 'Folder and Document Type updated' },
+          400: { description: 'Validation error' },
+          403: { description: 'Forbidden: Only College Secretary can update folders' },
+          404: { description: 'Folder not found' },
+          409: { description: 'Conflict: Duplicate active folder/document type name' },
+        },
+      },
+      delete: {
+        summary: 'Soft-deactivate a folder, removing it from requester Document Type choices while preserving existing requests (Secretary only - Alias: /api/folders/{id})',
+        tags: ['Document Types'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: {
+          200: { description: 'Folder deactivated (is_active: false)' },
+          403: { description: 'Forbidden: Only College Secretary can deactivate folders' },
+          404: { description: 'Folder not found' },
         },
       },
     },

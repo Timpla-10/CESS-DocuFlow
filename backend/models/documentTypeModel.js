@@ -4,7 +4,7 @@ const { ROLES } = require('../utils/roles');
 /**
  * Standard description / summary metadata for document types
  */
-const TYPE_DESCRIPTIONS = {
+const DEFAULT_TYPE_DESCRIPTIONS = {
   1: 'Official completion form for removing an Incomplete (INC) academic grade within the prescribed 1-year residency.',
   2: 'Petition for change of matriculation, dropping an enrolled class, or adding an authorized subject section.',
   3: 'Official clearance and diploma application for graduating undergraduate students.',
@@ -13,11 +13,26 @@ const TYPE_DESCRIPTIONS = {
   6: 'Comprehensive institutional clearance checklist for Integrated Developmental School students.',
 };
 
+const TYPE_DESCRIPTIONS = { ...DEFAULT_TYPE_DESCRIPTIONS };
+
 /**
- * In-memory runtime stores for custom audiences and template URLs
+ * In-memory runtime fallback stores for custom folder/type metadata
+ * Used seamlessly when extended columns are not yet migrated in Supabase
  */
 const TYPE_AUDIENCES = {};
 const TYPE_TEMPLATES = {};
+const TYPE_CATEGORIES = {};
+const TYPE_PURPOSES = {};
+const TYPE_UPDATED_AT = {};
+const TYPE_CREATED_BY = {};
+
+const STANDARD_FOLDER_CATEGORIES = new Set([
+  'academic',
+  'administrative',
+  'accreditation',
+  'financial',
+  'general',
+]);
 
 /**
  * Standard checklist requirements for document types (REQ-REQT-1,2,7)
@@ -61,6 +76,84 @@ const SLUG_MAP = {
   'clearance': 6,
 };
 
+function createHttpError(message, status = 400) {
+  const err = new Error(message);
+  err.status = status;
+  return err;
+}
+
+function isMissingColumnError(error) {
+  if (!error) return false;
+  const code = String(error.code || '').toUpperCase();
+  const msg = String(error.message || '');
+  return (
+    code === '42703' ||
+    code === 'PGRST204' ||
+    /column .* does not exist/i.test(msg) ||
+    /could not find the .* column/i.test(msg)
+  );
+}
+
+function escapeIlikePattern(value) {
+  return String(value || '').replace(/[\\%_]/g, '\\$&');
+}
+
+function normalizeAudience(value, { strict = true } = {}) {
+  if (value === undefined || value === null || String(value).trim() === '') {
+    return null;
+  }
+  const normalized = String(value).trim().toLowerCase();
+  if (normalized === 'student' || normalized === 'students') return 'student';
+  if (normalized === 'faculty' || normalized === 'teacher' || normalized === 'teachers') return 'faculty';
+  if (
+    normalized === 'all' ||
+    normalized === 'both' ||
+    normalized === 'student_and_faculty' ||
+    normalized === 'students_and_faculty'
+  ) {
+    return 'all';
+  }
+  if (!strict) return null;
+  throw createHttpError(
+    `Invalid audience '${value}'. Allowed values are 'student', 'faculty', or 'all'.`,
+    400
+  );
+}
+
+function normalizeOrigin(value) {
+  if (value === undefined || value === null || String(value).trim() === '') {
+    return 'CESS';
+  }
+  const normalized = String(value).trim().toUpperCase();
+  if (normalized === 'CESS' || normalized === 'IDS') {
+    return normalized;
+  }
+  throw createHttpError(
+    `Invalid origin '${value}'. Allowed values are 'CESS' or 'IDS'.`,
+    400
+  );
+}
+
+function normalizeCategory(value) {
+  if (value === undefined || value === null || String(value).trim() === '') {
+    return 'general';
+  }
+  const trimmed = String(value).trim().slice(0, 50);
+  const lower = trimmed.toLowerCase();
+  return STANDARD_FOLDER_CATEGORIES.has(lower) ? lower : trimmed;
+}
+
+function normalizeProcessingDays(value, fallback = 3) {
+  if (value === undefined || value === null || value === '') {
+    return fallback;
+  }
+  const num = Number(value);
+  if (!Number.isFinite(num) || !Number.isInteger(num) || num <= 0) {
+    throw createHttpError('standard_processing_days must be a positive integer.', 400);
+  }
+  return num;
+}
+
 function getAudienceForType(typeName = '') {
   const lower = typeName.toLowerCase();
   if (
@@ -96,16 +189,30 @@ function normalizeRequirement(f, defaultDocTypeId = null) {
 function normalizeDocType(raw) {
   if (!raw) return null;
   const docTypeId = raw.doc_type_id;
-  const customAudience = TYPE_AUDIENCES[docTypeId];
-  const audience = raw.audience || customAudience || getAudienceForType(raw.type_name);
-  const summary = raw.summary || raw.description || TYPE_DESCRIPTIONS[docTypeId] || `${raw.type_name} document processing.`;
+  const dbAudience = normalizeAudience(raw.audience, { strict: false });
+  const customAudience = normalizeAudience(TYPE_AUDIENCES[docTypeId], { strict: false });
+  const audience = dbAudience || customAudience || getAudienceForType(raw.type_name);
+  const summary =
+    raw.summary ||
+    raw.description ||
+    TYPE_DESCRIPTIONS[docTypeId] ||
+    `${raw.type_name} document processing.`;
+  const category = raw.category || TYPE_CATEGORIES[docTypeId] || 'general';
+  const purpose = raw.purpose !== undefined && raw.purpose !== null
+    ? raw.purpose
+    : (TYPE_PURPOSES[docTypeId] ?? null);
+  const updatedAt = raw.updated_at || TYPE_UPDATED_AT[docTypeId] || raw.created_at || null;
 
   const dbForms = Array.isArray(raw.required_form) && raw.required_form.length > 0 ? raw.required_form : [];
   const rawRequirements = dbForms.length > 0 ? dbForms : DEFAULT_REQUIREMENTS[docTypeId] || [];
   const requirements = rawRequirements.map((f) => normalizeRequirement(f, docTypeId));
 
   const customTemplate = TYPE_TEMPLATES[docTypeId];
-  const primaryTemplate = customTemplate || raw.template_url || (requirements.find((r) => r.template_url)?.template_url) || null;
+  const primaryTemplate =
+    raw.template_url ||
+    customTemplate ||
+    (requirements.find((r) => r.template_url)?.template_url) ||
+    null;
 
   return {
     id: docTypeId,
@@ -114,20 +221,77 @@ function normalizeDocType(raw) {
     type_name: raw.type_name,
     origin: raw.origin,
     audience,
+    target_audience: audience,
+    configured_audience: audience,
+    is_shared_audience: audience === 'all',
     standard_processing_days: raw.standard_processing_days,
     standardProcessingDays: raw.standard_processing_days,
     summary,
     description: summary,
+    category,
+    purpose,
     template_url: primaryTemplate,
     templateUrl: primaryTemplate,
     is_active: raw.is_active ?? true,
+    isSystem: Number(docTypeId) <= 6,
     requirements,
     required_forms: requirements,
     created_at: raw.created_at,
+    updated_at: updatedAt,
+  };
+}
+
+function toFolderRecord(docType, actor = null) {
+  if (!docType) return null;
+  const creator = TYPE_CREATED_BY[docType.id] || actor || null;
+  const configuredAudience = docType.configured_audience || docType.audience;
+  return {
+    id: docType.id,
+    doc_type_id: docType.id,
+    name: docType.name,
+    type_name: docType.type_name,
+    description: docType.description,
+    summary: docType.summary,
+    category: docType.category || 'general',
+    purpose: docType.purpose || null,
+    origin: docType.origin,
+    audience: configuredAudience,
+    target_audience: configuredAudience,
+    is_shared_audience: configuredAudience === 'all',
+    standard_processing_days: docType.standard_processing_days,
+    standardProcessingDays: docType.standardProcessingDays,
+    template_url: docType.template_url,
+    templateUrl: docType.templateUrl,
+    is_active: docType.is_active,
+    isSystem: Boolean(docType.isSystem ?? Number(docType.id) <= 6),
+    requirements: docType.requirements || [],
+    createdBy: creator?.id || null,
+    createdByName: creator?.name || 'College Secretary',
+    createdByRole: creator?.role || ROLES.SECRETARY,
+    created_at: docType.created_at,
+    createdAt: docType.created_at,
+    updated_at: docType.updated_at || docType.created_at,
+    updatedAt: docType.updated_at || docType.created_at,
   };
 }
 
 const DocumentTypeModel = {
+  toFolderRecord,
+
+  /**
+   * Resets runtime fallback caches (intended for isolated unit/mock tests)
+   */
+  _resetRuntimeCaches() {
+    for (const key of Object.keys(TYPE_DESCRIPTIONS)) delete TYPE_DESCRIPTIONS[key];
+    Object.assign(TYPE_DESCRIPTIONS, DEFAULT_TYPE_DESCRIPTIONS);
+    for (const key of Object.keys(TYPE_AUDIENCES)) delete TYPE_AUDIENCES[key];
+    for (const key of Object.keys(TYPE_TEMPLATES)) delete TYPE_TEMPLATES[key];
+    for (const key of Object.keys(TYPE_CATEGORIES)) delete TYPE_CATEGORIES[key];
+    for (const key of Object.keys(TYPE_PURPOSES)) delete TYPE_PURPOSES[key];
+    for (const key of Object.keys(TYPE_UPDATED_AT)) delete TYPE_UPDATED_AT[key];
+    for (const key of Object.keys(TYPE_CREATED_BY)) delete TYPE_CREATED_BY[key];
+  },
+
   /**
    * Fetches all document types with requirements joined
    * Defaults to active-only unless options.includeInactive is true
@@ -149,7 +313,8 @@ const DocumentTypeModel = {
   },
 
   /**
-   * PB-10 & PB-44: Returns document types eligible for the caller's role and origin
+   * PB-10, PB-44 & PB WANMILYON: Returns document types eligible for the caller's role and origin.
+   * Shared ('all') folders/types are visible to both Students and Faculty.
    */
   async findEligibleForRole(role, origin = 'CESS', options = {}) {
     const all = await this.findAll(options);
@@ -161,13 +326,29 @@ const DocumentTypeModel = {
     let filtered = all.filter((t) => t.is_active);
 
     if (role === ROLES.STUDENT) {
-      filtered = filtered.filter((t) => t.audience === 'student');
+      filtered = filtered.filter((t) => t.audience === 'student' || t.audience === 'all');
     } else if (role === ROLES.FACULTY) {
-      filtered = filtered.filter((t) => t.audience === 'faculty');
+      filtered = filtered.filter((t) => t.audience === 'faculty' || t.audience === 'all');
     }
 
     if (origin && origin !== 'ALL') {
       filtered = filtered.filter((t) => !t.origin || t.origin === 'ALL' || t.origin === origin);
+    }
+
+    // For requester catalog dropdowns (NewRequestPage & PB-10), project shared ('all') types
+    // onto the requester's role audience while preserving target_audience/configured_audience='all'
+    if (!options.preserveConfiguredAudience && (role === ROLES.STUDENT || role === ROLES.FACULTY)) {
+      return filtered.map((t) =>
+        t.audience === 'all'
+          ? {
+              ...t,
+              audience: role,
+              target_audience: 'all',
+              configured_audience: 'all',
+              is_shared_audience: true,
+            }
+          : t
+      );
     }
 
     return filtered;
@@ -185,10 +366,11 @@ const DocumentTypeModel = {
     }
 
     if (!numericId) {
+      const escaped = escapeIlikePattern(docTypeIdOrSlug);
       const { data } = await supabase
         .from('document_type')
         .select('*, required_form (*)')
-        .ilike('type_name', `%${docTypeIdOrSlug}%`)
+        .ilike('type_name', `%${escaped}%`)
         .maybeSingle();
       return normalizeDocType(data);
     }
@@ -204,7 +386,7 @@ const DocumentTypeModel = {
   },
 
   /**
-   * PB-10 & PB-44 Acceptance Criterion: Server-side eligibility validation before submission
+   * PB-10, PB-44 & PB WANMILYON: Server-side eligibility validation before submission
    */
   async isRoleEligible(docTypeIdOrSlug, role, origin = 'CESS') {
     const docType = await this.findById(docTypeIdOrSlug);
@@ -220,8 +402,10 @@ const DocumentTypeModel = {
       return { eligible: true, docType };
     }
 
+    const canonicalAudience = docType.configured_audience || docType.audience;
+
     if (role === ROLES.STUDENT) {
-      if (docType.audience !== 'student') {
+      if (canonicalAudience !== 'student' && canonicalAudience !== 'all') {
         return {
           eligible: false,
           docType,
@@ -229,7 +413,7 @@ const DocumentTypeModel = {
         };
       }
     } else if (role === ROLES.FACULTY) {
-      if (docType.audience !== 'faculty') {
+      if (canonicalAudience !== 'faculty' && canonicalAudience !== 'all') {
         return {
           eligible: false,
           docType,
@@ -299,12 +483,12 @@ const DocumentTypeModel = {
   async createRequirement(docTypeIdOrSlug, payload) {
     const numericId = await this.resolveNumericId(docTypeIdOrSlug);
     if (!numericId) {
-      throw new Error('Document type not found.');
+      throw createHttpError('Document type not found.', 404);
     }
 
     const formName = (payload.form_name || payload.label || '').trim();
     if (!formName) {
-      throw new Error('Form name is required.');
+      throw createHttpError('Form name is required.', 400);
     }
 
     const sourceOffice = (payload.source_office || payload.source || '').trim();
@@ -335,7 +519,7 @@ const DocumentTypeModel = {
   async updateRequirement(formId, payload) {
     const numericFormId = Number(formId);
     if (isNaN(numericFormId)) {
-      throw new Error('Invalid form ID.');
+      throw createHttpError('Invalid form ID.', 400);
     }
 
     const updates = {};
@@ -372,7 +556,7 @@ const DocumentTypeModel = {
   async deleteRequirement(formId) {
     const numericFormId = Number(formId);
     if (isNaN(numericFormId)) {
-      throw new Error('Invalid form ID.');
+      throw createHttpError('Invalid form ID.', 400);
     }
 
     const { data, error } = await supabase
@@ -387,40 +571,109 @@ const DocumentTypeModel = {
   },
 
   /**
-   * PB-44 / REQ-REQT-1: Secretary / Admin creates a new document type
+   * PB-44 / PB WANMILYON / REQ-REQT-1: Secretary / Admin creates a new document type or folder
    */
-  async createDocumentType(payload) {
-    const typeName = (payload.type_name || payload.name || '').trim();
+  async createDocumentType(payload = {}, options = {}) {
+    const typeName = String(payload.type_name ?? payload.name ?? '').trim();
     if (!typeName) {
-      throw new Error('Document type name is required.');
+      throw createHttpError('Document type / folder name is required.', 400);
     }
 
-    const origin = (payload.origin || 'CESS').toUpperCase();
-    const processingDays = Number(payload.standard_processing_days || payload.standardProcessingDays || 3);
+    const origin = normalizeOrigin(payload.origin);
+    const processingDays = normalizeProcessingDays(
+      payload.standard_processing_days ?? payload.standardProcessingDays ?? payload.processingDays,
+      3
+    );
     const isActive = payload.is_active !== undefined ? Boolean(payload.is_active) : true;
 
-    const { data, error } = await supabase
+    const explicitAudience = normalizeAudience(payload.audience ?? payload.target_audience, { strict: true });
+    const resolvedAudience =
+      explicitAudience ||
+      (options.defaultAudienceAll ? 'all' : getAudienceForType(typeName));
+
+    const descriptionRaw = payload.description ?? payload.summary;
+    const description =
+      descriptionRaw !== undefined && descriptionRaw !== null && String(descriptionRaw).trim() !== ''
+        ? String(descriptionRaw).trim()
+        : null;
+    const category = normalizeCategory(payload.category);
+    const purposeRaw = payload.purpose;
+    const purpose =
+      purposeRaw !== undefined && purposeRaw !== null && String(purposeRaw).trim() !== ''
+        ? String(purposeRaw).trim()
+        : null;
+    const templateUrl = payload.template_url || payload.templateUrl || null;
+    const nowIso = new Date().toISOString();
+
+    // Prevent duplicate active document type / folder names within the same origin
+    if (isActive) {
+      const existingActive = await this.findAll({ includeInactive: false });
+      const duplicate = existingActive.find(
+        (row) =>
+          row.name.trim().toLowerCase() === typeName.toLowerCase() &&
+          (row.origin || 'CESS').toUpperCase() === origin
+      );
+      if (duplicate) {
+        throw createHttpError(
+          `A document type / folder named '${typeName}' already exists for ${origin}.`,
+          409
+        );
+      }
+    }
+
+    const coreRecord = {
+      type_name: typeName,
+      origin,
+      standard_processing_days: processingDays,
+      is_active: isActive,
+    };
+
+    const extendedRecord = {
+      ...coreRecord,
+      audience: resolvedAudience,
+      description,
+      category,
+      purpose,
+      template_url: templateUrl,
+      updated_at: nowIso,
+    };
+
+    let insertResult = await supabase
       .from('document_type')
-      .insert({
-        type_name: typeName,
-        origin,
-        standard_processing_days: processingDays,
-        is_active: isActive,
-      })
+      .insert(extendedRecord)
       .select()
       .single();
 
-    if (error) throw error;
-    const newId = data.doc_type_id;
+    if (insertResult.error && isMissingColumnError(insertResult.error)) {
+      insertResult = await supabase
+        .from('document_type')
+        .insert(coreRecord)
+        .select()
+        .single();
+    }
 
-    if (payload.audience) {
-      TYPE_AUDIENCES[newId] = payload.audience;
+    if (insertResult.error) throw insertResult.error;
+    const newId = insertResult.data.doc_type_id;
+
+    // Populate runtime fallback caches for unmigrated environments
+    TYPE_AUDIENCES[newId] = resolvedAudience;
+    if (description) {
+      TYPE_DESCRIPTIONS[newId] = description;
     }
-    if (payload.description || payload.summary) {
-      TYPE_DESCRIPTIONS[newId] = payload.description || payload.summary;
+    TYPE_CATEGORIES[newId] = category;
+    if (purpose !== null) {
+      TYPE_PURPOSES[newId] = purpose;
     }
-    if (payload.template_url || payload.templateUrl) {
-      TYPE_TEMPLATES[newId] = payload.template_url || payload.templateUrl;
+    if (templateUrl) {
+      TYPE_TEMPLATES[newId] = templateUrl;
+    }
+    TYPE_UPDATED_AT[newId] = nowIso;
+    if (options.actor) {
+      TYPE_CREATED_BY[newId] = {
+        id: options.actor.id || null,
+        name: options.actor.name || 'College Secretary',
+        role: options.actor.role || ROLES.SECRETARY,
+      };
     }
 
     const rawReqs = payload.requirements || payload.required_forms || [];
@@ -441,46 +694,147 @@ const DocumentTypeModel = {
   },
 
   /**
-   * PB-44 / REQ-REQT-1: Secretary / Admin updates an existing document type
+   * PB-44 / PB WANMILYON / REQ-REQT-1: Secretary / Admin updates an existing document type or folder
    */
-  async updateDocumentType(docTypeIdOrSlug, payload) {
-    const numericId = await this.resolveNumericId(docTypeIdOrSlug);
-    if (!numericId) {
-      throw new Error('Document type not found.');
+  async updateDocumentType(docTypeIdOrSlug, payload = {}) {
+    const existing = await this.findById(docTypeIdOrSlug);
+    if (!existing) {
+      return null;
     }
+    const numericId = existing.doc_type_id;
+    const nowIso = new Date().toISOString();
 
-    const updates = {};
+    const coreUpdates = {};
+    const extendedUpdates = {};
+
+    let nextName = existing.name;
     if (payload.type_name !== undefined || payload.name !== undefined) {
-      updates.type_name = (payload.type_name || payload.name).trim();
-    }
-    if (payload.origin !== undefined) {
-      updates.origin = payload.origin.toUpperCase();
-    }
-    if (payload.standard_processing_days !== undefined || payload.standardProcessingDays !== undefined) {
-      updates.standard_processing_days = Number(payload.standard_processing_days || payload.standardProcessingDays);
-    }
-    if (payload.is_active !== undefined) {
-      updates.is_active = Boolean(payload.is_active);
+      nextName = String(payload.type_name ?? payload.name ?? '').trim();
+      if (!nextName) {
+        throw createHttpError('Document type / folder name cannot be empty.', 400);
+      }
+      coreUpdates.type_name = nextName;
     }
 
-    if (Object.keys(updates).length > 0) {
-      const { error } = await supabase
+    let nextOrigin = (existing.origin || 'CESS').toUpperCase();
+    if (payload.origin !== undefined) {
+      nextOrigin = normalizeOrigin(payload.origin);
+      coreUpdates.origin = nextOrigin;
+    }
+
+    if (
+      payload.standard_processing_days !== undefined ||
+      payload.standardProcessingDays !== undefined ||
+      payload.processingDays !== undefined
+    ) {
+      coreUpdates.standard_processing_days = normalizeProcessingDays(
+        payload.standard_processing_days ?? payload.standardProcessingDays ?? payload.processingDays
+      );
+    }
+
+    let nextActive = existing.is_active;
+    if (payload.is_active !== undefined) {
+      nextActive = Boolean(payload.is_active);
+      coreUpdates.is_active = nextActive;
+    }
+
+    // Check active-name uniqueness if name, origin, or active state is changing
+    if (
+      nextActive &&
+      (nextName.toLowerCase() !== existing.name.trim().toLowerCase() ||
+        nextOrigin !== (existing.origin || 'CESS').toUpperCase() ||
+        !existing.is_active)
+    ) {
+      const existingActive = await this.findAll({ includeInactive: false });
+      const duplicate = existingActive.find(
+        (row) =>
+          Number(row.id) !== Number(numericId) &&
+          row.name.trim().toLowerCase() === nextName.toLowerCase() &&
+          (row.origin || 'CESS').toUpperCase() === nextOrigin
+      );
+      if (duplicate) {
+        throw createHttpError(
+          `A document type / folder named '${nextName}' already exists for ${nextOrigin}.`,
+          409
+        );
+      }
+    }
+
+    let nextAudience;
+    if (payload.audience !== undefined || payload.target_audience !== undefined) {
+      nextAudience = normalizeAudience(payload.audience ?? payload.target_audience, { strict: true });
+      if (nextAudience) {
+        extendedUpdates.audience = nextAudience;
+      }
+    }
+
+    let nextDescription;
+    if (payload.description !== undefined || payload.summary !== undefined) {
+      const descRaw = payload.description ?? payload.summary;
+      nextDescription = descRaw !== null && descRaw !== undefined ? String(descRaw).trim() : null;
+      extendedUpdates.description = nextDescription;
+    }
+
+    let nextCategory;
+    if (payload.category !== undefined) {
+      nextCategory = normalizeCategory(payload.category);
+      extendedUpdates.category = nextCategory;
+    }
+
+    let nextPurpose;
+    if (payload.purpose !== undefined) {
+      nextPurpose = payload.purpose !== null ? String(payload.purpose).trim() : null;
+      extendedUpdates.purpose = nextPurpose;
+    }
+
+    let nextTemplateUrl;
+    if (payload.template_url !== undefined || payload.templateUrl !== undefined) {
+      nextTemplateUrl = payload.template_url || payload.templateUrl || null;
+      extendedUpdates.template_url = nextTemplateUrl;
+    }
+
+    const fullUpdates = {
+      ...coreUpdates,
+      ...extendedUpdates,
+      updated_at: nowIso,
+    };
+
+    if (Object.keys(coreUpdates).length > 0 || Object.keys(extendedUpdates).length > 0) {
+      let updateResult = await supabase
         .from('document_type')
-        .update(updates)
+        .update(fullUpdates)
         .eq('doc_type_id', numericId);
 
-      if (error) throw error;
+      if (updateResult.error && isMissingColumnError(updateResult.error)) {
+        if (Object.keys(coreUpdates).length > 0) {
+          updateResult = await supabase
+            .from('document_type')
+            .update(coreUpdates)
+            .eq('doc_type_id', numericId);
+        } else {
+          updateResult = { error: null };
+        }
+      }
+
+      if (updateResult.error) throw updateResult.error;
     }
 
-    if (payload.audience !== undefined) {
-      TYPE_AUDIENCES[numericId] = payload.audience;
+    if (nextAudience !== undefined) {
+      TYPE_AUDIENCES[numericId] = nextAudience;
     }
-    if (payload.description !== undefined || payload.summary !== undefined) {
-      TYPE_DESCRIPTIONS[numericId] = payload.description || payload.summary;
+    if (nextDescription !== undefined) {
+      TYPE_DESCRIPTIONS[numericId] = nextDescription;
     }
-    if (payload.template_url !== undefined || payload.templateUrl !== undefined) {
-      TYPE_TEMPLATES[numericId] = payload.template_url || payload.templateUrl;
+    if (nextCategory !== undefined) {
+      TYPE_CATEGORIES[numericId] = nextCategory;
     }
+    if (nextPurpose !== undefined) {
+      TYPE_PURPOSES[numericId] = nextPurpose;
+    }
+    if (nextTemplateUrl !== undefined) {
+      TYPE_TEMPLATES[numericId] = nextTemplateUrl;
+    }
+    TYPE_UPDATED_AT[numericId] = nowIso;
 
     return await this.findById(numericId);
   },
@@ -489,17 +843,27 @@ const DocumentTypeModel = {
    * PB-44 / REQ-REQT-1: Secretary / Admin toggles active status of document type
    */
   async setDocumentTypeActive(docTypeIdOrSlug, isActive) {
-    const numericId = await this.resolveNumericId(docTypeIdOrSlug);
-    if (!numericId) {
-      throw new Error('Document type not found.');
+    const existing = await this.findById(docTypeIdOrSlug);
+    if (!existing) {
+      return null;
     }
+    const numericId = existing.doc_type_id;
+    const nowIso = new Date().toISOString();
 
-    const { error } = await supabase
+    let result = await supabase
       .from('document_type')
-      .update({ is_active: Boolean(isActive) })
+      .update({ is_active: Boolean(isActive), updated_at: nowIso })
       .eq('doc_type_id', numericId);
 
-    if (error) throw error;
+    if (result.error && isMissingColumnError(result.error)) {
+      result = await supabase
+        .from('document_type')
+        .update({ is_active: Boolean(isActive) })
+        .eq('doc_type_id', numericId);
+    }
+
+    if (result.error) throw result.error;
+    TYPE_UPDATED_AT[numericId] = nowIso;
     return await this.findById(numericId);
   },
 
@@ -515,23 +879,120 @@ const DocumentTypeModel = {
    * PB-44 / REQ-REQT-9,10: Secretary / Admin replaces document blank template
    */
   async replaceTemplate(docTypeIdOrSlug, templateUrl, formId = null) {
-    const numericId = await this.resolveNumericId(docTypeIdOrSlug);
-    if (!numericId) {
-      throw new Error('Document type not found.');
+    const existing = await this.findById(docTypeIdOrSlug);
+    if (!existing) {
+      throw createHttpError('Document type not found.', 404);
     }
+    const numericId = existing.doc_type_id;
+    const nowIso = new Date().toISOString();
 
     TYPE_TEMPLATES[numericId] = templateUrl;
+    TYPE_UPDATED_AT[numericId] = nowIso;
+
+    // Best-effort persist template_url on document_type if migrated
+    const templateUpdate = await supabase
+      .from('document_type')
+      .update({ template_url: templateUrl, updated_at: nowIso })
+      .eq('doc_type_id', numericId);
+    if (templateUpdate.error && !isMissingColumnError(templateUpdate.error)) {
+      throw templateUpdate.error;
+    }
 
     if (formId) {
       await this.updateRequirement(formId, { template_url: templateUrl });
     } else {
       const forms = await this.getRequirementsByDocTypeId(numericId);
-      if (forms && forms.length > 0) {
+      if (forms && forms.length > 0 && forms[0].id) {
         await this.updateRequirement(forms[0].id, { template_url: templateUrl });
       }
     }
 
     return await this.findById(numericId);
+  },
+
+  /**
+   * PB WANMILYON: List folders backed by the canonical document_type catalog
+   */
+  async listFolders(user, options = {}) {
+    const includeInactive = Boolean(options.includeInactive) && user.role === ROLES.SECRETARY;
+    const effectiveOrigin =
+      user.role === ROLES.SECRETARY ? (options.origin || null) : (user.origin || 'CESS');
+
+    let types = await this.findEligibleForRole(user.role, effectiveOrigin || 'ALL', {
+      includeInactive,
+      preserveConfiguredAudience: true,
+    });
+
+    if (options.origin && String(options.origin).toUpperCase() !== 'ALL') {
+      const targetOrigin = normalizeOrigin(options.origin);
+      types = types.filter((t) => (t.origin || 'CESS').toUpperCase() === targetOrigin);
+    }
+
+    if (options.audience) {
+      const targetAudience = normalizeAudience(options.audience, { strict: true });
+      types = types.filter((t) => {
+        const aud = t.configured_audience || t.audience;
+        return aud === targetAudience || (targetAudience !== 'all' && aud === 'all');
+      });
+    }
+
+    if (options.category) {
+      const targetCat = String(options.category).trim().toLowerCase();
+      types = types.filter((t) => String(t.category || 'general').toLowerCase() === targetCat);
+    }
+
+    return types.map((t) => toFolderRecord(t));
+  },
+
+  /**
+   * PB WANMILYON: Fetch a single folder by ID or slug
+   */
+  async getFolderById(folderIdOrSlug) {
+    const docType = await this.findById(folderIdOrSlug);
+    if (!docType) return null;
+    return {
+      folder: toFolderRecord(docType),
+      documentType: docType,
+    };
+  },
+
+  /**
+   * PB WANMILYON: Secretary creates a folder that immediately becomes an active Document Type choice
+   */
+  async createFolder(payload = {}, actor = null) {
+    const created = await this.createDocumentType(payload, {
+      defaultAudienceAll: true,
+      actor,
+    });
+    return {
+      folder: toFolderRecord(created, actor),
+      documentType: created,
+    };
+  },
+
+  /**
+   * PB WANMILYON: Secretary updates/renames a folder and immediately syncs Document Type choices
+   */
+  async updateFolder(folderIdOrSlug, payload = {}, actor = null) {
+    const updated = await this.updateDocumentType(folderIdOrSlug, payload);
+    if (!updated) return null;
+    return {
+      folder: toFolderRecord(updated, actor),
+      documentType: updated,
+    };
+  },
+
+  /**
+   * PB WANMILYON: Secretary soft-deactivates a folder, removing it from active request dropdowns
+   * while preserving existing document requests intact
+   */
+  async deleteFolder(folderIdOrSlug, actor = null) {
+    const deactivated = await this.deleteDocumentType(folderIdOrSlug);
+    if (!deactivated) return null;
+    return {
+      folder: toFolderRecord(deactivated, actor),
+      documentType: deactivated,
+    };
   },
 };
 

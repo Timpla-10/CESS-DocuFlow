@@ -65,6 +65,7 @@ app.get('/', (req, res) => {
       pending: 'GET /api/auth/pending',
       documents: 'GET /api/documents',
       documentTypes: 'GET /api/document-types',
+      folders: 'GET /api/documents/folders',
       routes: 'GET /api/workflow/routes',
       directory: 'GET /api/directory',
       notificationLogs: 'GET /api/notifications/logs',

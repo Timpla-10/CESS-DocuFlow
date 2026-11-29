@@ -23,6 +23,14 @@ router.post('/types/:id/requirements', requireAction('manage_requirements'), Doc
 router.put('/types/:id/requirements/:formId', requireAction('manage_requirements'), DocumentController.updateDocumentTypeRequirement);
 router.delete('/types/:id/requirements/:formId', requireAction('manage_requirements'), DocumentController.deleteDocumentTypeRequirement);
 
+// PB WANMILYON: Secretary-managed document folders synchronized with selectable Document Types
+// Mounted ABOVE /:id so Express never treats "folders" as a document UUID/ID
+router.get('/folders', DocumentController.listFolders);
+router.post('/folders', requireAction('manage_requirements'), DocumentController.createFolder);
+router.get('/folders/:id', DocumentController.getFolder);
+router.put('/folders/:id', requireAction('manage_requirements'), DocumentController.updateFolder);
+router.delete('/folders/:id', requireAction('manage_requirements'), DocumentController.deleteFolder);
+
 // PB-02: Role-filtered document listing (Requester -> own, Reviewer -> routed, Secretary -> all)
 router.get('/', DocumentController.listDocuments);
 
