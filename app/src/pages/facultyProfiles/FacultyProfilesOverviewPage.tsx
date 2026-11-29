@@ -6,7 +6,7 @@ import { Field, Input, Select } from '../../components/form'
 import { Avatar, Badge, Button, Card, EmptyState, Spinner, cn } from '../../components/ui'
 import { FriendlyError } from '../../content/language'
 import { canReviewAcademicUnit } from '../../data/academicScopes'
-import { CREDENTIAL_CATEGORIES, listFacultyProfiles, type Credential, type FacultyProfileSummary, type ProfileEntry } from '../../data/facultyProfiles'
+import { listFacultyProfiles, type Credential, type FacultyProfileSummary, type ProfileEntry } from '../../data/facultyProfiles'
 import { formatDateTime } from '../../lib/time'
 import { CredentialPreview } from './CredentialPreview'
 
@@ -19,9 +19,7 @@ export function FacultyProfilesOverviewPage() {
   const [failure, setFailure] = useState('')
   const [retry, setRetry] = useState(0)
   const [search, setSearch] = useState('')
-  const [unit, setUnit] = useState('')
   const [department, setDepartment] = useState('')
-  const [category, setCategory] = useState('')
   const [preview, setPreview] = useState<{ ownerId: string; credential: Credential } | null>(null)
   const detailTitle = useRef<HTMLHeadingElement>(null)
   const overviewTitle = useRef<HTMLHeadingElement>(null)
@@ -41,13 +39,11 @@ export function FacultyProfilesOverviewPage() {
   }, [ownerId, loaded])
 
   const accessibleProfiles = (profiles ?? []).filter((profile) => canReviewAcademicUnit(user, profile.origin))
-  const scoped = accessibleProfiles.filter((profile) => !unit || profile.origin === unit)
-  const departments = [...new Set(scoped.map((profile) => profile.department).filter(Boolean))].sort()
+  const departments = [...new Set(accessibleProfiles.map((profile) => profile.department).filter(Boolean))].sort()
   const selected = accessibleProfiles.find((profile) => profile.ownerId === ownerId)
   const query = search.trim().toLowerCase()
-  const visible = scoped.filter((profile) => {
+  const visible = accessibleProfiles.filter((profile) => {
     if (department && profile.department !== department) return false
-    if (category && !profile.credentials.some((credential) => credential.category === category)) return false
     return [profile.name, profile.title, profile.email, profile.department, profile.specialties,
       ...profile.education.flatMap((entry) => [entry.title, entry.institution]),
       ...profile.accomplishments.flatMap((entry) => [entry.title, entry.institution]),
@@ -71,11 +67,23 @@ export function FacultyProfilesOverviewPage() {
         <>
           <div className={cn('grid items-start gap-5', !!ownerId && 'xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]')}>
             <Card className={cn('min-w-0', !!ownerId && 'hidden xl:block')}>
-              <div className="grid gap-3 border-b border-ink-100 p-4 sm:grid-cols-2 sm:p-5">
-                <Field label="Search faculty profiles" className="sm:col-span-2"><Input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, expertise, degree, or credential" /></Field>
-                {user.role === 'secretary' && <Field label="Unit"><Select value={unit} onChange={(event) => { setUnit(event.target.value); setDepartment('') }}><option value="">All units</option><option>CESS</option><option>IDS</option></Select></Field>}
-                <Field label="Department"><Select value={department} onChange={(event) => setDepartment(event.target.value)}><option value="">All departments</option>{departments.map((item) => <option key={item}>{item}</option>)}</Select></Field>
-                <Field label="Credential category"><Select value={category} onChange={(event) => setCategory(event.target.value)}><option value="">All credential categories</option>{CREDENTIAL_CATEGORIES.map((item) => <option key={item}>{item}</option>)}</Select></Field>
+              <div className="grid gap-3.5 border-b border-ink-100 p-4 sm:grid-cols-3 sm:p-5">
+                <Field label="Search faculty profiles" className="sm:col-span-2">
+                  <Input
+                    type="search"
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder="Name, expertise, degree, or credential"
+                  />
+                </Field>
+                <Field label="Department">
+                  <Select value={department} onChange={(event) => setDepartment(event.target.value)}>
+                    <option value="">All departments</option>
+                    {departments.map((item) => (
+                      <option key={item}>{item}</option>
+                    ))}
+                  </Select>
+                </Field>
               </div>
               {visible.length ? <>
                 <p role="status" className="px-4 pt-3 text-sm text-ink-600 sm:px-5">{visible.length} {visible.length === 1 ? 'profile' : 'profiles'}</p>
