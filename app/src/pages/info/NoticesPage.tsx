@@ -1,5 +1,4 @@
 import {
-  Calendar,
   CheckCircle2,
   Download,
   Eye,
@@ -7,6 +6,7 @@ import {
   Megaphone,
   Pencil,
   Plus,
+  Search,
   Send,
   Trash2,
   Users,
@@ -23,7 +23,6 @@ import {
   EmptyState,
   PageHeader,
   Segmented,
-  StatCard,
   cn,
 } from '../../components/ui'
 import { downloadGeneratedPdf } from '../../content/language'
@@ -55,7 +54,7 @@ export function NoticesPage() {
   const canPublish = user.role === 'secretary' || user.role === 'dean'
 
   // Filter tab states
-  const [publisherTab, setPublisherTab] = useState<'all' | 'published' | 'draft' | 'scheduled' | 'expired'>('all')
+  const [publisherTab, setPublisherTab] = useState<'all' | 'published' | 'draft'>('all')
   const [recipientTab, setRecipientTab] = useState<'all' | 'notice' | 'minutes'>('all')
   const [searchQuery, setSearchQuery] = useState('')
 
@@ -114,14 +113,6 @@ export function NoticesPage() {
   const allNotices = db.notices
   const publishedCount = allNotices.filter((n) => (n.status ?? 'published') === 'published').length
   const draftCount = allNotices.filter((n) => n.status === 'draft').length
-  const scheduledCount = allNotices.filter((n) => {
-    const pub = (n.publishDate || n.postedAt).slice(0, 10)
-    return (n.status ?? 'published') === 'published' && pub > todayStr
-  }).length
-  const expiredCount = allNotices.filter((n) => {
-    if (!n.expiryDate) return false
-    return n.expiryDate.slice(0, 10) < todayStr
-  }).length
 
   // Filtered notices for display
   const displayedNotices = useMemo(() => {
@@ -134,13 +125,6 @@ export function NoticesPage() {
         list = allNotices.filter((n) => (n.status ?? 'published') === 'published')
       } else if (publisherTab === 'draft') {
         list = allNotices.filter((n) => n.status === 'draft')
-      } else if (publisherTab === 'scheduled') {
-        list = allNotices.filter((n) => {
-          const pub = (n.publishDate || n.postedAt).slice(0, 10)
-          return (n.status ?? 'published') === 'published' && pub > todayStr
-        })
-      } else if (publisherTab === 'expired') {
-        list = allNotices.filter((n) => n.expiryDate && n.expiryDate.slice(0, 10) < todayStr)
       }
     } else {
       // Recipient View: STRICT RULES
@@ -367,40 +351,6 @@ export function NoticesPage() {
         }
       />
 
-      {/* Publisher Metrics */}
-      {canPublish && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <StatCard
-            label="Total Releases"
-            value={allNotices.length}
-            hint="All notices & minutes"
-            icon={Megaphone}
-            tone="brand"
-          />
-          <StatCard
-            label="Published & Active"
-            value={publishedCount}
-            hint="Visible to designated audiences"
-            icon={CheckCircle2}
-            tone="success"
-          />
-          <StatCard
-            label="Draft Notices"
-            value={draftCount}
-            hint="Hidden from recipients"
-            icon={FileText}
-            tone={draftCount > 0 ? 'warning' : 'neutral'}
-          />
-          <StatCard
-            label="Scheduled / Expired"
-            value={scheduledCount + expiredCount}
-            hint={`${scheduledCount} scheduled · ${expiredCount} expired`}
-            icon={Calendar}
-            tone="neutral"
-          />
-        </div>
-      )}
-
       {/* Filter and Tab Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink-100 pb-3">
         {canPublish ? (
@@ -412,8 +362,6 @@ export function NoticesPage() {
               { value: 'all', label: `All (${allNotices.length})` },
               { value: 'published', label: `Published (${publishedCount})` },
               { value: 'draft', label: `Drafts (${draftCount})` },
-              { value: 'scheduled', label: `Scheduled (${scheduledCount})` },
-              { value: 'expired', label: `Expired (${expiredCount})` },
             ]}
           />
         ) : (
@@ -429,13 +377,17 @@ export function NoticesPage() {
           />
         )}
 
-        <div className="w-full sm:w-64">
+        <div className="relative w-full sm:w-72 md:w-80">
+          <Search
+            className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-ink-400"
+            aria-hidden
+          />
           <Input
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search announcements..."
-            className="text-xs"
+            className="h-10 pl-10 pr-4 text-sm"
           />
         </div>
       </div>
