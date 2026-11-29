@@ -485,7 +485,7 @@ function AuthLayout({ children }: { children: ReactNode }) {
           <div className="my-7 w-full">{children}</div>
 
           {/* Academic Institutional Footer */}
-          <p className="border-t border-purple-200/70 pt-5 text-xs font-medium text-[#6B7280]">
+          <p className="border-t border-purple-200/70 pt-5 text-center text-xs font-medium text-[#6B7280]">
             College of Education and Social Sciences · MSU at Naawan
           </p>
         </div>
@@ -808,7 +808,7 @@ export function SignInPage() {
           /* REGISTRATION MODE */
           <>
             <h1 className="font-display text-2xl font-bold tracking-tight text-[#1E1035] sm:text-[30px] sm:leading-tight">
-              Create University Account
+              Create Account
             </h1>
             <p className="mt-1.5 text-sm font-medium text-[#6B7280]">
               Register with your @msunaawan.edu.ph institutional email.
@@ -825,15 +825,6 @@ export function SignInPage() {
             )}
 
             <form onSubmit={submitRegister} noValidate className="mt-6 space-y-3.5">
-              <div>
-                <label htmlFor={regPasswordId} className="mb-1.5 block text-xs font-semibold text-ink-900">Create password</label>
-                <input id={regPasswordId} type="password" autoComplete="new-password" required minLength={8} value={regPassword}
-                  onChange={(event) => { setRegPassword(event.target.value); setRegErrors((previous) => ({ ...previous, password: undefined })) }}
-                  aria-invalid={!!regErrors.password} aria-describedby={regErrors.password ? `${regPasswordId}-error` : undefined}
-                  className="h-11 w-full rounded-full bg-purple-50 px-4 text-sm ring-1 ring-inset ring-purple-300 focus:ring-2 focus:ring-purple-700" />
-                {regErrors.password && <p id={`${regPasswordId}-error`} role="alert" className="mt-1 text-xs text-danger-700">{regErrors.password}</p>}
-              </div>
-
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#1E1035]">Full Name</label>
                 <input
@@ -860,9 +851,12 @@ export function SignInPage() {
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold text-[#1E1035]">
-                  MSU at Naawan Email (@msunaawan.edu.ph)
-                </label>
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="block text-xs font-semibold text-[#1E1035]">
+                    Institutional Email
+                  </label>
+                  <span className="text-[11px] font-medium text-purple-700">@msunaawan.edu.ph only</span>
+                </div>
                 <input
                   type="email"
                   value={regEmail}
@@ -1050,6 +1044,38 @@ export function SignInPage() {
                   <p role="alert" className="mt-1 flex items-center gap-1.5 pl-3 text-xs font-medium text-danger-700">
                     <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
                     {regErrors.dept}
+                  </p>
+                )}
+              </div>
+
+              {/* Password field relocated below Department */}
+              <div>
+                <label htmlFor={regPasswordId} className="mb-1 block text-xs font-semibold text-[#1E1035]">
+                  Create Password
+                </label>
+                <input
+                  id={regPasswordId}
+                  type="password"
+                  autoComplete="new-password"
+                  required
+                  minLength={8}
+                  value={regPassword}
+                  onChange={(event) => {
+                    setRegPassword(event.target.value)
+                    setRegErrors((previous) => ({ ...previous, password: undefined }))
+                  }}
+                  placeholder="Minimum 8 characters"
+                  aria-invalid={!!regErrors.password}
+                  aria-describedby={regErrors.password ? `${regPasswordId}-error` : undefined}
+                  className={cn(
+                    'h-10 w-full rounded-full bg-[#F1ECF9] px-4 text-sm text-[#1E1035] ring-1 ring-inset ring-purple-300/85 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-700 transition-all',
+                    regErrors.password && 'bg-danger-50/50 ring-danger-500 focus:ring-danger-500',
+                  )}
+                />
+                {regErrors.password && (
+                  <p id={`${regPasswordId}-error`} role="alert" className="mt-1 flex items-center gap-1.5 pl-3 text-xs font-medium text-danger-700">
+                    <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
+                    {regErrors.password}
                   </p>
                 )}
               </div>
