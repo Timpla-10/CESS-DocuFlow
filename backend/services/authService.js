@@ -257,10 +257,53 @@ function splitFullName(fullName) {
 }
 
 /**
+ * Looks up an existing Supabase Auth user by known user_id first (O(1)),
+ * then falls back to paginating `listUsers` across all pages (fixing the 200-user cap).
+ */
+async function findSupabaseAuthUser({ existingUserId = null, email }) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+
+  if (existingUserId && typeof supabase.auth?.admin?.getUserById === 'function') {
+    try {
+      const { data, error } = await supabase.auth.admin.getUserById(existingUserId);
+      if (!error && data?.user?.id) {
+        return data.user;
+      }
+    } catch {
+      // Fall through to paginated email lookup
+    }
+  }
+
+  if (typeof supabase.auth?.admin?.listUsers === 'function') {
+    const perPage = 200;
+    const maxPages = 50;
+    for (let page = 1; page <= maxPages; page += 1) {
+      const { data: usersList, error: listErr } = await supabase.auth.admin.listUsers({
+        page,
+        perPage,
+      });
+      if (listErr) {
+        throw new Error(`Auth user lookup failed: ${listErr.message}`);
+      }
+      const batch = usersList?.users || [];
+      const match = batch.find(
+        (u) => u.email && u.email.toLowerCase() === cleanEmail
+      );
+      if (match) return match;
+      if (batch.length < perPage || usersList?.nextPage === null) break;
+    }
+  }
+
+  return null;
+}
+
+/**
  * Provisions a user in Supabase Auth + `"User"` + `user_role` + `user_office`
- * matching `supabase/supabase_schema.sql`
+ * matching `supabase/supabase_schema.sql`.
+ * Preserves an existing Auth user's password unless `password` is explicitly provided.
  */
 async function provisionVerifiedUser({
+  existingUserId = null,
   email,
   password,
   name,
@@ -275,27 +318,18 @@ async function provisionVerifiedUser({
   const safeOrigin = origin === 'IDS' ? 'IDS' : 'CESS';
   const dbRoleName = toDbRoleName(safeRole, safeOrigin);
   const { primary: rolePassword, validSet } = getPasswordsForRole(safeRole, safeOrigin, cleanEmail);
-  const targetPassword = password || rolePassword;
+  const hasExplicitPassword = typeof password === 'string' && password.length > 0;
   const { firstName, lastName } = splitFullName(name);
 
-  if (validSet.has(targetPassword)) {
-    customPasswordHashes.delete(cleanEmail);
-  } else {
-    customPasswordHashes.set(cleanEmail, sha256(targetPassword));
-  }
-
   // 1. Check or create in Supabase Auth
-  const { data: usersList } = await supabase.auth.admin.listUsers({ perPage: 200 });
-  const existingAuthUser = usersList?.users?.find(
-    (u) => u.email && u.email.toLowerCase() === cleanEmail
-  );
-
+  const existingAuthUser = await findSupabaseAuthUser({ existingUserId, email: cleanEmail });
   let authUserId = existingAuthUser?.id;
 
   if (!authUserId) {
+    const initialPassword = hasExplicitPassword ? password : rolePassword;
     const { data: createdAuth, error: authErr } = await supabase.auth.admin.createUser({
       email: cleanEmail,
-      password: targetPassword,
+      password: initialPassword,
       email_confirm: true,
       user_metadata: {
         name,
@@ -305,11 +339,51 @@ async function provisionVerifiedUser({
     });
     if (authErr) throw new Error(`Auth creation failed: ${authErr.message}`);
     authUserId = createdAuth.user.id;
+
+    if (validSet.has(initialPassword)) {
+      customPasswordHashes.delete(cleanEmail);
+    } else {
+      customPasswordHashes.set(cleanEmail, sha256(initialPassword));
+    }
   } else {
-    await supabase.auth.admin.updateUserById(authUserId, {
-      password: targetPassword,
+    const authUpdatePayload = {
       email_confirm: true,
-    });
+      user_metadata: {
+        ...(existingAuthUser.user_metadata || {}),
+        name,
+        role: safeRole,
+        department,
+      },
+    };
+
+    if (existingAuthUser.email && existingAuthUser.email.toLowerCase() !== cleanEmail) {
+      authUpdatePayload.email = cleanEmail;
+    }
+
+    // Only update password when explicitly provided so approvals/edits never overwrite a user's chosen password
+    if (hasExplicitPassword) {
+      authUpdatePayload.password = password;
+    }
+
+    const { error: updateAuthErr } = await supabase.auth.admin.updateUserById(
+      authUserId,
+      authUpdatePayload
+    );
+    if (updateAuthErr) throw new Error(`Auth update failed: ${updateAuthErr.message}`);
+
+    if (hasExplicitPassword) {
+      if (validSet.has(password)) {
+        customPasswordHashes.delete(cleanEmail);
+      } else {
+        customPasswordHashes.set(cleanEmail, sha256(password));
+      }
+    } else if (existingAuthUser.email && existingAuthUser.email.toLowerCase() !== cleanEmail) {
+      const oldEmail = existingAuthUser.email.toLowerCase();
+      if (customPasswordHashes.has(oldEmail)) {
+        customPasswordHashes.set(cleanEmail, customPasswordHashes.get(oldEmail));
+        customPasswordHashes.delete(oldEmail);
+      }
+    }
   }
 
   // 2. Upsert into `"User"` table
@@ -380,6 +454,12 @@ const AuthService = {
       throw err;
     }
 
+    if (profile.account_status === 'Inactive') {
+      const err = new Error('Your account has been deactivated by the College Secretary.');
+      err.status = 403;
+      throw err;
+    }
+
     if (profile.account_status === 'Pending_Verification' || !profile.is_whitelisted) {
       const err = new Error(
         'Your registration is pending verification by the College Secretary. Please wait for approval.'
@@ -388,7 +468,7 @@ const AuthService = {
       throw err;
     }
 
-    if (profile.account_status === 'Inactive' || !profile.active) {
+    if (!profile.active) {
       const err = new Error('Your account has been deactivated by the College Secretary.');
       err.status = 403;
       throw err;
@@ -539,6 +619,21 @@ const AuthService = {
       throw err;
     }
 
+    if (profile.account_status === 'Inactive') {
+      recordSecurityEvent({
+        event: 'password_reset_request_failed',
+        email: cleanEmail,
+        userId: profile.id,
+        status: 'failure',
+        message: 'Password reset request rejected: account is deactivated.',
+      });
+      const err = new Error(
+        'Password reset is unavailable because this account has been deactivated by the College Secretary.'
+      );
+      err.status = 403;
+      throw err;
+    }
+
     if (profile.account_status === 'Pending_Verification' || !profile.is_whitelisted) {
       recordSecurityEvent({
         event: 'password_reset_request_failed',
@@ -554,7 +649,7 @@ const AuthService = {
       throw err;
     }
 
-    if (profile.account_status === 'Inactive' || !profile.active) {
+    if (!profile.active) {
       recordSecurityEvent({
         event: 'password_reset_request_failed',
         email: cleanEmail,
@@ -1199,6 +1294,19 @@ const AuthService = {
       throw err;
     }
 
+    const rawPassword = typeof input.password === 'string' ? input.password : '';
+    if (!rawPassword.trim()) {
+      const err = new Error('Please choose a password for your account.');
+      err.status = 400;
+      throw err;
+    }
+
+    if (rawPassword.length < MIN_PASSWORD_LENGTH) {
+      const err = new Error(`Your password must be at least ${MIN_PASSWORD_LENGTH} characters long.`);
+      err.status = 400;
+      throw err;
+    }
+
     const existingUser = await UserModel.findByEmail(cleanEmail);
 
     if (existingUser && existingUser.account_status === 'Active') {
@@ -1216,8 +1324,9 @@ const AuthService = {
     // 1. If already pre-registered in "User" with is_whitelisted = true -> Auto-Verify & Activate!
     if (existingUser && existingUser.is_whitelisted && existingUser.account_status !== 'Inactive') {
       const activated = await provisionVerifiedUser({
+        existingUserId: existingUser.id,
         email: cleanEmail,
-        password: input.password,
+        password: rawPassword,
         name: existingUser.name || cleanName,
         role: existingUser.role,
         origin: existingUser.origin || input.origin || 'CESS',
@@ -1289,7 +1398,7 @@ const AuthService = {
 
     const pendingUser = await provisionVerifiedUser({
       email: cleanEmail,
-      password: input.password,
+      password: rawPassword,
       name: cleanName,
       role: safePendingRole,
       origin: input.origin === 'IDS' ? 'IDS' : 'CESS',
@@ -1365,6 +1474,7 @@ const AuthService = {
     const verifiedOrigin = overrides.origin ? (String(overrides.origin).toUpperCase() === 'IDS' ? 'IDS' : 'CESS') : (reg.origin || 'CESS');
 
     const verifiedUser = await provisionVerifiedUser({
+      existingUserId: reg.id,
       email: reg.email,
       password: overrides.password,
       name: reg.name,
@@ -1504,6 +1614,7 @@ const AuthService = {
 
       const existing = await UserModel.findByEmail(cleanEmail);
       const saved = await provisionVerifiedUser({
+        existingUserId: existing?.id || null,
         email: cleanEmail,
         name: (item.name || existing?.name || '').trim(),
         role: candidateRole,
@@ -1579,6 +1690,7 @@ const AuthService = {
     }
 
     const saved = await provisionVerifiedUser({
+      existingUserId: existing?.id || null,
       email: cleanEmail,
       name: (input.name || existing?.name || 'University User').trim(),
       role: safeRole,
@@ -1697,6 +1809,7 @@ const AuthService = {
     }
 
     const saved = await provisionVerifiedUser({
+      existingUserId: before?.id || null,
       email: cleanEmail,
       password: input.password,
       name: input.name || before?.name || 'University User',
@@ -1777,6 +1890,7 @@ const AuthService = {
     }
 
     const updated = await provisionVerifiedUser({
+      existingUserId: existing.id,
       email: targetEmail,
       password: input.password,
       name: nextName,

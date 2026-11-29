@@ -71,10 +71,11 @@ const UserModel = {
 
   async findByEmail(email) {
     const cleanEmail = email.trim().toLowerCase();
+    const escapedEmail = cleanEmail.replace(/[\\%_]/g, '\\$&');
     const { data, error } = await supabase
       .from('User')
       .select(USER_SELECT)
-      .ilike('university_email', cleanEmail)
+      .ilike('university_email', escapedEmail)
       .maybeSingle();
     if (error) throw error;
     return normalizeUserRow(data);

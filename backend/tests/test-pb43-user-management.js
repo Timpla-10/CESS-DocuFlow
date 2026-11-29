@@ -345,6 +345,17 @@ async function runTests() {
     assert.strictEqual(approveRes.body.user.account_status, 'Active');
     assert.strictEqual(approveRes.body.user.is_whitelisted, true);
 
+    // Approved registrant must be able to sign in immediately using their original registered password
+    const approvedLogin = await request('POST', '/api/auth/login', {
+      body: { email: rogueEmail, password: 'roguePassword123' },
+    });
+    assert.strictEqual(
+      approvedLogin.status,
+      200,
+      `Approved user must sign in with their registered password (got ${approvedLogin.status}: ${JSON.stringify(approvedLogin.body)})`
+    );
+    assert(approvedLogin.body.token && approvedLogin.body.token.startsWith('sess_'));
+
     // Duplicate approve of already processed user must fail (409)
     assert.strictEqual(
       (await request('POST', `/api/auth/pending/${rogueReg.body.pending.id}/approve`, {
