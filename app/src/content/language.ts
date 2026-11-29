@@ -107,6 +107,18 @@ export function revisionLabel(rev: number): string {
   return `Revision ${String(rev).padStart(2, '0')}`
 }
 
+export function docAcademicYear(doc: { academicYear?: string; submittedAt?: string }): string {
+  if (doc.academicYear && doc.academicYear.trim()) {
+    return doc.academicYear.trim().replace(/^AY\s*/i, '')
+  }
+  if (!doc.submittedAt) return '2026-2027'
+  const date = new Date(doc.submittedAt)
+  if (isNaN(date.getTime())) return '2026-2027'
+  const year = date.getFullYear()
+  const month = date.getMonth() + 1
+  return month >= 8 ? `${year}-${year + 1}` : `${year - 1}-${year}`
+}
+
 /* ---------------------------------------------------------------------------
  * Status language
  * ------------------------------------------------------------------------- */

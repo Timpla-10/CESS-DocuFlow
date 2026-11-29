@@ -40,6 +40,7 @@ import { Badge, Button, Card, EmptyState, PageHeader, Segmented, Tooltip, cn } f
 import {
   OFFICE_LABEL,
   controlNumber,
+  docAcademicYear,
   revisionLabel,
 } from '../../content/language'
 import { CUSTOM_DOCUMENT_TYPE_LIMIT, customDocumentTypeError, isCustomDocumentType } from '../../data/customDocumentTypes'
@@ -101,8 +102,8 @@ export function AllDocumentsPage() {
     folderAudienceTab === 'student'
       ? studentTypes
       : folderAudienceTab === 'faculty'
-      ? facultyTypes
-      : unitTypes
+        ? facultyTypes
+        : unitTypes
 
   // Create Document Folder Modal State (Requested by College Secretary)
   const [isCreateDocFolderOpen, setIsCreateDocFolderOpen] = useState(false)
@@ -377,6 +378,7 @@ export function AllDocumentsPage() {
   const [description, setDescription] = useState('')
   const [customTypeName, setCustomTypeName] = useState('')
   const [documentNumber, setDocumentNumber] = useState('')
+  const [walkInAcademicYear, setWalkInAcademicYear] = useState('2026-2027')
   const [attachedFiles, setAttachedFiles] = useState<
     { requirementId?: string; name: string; sizeKb: number; fileObj?: File }[]
   >([])
@@ -479,6 +481,7 @@ export function AllDocumentsPage() {
         typeId: selectedType.id,
         customTypeName: isCustom ? customTypeName : undefined,
         documentNumber,
+        academicYear: walkInAcademicYear,
         title: title.trim(),
         description: description.trim() || 'Walk-in physical document packet encoded by the College Secretary.',
         files: payloadFiles,
@@ -801,6 +804,9 @@ export function AllDocumentsPage() {
                               <span className="font-mono text-xs font-bold text-ink-600">
                                 {controlNumber(doc)}
                               </span>
+                              <Badge tone="brand" dot={false}>
+                                AY {docAcademicYear(doc)}
+                              </Badge>
                               <Badge tone="neutral" dot={false}>
                                 {revisionLabel(doc.revision)}
                               </Badge>
@@ -926,11 +932,11 @@ export function AllDocumentsPage() {
                                 Secretary →{' '}
                                 {(unitTab === 'IDS'
                                   ? (selectedFolderType.idsRoute && selectedFolderType.idsRoute.length > 0
-                                      ? selectedFolderType.idsRoute
-                                      : ['chairperson', 'ids_principal', 'dean'])
+                                    ? selectedFolderType.idsRoute
+                                    : ['chairperson', 'ids_principal', 'dean'])
                                   : (selectedFolderType.cessRoute && selectedFolderType.cessRoute.length > 0
-                                      ? selectedFolderType.cessRoute
-                                      : ['chairperson', 'dean'])
+                                    ? selectedFolderType.cessRoute
+                                    : ['chairperson', 'dean'])
                                 )
                                   .map((r) => OFFICE_LABEL[r as keyof typeof OFFICE_LABEL] || r)
                                   .join(' → ')}{' '}
@@ -1060,6 +1066,9 @@ export function AllDocumentsPage() {
                               <span className="font-mono text-xs font-bold text-ink-600">
                                 {controlNumber(doc)}
                               </span>
+                              <Badge tone="brand" dot={false}>
+                                AY {docAcademicYear(doc)}
+                              </Badge>
                               <Badge tone="neutral" dot={false}>
                                 {revisionLabel(doc.revision)}
                               </Badge>
@@ -1244,96 +1253,96 @@ export function AllDocumentsPage() {
                     </EmptyState>
                   </Card>
                 ) : (
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-2">
-                  {displayedTypes.map((t) => {
-                    const typeDocs = unitDocs.filter((d) => d.typeId === t.id)
-                    const toCheckCount = typeDocs.filter((d) => d.status === 'submitted').length
-                    const inReviewCount = typeDocs.filter((d) => d.status === 'with_office').length
-                    const readyCount = typeDocs.filter((d) => d.status === 'ready').length
-                    const returnedCount = typeDocs.filter((d) => d.status === 'returned').length
-                    const rejectedCount = typeDocs.filter((d) => d.status === 'rejected').length
+                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-2">
+                    {displayedTypes.map((t) => {
+                      const typeDocs = unitDocs.filter((d) => d.typeId === t.id)
+                      const toCheckCount = typeDocs.filter((d) => d.status === 'submitted').length
+                      const inReviewCount = typeDocs.filter((d) => d.status === 'with_office').length
+                      const readyCount = typeDocs.filter((d) => d.status === 'ready').length
+                      const returnedCount = typeDocs.filter((d) => d.status === 'returned').length
+                      const rejectedCount = typeDocs.filter((d) => d.status === 'rejected').length
 
-                    return (
-                      <Card
-                        key={t.id}
-                        className="group flex flex-col justify-between overflow-hidden border-ink-200 transition-all duration-200 hover:-translate-y-0.5 hover:border-brand-400 hover:shadow-md"
-                      >
-                        <div className="p-5 sm:p-6">
-                          <div className="flex items-start justify-between gap-3">
-                            <div
-                              onClick={() => setSelectedFolderTypeId(t.id)}
-                              className="flex size-12 shrink-0 cursor-pointer items-center justify-center rounded-2xl bg-brand-50 text-brand-700 ring-1 ring-brand-200/60 transition-transform group-hover:scale-105 group-hover:bg-brand-600 group-hover:text-white"
-                            >
-                              <Folder className="size-6" />
+                      return (
+                        <Card
+                          key={t.id}
+                          className="group flex flex-col justify-between overflow-hidden border-ink-200 transition-all duration-200 hover:-translate-y-0.5 hover:border-brand-400 hover:shadow-md"
+                        >
+                          <div className="p-5 sm:p-6">
+                            <div className="flex items-start justify-between gap-3">
+                              <div
+                                onClick={() => setSelectedFolderTypeId(t.id)}
+                                className="flex size-12 shrink-0 cursor-pointer items-center justify-center rounded-2xl bg-brand-50 text-brand-700 ring-1 ring-brand-200/60 transition-transform group-hover:scale-105 group-hover:bg-brand-600 group-hover:text-white"
+                              >
+                                <Folder className="size-6" />
+                              </div>
+
+                              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                {toCheckCount > 0 && (
+                                  <Badge tone="warning" dot={false}>
+                                    {toCheckCount} To Check
+                                  </Badge>
+                                )}
+                                {inReviewCount > 0 && (
+                                  <Badge tone="brand" dot={false}>
+                                    {inReviewCount} In Review
+                                  </Badge>
+                                )}
+                                {readyCount > 0 && (
+                                  <Badge tone="success" dot={false}>
+                                    {readyCount} Ready
+                                  </Badge>
+                                )}
+                                {returnedCount > 0 && (
+                                  <Badge tone="warning" dot={false}>
+                                    {returnedCount} Returned
+                                  </Badge>
+                                )}
+                                {rejectedCount > 0 && (
+                                  <Badge tone="danger" dot={false}>
+                                    {rejectedCount} Rejected
+                                  </Badge>
+                                )}
+                                <span className="rounded-full bg-ink-100 px-2.5 py-0.5 text-xs font-semibold text-ink-700">
+                                  {typeDocs.length === 1 ? '1 record' : `${typeDocs.length} records`}
+                                </span>
+                              </div>
                             </div>
 
-                            <div className="flex flex-wrap items-center justify-end gap-1.5">
-                              {toCheckCount > 0 && (
-                                <Badge tone="warning" dot={false}>
-                                  {toCheckCount} To Check
-                                </Badge>
-                              )}
-                              {inReviewCount > 0 && (
-                                <Badge tone="brand" dot={false}>
-                                  {inReviewCount} In Review
-                                </Badge>
-                              )}
-                              {readyCount > 0 && (
-                                <Badge tone="success" dot={false}>
-                                  {readyCount} Ready
-                                </Badge>
-                              )}
-                              {returnedCount > 0 && (
-                                <Badge tone="warning" dot={false}>
-                                  {returnedCount} Returned
-                                </Badge>
-                              )}
-                              {rejectedCount > 0 && (
-                                <Badge tone="danger" dot={false}>
-                                  {rejectedCount} Rejected
-                                </Badge>
-                              )}
-                              <span className="rounded-full bg-ink-100 px-2.5 py-0.5 text-xs font-semibold text-ink-700">
-                                {typeDocs.length === 1 ? '1 record' : `${typeDocs.length} records`}
-                              </span>
+                            <div className="mt-4">
+                              <h3
+                                onClick={() => setSelectedFolderTypeId(t.id)}
+                                className="cursor-pointer text-base font-bold text-ink-950 transition-colors group-hover:text-brand-800"
+                              >
+                                {t.name}
+                              </h3>
+                              <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-ink-600">
+                                {t.summary}
+                              </p>
                             </div>
                           </div>
 
-                          <div className="mt-4">
-                            <h3
+                          {/* Folder Card Actions */}
+                          <div className="flex items-center justify-between border-t border-ink-100 bg-ink-50/50 px-5 py-3">
+                            <button
+                              type="button"
                               onClick={() => setSelectedFolderTypeId(t.id)}
-                              className="cursor-pointer text-base font-bold text-ink-950 transition-colors group-hover:text-brand-800"
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:text-brand-900"
                             >
-                              {t.name}
-                            </h3>
-                            <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-ink-600">
-                              {t.summary}
-                            </p>
+                              Open Folder <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleOpenWalkIn(t.id)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-brand-700 shadow-2xs ring-1 ring-ink-200 hover:bg-brand-50"
+                            >
+                              <FilePlus2 className="size-3 text-brand-600" /> Encode Walk-In
+                            </button>
                           </div>
-                        </div>
-
-                        {/* Folder Card Actions */}
-                        <div className="flex items-center justify-between border-t border-ink-100 bg-ink-50/50 px-5 py-3">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedFolderTypeId(t.id)}
-                            className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:text-brand-900"
-                          >
-                            Open Folder <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleOpenWalkIn(t.id)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-brand-700 shadow-2xs ring-1 ring-ink-200 hover:bg-brand-50"
-                          >
-                            <FilePlus2 className="size-3 text-brand-600" /> Encode Walk-In
-                          </button>
-                        </div>
-                      </Card>
-                    )
-                  })}
-                </div>
+                        </Card>
+                      )
+                    })}
+                  </div>
                 )
               ) : (
                 /* CUSTOM FOLDERS GRID (PB-58) */
@@ -1606,6 +1615,18 @@ export function AllDocumentsPage() {
                     {t.name}
                   </option>
                 ))}
+              </Select>
+            </Field>
+
+            <Field label="Academic Year" required hint="Academic Year of filing for document tracking.">
+              <Select
+                value={walkInAcademicYear}
+                onChange={(e) => setWalkInAcademicYear(e.target.value)}
+                className="w-full"
+              >
+                <option value="2026-2027">AY 2026–2027 (Current)</option>
+                <option value="2025-2026">AY 2025–2026</option>
+                <option value="2024-2025">AY 2024–2025</option>
               </Select>
             </Field>
           </div>

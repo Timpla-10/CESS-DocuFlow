@@ -20,12 +20,12 @@ import {
   Search,
   SearchX,
   ShieldCheck,
+  ArrowLeft,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   DocumentPreviewModal,
-  exportDocumentsCsv,
   formatSize,
 } from '../../components/documents'
 import { Input, Select } from '../../components/form'
@@ -41,6 +41,7 @@ import {
 } from '../../components/ui'
 import {
   controlNumber,
+  docAcademicYear,
   downloadGeneratedPdf,
   revisionLabel,
 } from '../../content/language'
@@ -87,6 +88,7 @@ export function ArchivePage() {
   const [previewDoc, setPreviewDoc] = useState<DocRecord | null>(null)
 
   // Search & Filter State
+  const [selectedAcademicYear, setSelectedAcademicYear] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [originFilter, setOriginFilter] = useState<'' | 'CESS' | 'IDS'>('')
   const [recordStatusFilter, setRecordStatusFilter] = useState<'all' | 'released' | 'rejected'>('all')
@@ -113,6 +115,18 @@ export function ArchivePage() {
     [db.documents, recordStatusFilter],
   )
 
+  // Available Academic Years in the Archive Vault
+  const availableAcademicYears = useMemo(() => {
+    const years = new Set<string>()
+    years.add('2026-2027')
+    years.add('2025-2026')
+    years.add('2024-2025')
+    for (const d of archivedDocs) {
+      years.add(docAcademicYear(d))
+    }
+    return Array.from(years).sort().reverse()
+  }, [archivedDocs])
+
   const hasSearchOrFilter = !!(
     searchQuery.trim() ||
     originFilter ||
@@ -128,6 +142,7 @@ export function ArchivePage() {
 
     return archivedDocs
       .filter((d) => {
+        if (selectedAcademicYear && selectedAcademicYear !== 'all' && docAcademicYear(d) !== selectedAcademicYear) return false
         if (selectedTypeId && d.typeId !== selectedTypeId) return false
         if (originFilter && d.origin !== originFilter) return false
         if (fromMs !== null || toMs !== null) {
@@ -166,12 +181,13 @@ export function ArchivePage() {
         const bTime = new Date(docReleasedAt(b)).getTime()
         return sortOrder === 'newest' ? bTime - aTime : aTime - bTime
       })
-  }, [archivedDocs, selectedTypeId, originFilter, dateFrom, dateTo, searchQuery, sortOrder, db])
+  }, [archivedDocs, selectedAcademicYear, selectedTypeId, originFilter, dateFrom, dateTo, searchQuery, sortOrder, db])
 
   // Build Category Folder summaries
   const categoryFolders = useMemo(() => {
     const folders = db.documentTypes.map((docType) => {
       const docsInFolder = archivedDocs
+        .filter((d) => !selectedAcademicYear || selectedAcademicYear === 'all' || docAcademicYear(d) === selectedAcademicYear)
         .filter((d) => d.typeId === docType.id)
         .filter((d) => (!originFilter ? true : d.origin === originFilter))
         .sort(
@@ -203,7 +219,7 @@ export function ArchivePage() {
       }
       return a.docType.name.localeCompare(b.docType.name)
     })
-  }, [db.documentTypes, archivedDocs, originFilter])
+  }, [db.documentTypes, archivedDocs, selectedAcademicYear, originFilter])
 
   const populatedFolderCount = useMemo(
     () => categoryFolders.filter((f) => f.count > 0).length,
@@ -287,21 +303,6 @@ export function ArchivePage() {
         eyebrow="Compliance & Audit Vault"
         title="College Document Archive"
         description="Completed and released documents permanently retained for institutional auditing, accreditation compliance, and academic records."
-        actions={
-          <Button
-            variant="secondary"
-            icon={Download}
-            onClick={() => {
-              exportDocumentsCsv(db, filteredDocs, 'CESS_DocuFlow_Archived_Records')
-              toast.info(
-                'Archive Exported',
-                `Exported ${filteredDocs.length} archived record(s) to CSV.`,
-              )
-            }}
-          >
-            Export Archive ({filteredDocs.length})
-          </Button>
-        }
       />
 
       {/* Vault Quick Metrics Strip */}
@@ -383,11 +384,12 @@ export function ArchivePage() {
               type="button"
               onClick={() => {
                 setSelectedTypeId(null)
+                setSelectedAcademicYear(null)
                 setGroupMode('folders')
               }}
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-semibold transition-colors',
-                !selectedTypeId && groupMode === 'folders'
+                !selectedAcademicYear && !selectedTypeId && groupMode === 'folders'
                   ? 'bg-brand-600 text-white shadow-xs'
                   : 'text-ink-700 hover:bg-ink-100 hover:text-brand-800',
               )}
@@ -395,6 +397,27 @@ export function ArchivePage() {
               <Home className="size-3.5 shrink-0" aria-hidden />
               <span>Archive Vault</span>
             </button>
+
+            {selectedAcademicYear && (
+              <>
+                <ChevronRight className="size-4 shrink-0 text-ink-400" aria-hidden />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedTypeId(null)
+                  }}
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-bold transition-colors',
+                    !selectedFolder
+                      ? 'bg-brand-50 text-brand-900 ring-1 ring-inset ring-brand-200'
+                      : 'text-ink-700 hover:bg-ink-100 hover:text-brand-800',
+                  )}
+                >
+                  <Calendar className="size-3.5 shrink-0 text-brand-600" />
+                  <span>{selectedAcademicYear === 'all' ? 'All Academic Years' : `AY ${selectedAcademicYear}`}</span>
+                </button>
+              </>
+            )}
 
             {selectedFolder && (
               <>
@@ -511,6 +534,76 @@ export function ArchivePage() {
               </button>
             </div>
           </div>
+        </div>
+
+        {/* Quick Academic Year Switcher Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink-100 bg-brand-50/30 px-5 py-2.5 sm:px-6">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-bold text-ink-700">Academic Year:</span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedAcademicYear(null)
+                  setSelectedTypeId(null)
+                }}
+                className={cn(
+                  'rounded-lg px-2.5 py-1 text-xs font-semibold transition-all',
+                  !selectedAcademicYear
+                    ? 'bg-brand-600 text-white shadow-2xs'
+                    : 'bg-white text-ink-700 ring-1 ring-ink-200 hover:bg-ink-50 hover:text-ink-950',
+                )}
+              >
+                AY Cabinets
+              </button>
+              {availableAcademicYears.map((ay) => (
+                <button
+                  key={ay}
+                  type="button"
+                  onClick={() => {
+                    setSelectedAcademicYear(ay)
+                    setSelectedTypeId(null)
+                  }}
+                  className={cn(
+                    'rounded-lg px-2.5 py-1 text-xs font-semibold transition-all',
+                    selectedAcademicYear === ay
+                      ? 'bg-brand-600 text-white shadow-2xs'
+                      : 'bg-white text-ink-700 ring-1 ring-ink-200 hover:bg-ink-50 hover:text-ink-950',
+                  )}
+                >
+                  AY {ay}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedAcademicYear('all')
+                  setSelectedTypeId(null)
+                }}
+                className={cn(
+                  'rounded-lg px-2.5 py-1 text-xs font-semibold transition-all',
+                  selectedAcademicYear === 'all'
+                    ? 'bg-brand-600 text-white shadow-2xs'
+                    : 'bg-white text-ink-700 ring-1 ring-ink-200 hover:bg-ink-50 hover:text-ink-950',
+                )}
+              >
+                All Years
+              </button>
+            </div>
+          </div>
+
+          {selectedAcademicYear && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedAcademicYear(null)
+                setSelectedTypeId(null)
+              }}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:text-brand-900"
+            >
+              <ArrowLeft className="size-3.5" /> Back to AY Cabinets
+            </button>
+          )}
         </div>
 
         {/* Search & Filter Toolbar */}
@@ -755,10 +848,151 @@ export function ArchivePage() {
         )}
 
         {/* ================================================================ */}
-        {/* 2. ROOT ARCHIVE VIEW (CATEGORY FOLDERS + RECENT RELEASES)        */}
+        {/* 2. ROOT ARCHIVE VIEW (ACADEMIC YEAR SELECTION OR FOLDERS)        */}
         {/* ================================================================ */}
-        {showRootFoldersView && (
+        {showRootFoldersView && !selectedAcademicYear && (
           <div className="p-5 sm:p-6 space-y-8">
+            <section aria-labelledby="ay-vaults-heading">
+              <div className="mb-6">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-50 px-3 py-1 text-xs font-bold text-brand-800 ring-1 ring-inset ring-brand-200">
+                  <Calendar className="size-3.5" aria-hidden />
+                  Academic Year Archive Cabinets
+                </span>
+                <h2
+                  id="ay-vaults-heading"
+                  className="mt-2 text-lg font-black tracking-tight text-ink-900"
+                >
+                  Select an Academic Year
+                </h2>
+                <p className="mt-1 text-xs text-ink-600 max-w-2xl">
+                  Institutional documents are organized by Academic Year. Click an Academic Year below to open its category folders and archived records.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {availableAcademicYears.map((ay) => {
+                  const docsInYear = archivedDocs.filter((d) => docAcademicYear(d) === ay)
+                  const sizeInYear = docsInYear.reduce((acc, d) => acc + docTotalSizeKb(d), 0)
+                  const categoriesInYear = new Set(docsInYear.map((d) => d.typeId)).size
+
+                  return (
+                    <button
+                      key={ay}
+                      type="button"
+                      onClick={() => setSelectedAcademicYear(ay)}
+                      className="group flex flex-col justify-between rounded-2xl border-2 border-transparent bg-white p-5 text-left shadow-card ring-1 ring-ink-200/80 transition-all duration-200 hover:-translate-y-1 hover:border-brand-500 hover:shadow-raised"
+                    >
+                      <div>
+                        <div className="flex items-start justify-between gap-3">
+                          <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-brand-50 text-brand-700 ring-1 ring-inset ring-brand-200/70 group-hover:bg-brand-600 group-hover:text-white transition-colors">
+                            <Archive className="size-6" aria-hidden />
+                          </span>
+                          <span className="inline-flex items-center rounded-lg bg-brand-50 px-2.5 py-1 text-xs font-extrabold text-brand-800 ring-1 ring-inset ring-brand-200/60">
+                            {plural(docsInYear.length, 'record')}
+                          </span>
+                        </div>
+
+                        <div className="mt-4">
+                          <span className="text-[11px] font-extrabold uppercase tracking-wider text-brand-700">
+                            Archive Vault
+                          </span>
+                          <h3 className="text-base font-black text-ink-950 group-hover:text-brand-700 transition-colors">
+                            Academic Year {ay}
+                          </h3>
+                          <p className="mt-1 text-xs text-ink-500">
+                            {categoriesInYear > 0
+                              ? `${plural(categoriesInYear, 'category')} with archived records`
+                              : 'No documents filed yet for this academic year'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="mt-5 flex items-center justify-between border-t border-ink-100 pt-3 text-xs">
+                        <span className="font-mono font-semibold text-ink-600">
+                          {sizeInYear > 0 ? formatSize(sizeInYear) : '0 KB'}
+                        </span>
+                        <span className="inline-flex items-center gap-1 font-bold text-brand-700 group-hover:translate-x-0.5 transition-transform">
+                          <span>Open Year Vault</span>
+                          <ChevronRight className="size-4" aria-hidden />
+                        </span>
+                      </div>
+                    </button>
+                  )
+                })}
+
+                {/* All Academic Years Combined Card */}
+                <button
+                  type="button"
+                  onClick={() => setSelectedAcademicYear('all')}
+                  className="group flex flex-col justify-between rounded-2xl border-2 border-dashed border-ink-200 bg-ink-50/50 p-5 text-left transition-all duration-200 hover:-translate-y-1 hover:border-brand-400 hover:bg-white hover:shadow-raised"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-ink-100 text-ink-600 ring-1 ring-inset ring-ink-200 group-hover:bg-brand-600 group-hover:text-white transition-colors">
+                        <Files className="size-6" aria-hidden />
+                      </span>
+                      <span className="inline-flex items-center rounded-lg bg-ink-200/70 px-2.5 py-1 text-xs font-extrabold text-ink-700">
+                        {plural(archivedDocs.length, 'total record')}
+                      </span>
+                    </div>
+
+                    <div className="mt-4">
+                      <span className="text-[11px] font-extrabold uppercase tracking-wider text-ink-500">
+                        Institutional Repository
+                      </span>
+                      <h3 className="text-base font-black text-ink-950 group-hover:text-brand-700 transition-colors">
+                        All Academic Years
+                      </h3>
+                      <p className="mt-1 text-xs text-ink-500">
+                        Browse all archived document categories across all years simultaneously.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="mt-5 flex items-center justify-between border-t border-ink-200/60 pt-3 text-xs">
+                    <span className="font-mono font-semibold text-ink-600">
+                      {formatSize(totalVaultSizeKb)}
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-bold text-brand-700 group-hover:translate-x-0.5 transition-transform">
+                      <span>View All Years</span>
+                      <ChevronRight className="size-4" aria-hidden />
+                    </span>
+                  </div>
+                </button>
+              </div>
+            </section>
+          </div>
+        )}
+
+        {showRootFoldersView && selectedAcademicYear && (
+          <div className="p-5 sm:p-6 space-y-8">
+            {/* Active Academic Year Banner */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-brand-50/60 p-4 ring-1 ring-inset ring-brand-200">
+              <div className="flex items-center gap-3">
+                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-brand-600 text-white shadow-2xs">
+                  <Calendar className="size-5" aria-hidden />
+                </span>
+                <div>
+                  <h3 className="text-sm font-black text-brand-950">
+                    {selectedAcademicYear === 'all'
+                      ? 'All Academic Years Archive Vault'
+                      : `Academic Year ${selectedAcademicYear} Archive Vault`}
+                  </h3>
+                  <p className="text-xs text-brand-800/80">
+                    Showing category folders and documents filed for {selectedAcademicYear === 'all' ? 'all academic years' : `AY ${selectedAcademicYear}`}.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedAcademicYear(null)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-brand-700 ring-1 ring-inset ring-brand-200 shadow-2xs hover:bg-brand-50 transition-colors"
+              >
+                <ArrowLeft className="size-3.5" aria-hidden />
+                <span>Switch Academic Year</span>
+              </button>
+            </div>
+
             {/* Top-Level Category Folders Section */}
             <section aria-labelledby="archive-folders-heading">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -1226,9 +1460,14 @@ function ArchiveGridCard({
             </div>
           </div>
 
-          <Badge tone={doc.origin === 'IDS' ? 'ids' : 'brand'} dot={false}>
-            {doc.origin}
-          </Badge>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="rounded bg-brand-50 px-1.5 py-0.5 text-[10px] font-bold text-brand-700 ring-1 ring-inset ring-brand-200/60">
+              AY {docAcademicYear(doc)}
+            </span>
+            <Badge tone={doc.origin === 'IDS' ? 'ids' : 'brand'} dot={false}>
+              {doc.origin}
+            </Badge>
+          </div>
         </div>
 
         {/* Document Title & Mini File Preview Strip */}
@@ -1358,6 +1597,7 @@ function ArchiveListTable({
             {showFolderBadge && (
               <th className="px-4 py-3.5 min-w-[180px]">Category Folder</th>
             )}
+            <th className="px-4 py-3.5 min-w-[110px] whitespace-nowrap">Academic Year</th>
             <th className="px-4 py-3.5 min-w-[90px]">Unit</th>
             <th className="px-4 py-3.5 min-w-[190px]">Requester</th>
             <th className="px-4 py-3.5 min-w-[150px] whitespace-nowrap">
@@ -1437,6 +1677,13 @@ function ArchiveListTable({
                     </button>
                   </td>
                 )}
+
+                {/* Academic Year */}
+                <td className="px-4 py-3.5 whitespace-nowrap">
+                  <span className="rounded bg-brand-50 px-2 py-0.5 text-xs font-bold text-brand-700 ring-1 ring-inset ring-brand-200/60">
+                    AY {docAcademicYear(doc)}
+                  </span>
+                </td>
 
                 {/* Unit */}
                 <td className="px-4 py-3.5">

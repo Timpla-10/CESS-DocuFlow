@@ -218,6 +218,7 @@ export function submitRequest(
     description: string
     customTypeName?: string
     documentNumber?: string
+    academicYear?: string
     files: NewFile[]
     encodedBySecretary?: boolean
     encodedByName?: string
@@ -256,6 +257,7 @@ export function submitRequest(
     typeId: type.id,
     customTypeName: customName,
     documentNumber: input.documentNumber?.trim() || undefined,
+    academicYear: input.academicYear?.trim() || (new Date(at).getMonth() + 1 >= 8 ? `${year}-${year + 1}` : `${year - 1}-${year}`),
     title: input.title.trim(),
     description: input.description.trim(),
     origin,

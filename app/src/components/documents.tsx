@@ -27,6 +27,7 @@ import {
   OFFICE_LABEL,
   STATUS_FILTER_LABEL,
   controlNumber,
+  docAcademicYear,
   externalOfficeLabel,
   historyTitle,
   historyTone,
@@ -579,8 +580,14 @@ export function DocumentList({
                     >
                       {d.title}
                     </Link>
-                    <span className="mt-1 block truncate text-xs text-ink-500">
-                      {type?.name} · <span className="font-mono">{controlNumber(d)}</span>
+                    <span className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-ink-500">
+                      <span className="rounded bg-brand-50 px-1.5 py-0.5 font-bold text-brand-700 ring-1 ring-inset ring-brand-200/60">
+                        AY {docAcademicYear(d)}
+                      </span>
+                      <span>·</span>
+                      <span>{type?.name}</span>
+                      <span>·</span>
+                      <span className="font-mono">{controlNumber(d)}</span>
                       {d.encodedBySecretary && ' · Walk-in'}
                     </span>
                   </td>
@@ -639,6 +646,9 @@ export function DocumentList({
             >
               <Link to={`/app/documents/${d.id}`} className="block w-full min-w-0 max-w-full px-3 py-3.5 hover:bg-brand-50/70 sm:px-4 sm:py-4">
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <span className="rounded bg-brand-50 px-1.5 py-0.5 text-2xs font-bold text-brand-700 ring-1 ring-inset ring-brand-200/60">
+                    AY {docAcademicYear(d)}
+                  </span>
                   <span className="font-mono text-xs font-bold text-brand-900 bg-brand-50 px-1.5 py-0.5 rounded border border-brand-200">
                     {controlNumber(d)}
                   </span>

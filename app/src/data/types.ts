@@ -195,6 +195,8 @@ export interface DocRecord {
   customTypeName?: string
   /** Number printed on or assigned to the source document. */
   documentNumber?: string
+  /** Academic Year associated with this document (e.g. 2026-2027). */
+  academicYear?: string
   signatures?: DocumentSignature[]
   title: string
   description: string
