@@ -65,6 +65,7 @@ export type NotificationPreference = 'both' | 'email_only' | 'in_system_only'
 
 export interface User {
   id: string
+  idNumber?: string
   name: string
   email: string
   role: Role

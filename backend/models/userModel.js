@@ -20,6 +20,7 @@ function normalizeUserRow(row) {
   return {
     id: row.user_id,
     user_id: row.user_id,
+    idNumber: row.id_number || row.idNumber || '',
     name: fullName || row.university_email,
     first_name: row.first_name,
     last_name: row.last_name,

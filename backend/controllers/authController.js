@@ -48,7 +48,7 @@ const AuthController = {
     try {
       const people = await UserModel.findAll();
       const users = people.filter((person) => person.active && (req.user.role === 'secretary' || person.role !== 'student'))
-        .map(({ id, name, email, role, origin, department, position, active }) => ({ id, name, email, role, origin, department, position, active }));
+        .map(({ id, idNumber, name, email, role, origin, department, position, active }) => ({ id, idNumber, name, email, role, origin, department, position, active }));
       res.json({ users });
     } catch (err) {
       next(err);

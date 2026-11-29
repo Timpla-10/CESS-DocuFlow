@@ -8,7 +8,6 @@ import {
   Trash2,
   UploadCloud,
   UserCheck,
-  UserPlus,
   UserX,
   Users,
   X,
@@ -65,6 +64,7 @@ export function UserManagementPage() {
   // User Create / Edit Dialog State
   const [isUserModalOpen, setIsUserModalOpen] = useState(false)
   const [editingUserId, setEditingUserId] = useState<string | undefined>(undefined)
+  const [uIdNumber, setUIdNumber] = useState('')
   const [uName, setUName] = useState('')
   const [uEmail, setUEmail] = useState('')
   const [uRole, setURole] = useState<Role>('student')
@@ -108,7 +108,10 @@ export function UserManagementPage() {
     return db.users.filter((u) => {
       if (userSearch.trim()) {
         const q = userSearch.toLowerCase()
+        const matchedWhitelist = db.whitelist.find((w) => w.email.toLowerCase() === u.email.toLowerCase())
+        const idNum = (u.idNumber || matchedWhitelist?.idNumber || '').toLowerCase()
         const matches =
+          idNum.includes(q) ||
           u.name.toLowerCase().includes(q) ||
           u.email.toLowerCase().includes(q) ||
           u.department.toLowerCase().includes(q) ||
@@ -121,7 +124,7 @@ export function UserManagementPage() {
       if (statusFilter === 'deactivated' && u.active) return false
       return true
     })
-  }, [db.users, userSearch, roleFilter, originFilter, statusFilter])
+  }, [db.users, db.whitelist, userSearch, roleFilter, originFilter, statusFilter])
 
   const filteredWhitelist = useMemo(() => {
     const list = db.whitelist ?? []
@@ -153,21 +156,10 @@ export function UserManagementPage() {
   // ---------------------------------------------------------------------------
   // Handlers: User Directory
   // ---------------------------------------------------------------------------
-  const openCreateUser = () => {
-    setEditingUserId(undefined)
-    setUName('')
-    setUEmail('')
-    setURole('student')
-    setUOrigin('CESS')
-    setUDept('BSEd English')
-    setUPos('Student')
-    setUNotifPref('both')
-    setUserErrors({})
-    setIsUserModalOpen(true)
-  }
-
   const openEditUser = (u: User) => {
+    const matchedWhitelist = db.whitelist.find((w) => w.email.toLowerCase() === u.email.toLowerCase())
     setEditingUserId(u.id)
+    setUIdNumber(u.idNumber || matchedWhitelist?.idNumber || '')
     setUName(u.name)
     setUEmail(u.email)
     setURole(u.role)
@@ -209,6 +201,7 @@ export function UserManagementPage() {
     try {
       await api.saveUserAccount(currentUser, {
         id: editingUserId,
+        idNumber: uIdNumber.trim() || undefined,
         name: uName.trim(),
         email: trimmedEmail,
         role: uRole,
@@ -541,11 +534,6 @@ export function UserManagementPage() {
             icon={Users}
             title="Authorized User Accounts & Role Assignments"
             description="View, edit roles, and toggle access for all university accounts (@msunaawan.edu.ph)."
-            action={
-              <Button size="sm" icon={UserPlus} onClick={openCreateUser}>
-                Create User Account
-              </Button>
-            }
           />
 
           {/* Filter Bar */}
@@ -555,7 +543,7 @@ export function UserManagementPage() {
                 <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-400" />
                 <input
                   type="text"
-                  placeholder="Search name, email, department..."
+                  placeholder="Search ID number, name, email, department..."
                   value={userSearch}
                   onChange={(e) => setUserSearch(e.target.value)}
                   className="h-9 w-full rounded-lg border border-ink-200 bg-white pl-9 pr-3 text-xs text-ink-900 placeholder:text-ink-400 focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
@@ -608,67 +596,82 @@ export function UserManagementPage() {
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-ink-100 text-xs font-semibold uppercase tracking-wider text-ink-500">
-                  <th className="px-5 py-3.5 min-w-[200px]">Name & Department</th>
-                  <th className="px-5 py-3.5 min-w-[180px]">Role & Origin</th>
+                  <th className="px-5 py-3.5 min-w-[140px]">ID Number</th>
+                  <th className="px-5 py-3.5 min-w-[200px]">Name &amp; Department</th>
+                  <th className="px-5 py-3.5 min-w-[160px]">Role &amp; Unit</th>
                   <th className="px-5 py-3.5 min-w-[200px]">University Email</th>
-                  <th className="px-5 py-3.5 min-w-[120px]">Status</th>
-                  <th className="px-5 py-3.5 min-w-[200px] text-right">Actions</th>
+                  <th className="px-5 py-3.5 min-w-[110px]">Status</th>
+                  <th className="px-5 py-3.5 min-w-[180px] text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-ink-100">
                 {filteredUsers.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-5 py-8 text-center text-xs text-ink-500">
+                    <td colSpan={6} className="px-5 py-8 text-center text-xs text-ink-500">
                       No user accounts match the selected filters.
                     </td>
                   </tr>
                 ) : (
-                  filteredUsers.map((u) => (
-                    <tr key={u.id} className="hover:bg-brand-50/40">
-                      <td className="px-5 py-3.5">
-                        <div className="font-semibold text-ink-900">{u.name}</div>
-                        <div className="mt-0.5 text-xs text-ink-500">{u.department}</div>
-                      </td>
-                      <td className="px-5 py-3.5 text-ink-700">
-                        <div className="flex items-center gap-2">
-                          <span className="font-semibold text-ink-800">{ROLE_LABEL[u.role]}</span>
-                          {u.origin && <Badge tone="neutral">{u.origin}</Badge>}
-                        </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-ink-500">
-                          <span>{u.position}</span>
-                          <span>·</span>
-                          <span className="font-medium text-ink-600">
-                            {u.notificationPreference === 'email_only'
-                              ? '📧 Email Only'
-                              : u.notificationPreference === 'in_system_only'
-                              ? '🔔 In-System Only'
-                              : '🔔+📧 Both'}
+                  filteredUsers.map((u) => {
+                    const matchedWhitelist = db.whitelist.find((w) => w.email.toLowerCase() === u.email.toLowerCase())
+                    const displayId = u.idNumber || matchedWhitelist?.idNumber || '—'
+
+                    return (
+                      <tr key={u.id} className="hover:bg-brand-50/40">
+                        {/* ID Number */}
+                        <td className="px-5 py-3.5 whitespace-nowrap">
+                          <span className="font-mono text-xs font-bold text-ink-900 bg-ink-100/80 px-2.5 py-1 rounded-md ring-1 ring-inset ring-ink-200">
+                            {displayId}
                           </span>
-                        </div>
-                      </td>
-                      <td className="px-5 py-3.5 font-mono text-xs text-ink-600">{u.email}</td>
-                      <td className="px-5 py-3.5 whitespace-nowrap">
-                        {u.active ? <Badge tone="success">Active</Badge> : <Badge tone="danger">Deactivated</Badge>}
-                      </td>
-                      <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                        <div className="flex items-center justify-end gap-2">
-                          <Button size="sm" variant="ghost" icon={Edit3} onClick={() => openEditUser(u)}>
-                            Edit / Role
-                          </Button>
-                          {u.id !== currentUser.id && (
-                            <Button
-                              size="sm"
-                              variant={u.active ? 'danger-soft' : 'secondary'}
-                              onClick={() => handleToggleUser(u.id, u.active)}
-                              icon={u.active ? UserX : UserCheck}
-                            >
-                              {u.active ? 'Deactivate' : 'Activate'}
+                        </td>
+
+                        {/* Name & Department */}
+                        <td className="px-5 py-3.5">
+                          <div className="font-semibold text-ink-900">{u.name}</div>
+                          <div className="mt-0.5 text-xs text-ink-500">{u.department}</div>
+                        </td>
+
+                        {/* Role & Unit */}
+                        <td className="px-5 py-3.5 text-ink-700">
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-ink-800">{ROLE_LABEL[u.role]}</span>
+                            {u.origin && (
+                              <Badge tone={u.origin === 'IDS' ? 'ids' : 'brand'} dot={false}>
+                                {u.origin}
+                              </Badge>
+                            )}
+                          </div>
+                        </td>
+
+                        {/* University Email */}
+                        <td className="px-5 py-3.5 font-mono text-xs text-ink-600">{u.email}</td>
+
+                        {/* Status */}
+                        <td className="px-5 py-3.5 whitespace-nowrap">
+                          {u.active ? <Badge tone="success">Active</Badge> : <Badge tone="danger">Deactivated</Badge>}
+                        </td>
+
+                        {/* Actions */}
+                        <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                          <div className="flex items-center justify-end gap-2">
+                            <Button size="sm" variant="ghost" icon={Edit3} onClick={() => openEditUser(u)}>
+                              Edit / Role
                             </Button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))
+                            {u.id !== currentUser.id && (
+                              <Button
+                                size="sm"
+                                variant={u.active ? 'danger-soft' : 'secondary'}
+                                onClick={() => handleToggleUser(u.id, u.active)}
+                                icon={u.active ? UserX : UserCheck}
+                              >
+                                {u.active ? 'Deactivate' : 'Activate'}
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })
                 )}
               </tbody>
             </table>
@@ -1044,7 +1047,7 @@ export function UserManagementPage() {
         open={isUserModalOpen}
         onClose={() => setIsUserModalOpen(false)}
         size="lg"
-        title={editingUserId ? 'Edit User Account & Role' : 'Create User Account'}
+        title="Edit User Account & Role"
         description="Configure university email, assign official roles, and designate CESS or IDS origin."
         busy={userBusy}
         footer={
@@ -1052,13 +1055,21 @@ export function UserManagementPage() {
             <Button variant="secondary" onClick={() => setIsUserModalOpen(false)} disabled={userBusy}>
               Cancel
             </Button>
-            <Button onClick={handleSaveUser} loading={userBusy} icon={UserPlus}>
-              {editingUserId ? 'Save Account Changes' : 'Create Account'}
+            <Button onClick={handleSaveUser} loading={userBusy} icon={Edit3}>
+              Save Account Changes
             </Button>
           </>
         }
       >
         <form onSubmit={handleSaveUser} className="space-y-5">
+          <Field label="ID Number (Student / Employee ID)">
+            <Input
+              value={uIdNumber}
+              onChange={(e) => setUIdNumber(e.target.value)}
+              placeholder="e.g. 2023-0142 or EMP-2020-05"
+            />
+          </Field>
+
           <Field label="Full Name" required error={userErrors.name}>
             <Input
               value={uName}

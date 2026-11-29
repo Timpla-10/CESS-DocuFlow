@@ -346,7 +346,15 @@ export const api = {
     ])
     await mutate((draft) => {
       const cachedUsers = draft.users.filter((user) => /^u-\d+$/.test(user.id) && !directory.users.some((item) => item.email === user.email))
-      draft.users = [...cachedUsers, ...directory.users.map((user) => ({ ...draft.users.find((item) => item.id === user.id), ...user }))]
+      draft.users = [...cachedUsers, ...directory.users.map((user) => {
+        const cached = draft.users.find((item) => item.id === user.id)
+        const whitelistEntry = draft.whitelist.find((w) => w.email.toLowerCase() === user.email.toLowerCase())
+        return {
+          ...cached,
+          ...user,
+          idNumber: user.idNumber || cached?.idNumber || whitelistEntry?.idNumber,
+        }
+      })]
       const cachedWhitelist = draft.whitelist.filter((entry) => /^wl-\d+$/.test(entry.id) && !whitelist.whitelist.some((item) => item.email === entry.email))
       draft.whitelist = [...cachedWhitelist, ...whitelist.whitelist.map((user): WhitelistEntry => {
         const cached = draft.whitelist.find((item) => item.email === user.email)
@@ -367,6 +375,7 @@ export const api = {
 
   async saveUserAccount(_actor: User, input: {
     id?: string
+    idNumber?: string
     name: string
     email: string
     role: Role
@@ -380,7 +389,7 @@ export const api = {
     const result = await postJson<{ user: User }>('/api/auth/users', { ...input, active: existing?.active ?? true })
     await mutate((draft) => {
       const index = draft.users.findIndex((user) => user.id === result.user.id)
-      const user = { ...result.user, position: input.position, notificationPreference: input.notificationPreference }
+      const user = { ...result.user, idNumber: input.idNumber || result.user.idNumber, position: input.position, notificationPreference: input.notificationPreference }
       if (index < 0) draft.users.push(user)
       else draft.users[index] = user
     })
