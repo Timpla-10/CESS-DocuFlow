@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const supabase = require('../config/database');
-const { buildPasswordResetUrl, resolveFrontendBaseUrl } = require('../config/server');
+const { isProductionRuntime } = require('../config/server');
 const UserModel = require('../models/userModel');
 const SessionModel = require('../models/sessionModel');
 const EmailService = require('./emailService');
@@ -670,8 +670,15 @@ const AuthService = {
     const otpCode = crypto.randomInt
       ? crypto.randomInt(100000, 1000000).toString()
       : Math.floor(100000 + Math.random() * 900000).toString();
-    const otpHash = sha256(otpCode);
+    const scopedOtpHash = sha256(`${cleanEmail}:${otpCode}`);
     const expiresAt = Date.now() + RESET_TOKEN_TTL_MS;
+
+    // Invalidate any prior in-memory OTP/reset records for this user on resend
+    for (const existingRecord of passwordResetTokens.values()) {
+      if (existingRecord.email === cleanEmail) {
+        existingRecord.used = true;
+      }
+    }
 
     const tokenRecord = {
       email: cleanEmail,
@@ -681,9 +688,9 @@ const AuthService = {
       used: false,
     };
     passwordResetTokens.set(tokenHash, tokenRecord);
-    passwordResetTokens.set(otpHash, tokenRecord);
+    passwordResetTokens.set(scopedOtpHash, tokenRecord);
 
-    // Persist SHA-256 hashed reset token & OTP in PostgreSQL so reset links survive Vercel cold starts
+    // Persist SHA-256 hashed reset token & 6-digit OTP in PostgreSQL so OTPs survive Vercel cold starts
     try {
       await SessionModel.createPasswordResetTokens({
         userId: profile.id,
@@ -694,34 +701,56 @@ const AuthService = {
         ttlMs: RESET_TOKEN_TTL_MS,
       });
     } catch (persistErr) {
-      console.warn('[PB-03] Warning: Could not persist password reset token to DB:', persistErr.message);
+      console.warn('[PB-03] Warning: Could not persist password reset OTP to DB:', persistErr.message);
     }
 
     // Also accept Figma demo code in non-production for instant prototyping
-    if (process.env.NODE_ENV !== 'production') {
-      passwordResetTokens.set(sha256('658485'), tokenRecord);
+    if (!isProductionRuntime()) {
+      passwordResetTokens.set(sha256(`${cleanEmail}:658485`), tokenRecord);
     }
 
-    const frontendBaseUrl = resolveFrontendBaseUrl({
-      redirectTo: options.redirectTo,
-      origin: options.origin,
-      referer: options.referer,
-    });
-    const resetUrl = buildPasswordResetUrl({
-      email: cleanEmail,
-      token: rawToken,
-      redirectTo: options.redirectTo,
-      origin: options.origin,
-      referer: options.referer,
-    });
-
-    // Best-effort trigger of Supabase Auth email recovery link (non-blocking if rate-limited)
+    // Dispatch OTP-only email via Nodemailer and AWAIT delivery so Vercel Serverless completes SMTP before returning.
+    // Note: We intentionally do NOT call supabase.auth.resetPasswordForEmail(), which sends an unbranded
+    // Supabase hyperlink email without an OTP code.
+    let mailResult;
     try {
-      await supabase.auth.resetPasswordForEmail(cleanEmail, {
-        redirectTo: resetUrl,
+      mailResult = await EmailService.sendPasswordResetEmail({
+        to: cleanEmail,
+        name: profile.name || cleanEmail,
+        code: otpCode,
+        expiresAt,
       });
-    } catch {
-      // Recovery token is managed deterministically above
+    } catch (mailErr) {
+      mailResult = {
+        success: false,
+        error: mailErr?.message || 'Email delivery failed.',
+      };
+    }
+
+    if (!mailResult || mailResult.success !== true) {
+      console.warn(
+        `[Nodemailer] Warning: Could not deliver password reset OTP email to ${cleanEmail}:`,
+        mailResult?.error || mailResult?.reason || 'unknown error'
+      );
+      recordSecurityEvent({
+        event: 'password_reset_delivery_failed',
+        email: cleanEmail,
+        userId: profile.id,
+        status: 'failure',
+        message: `Failed to deliver password reset OTP email to ${cleanEmail}.`,
+        metadata: {
+          deliveryChannel: 'university_email',
+          reason: mailResult?.reason || 'smtp_delivery_failed',
+        },
+      });
+
+      if (isProductionRuntime()) {
+        const err = new Error(
+          'We could not send your 6-digit verification code right now. Please try again later or contact the College Secretary.'
+        );
+        err.status = 503;
+        throw err;
+      }
     }
 
     recordSecurityEvent({
@@ -729,34 +758,27 @@ const AuthService = {
       email: cleanEmail,
       userId: profile.id,
       status: 'success',
-      message: `Password reset instructions dispatched to registered university email (${cleanEmail}).`,
+      message: `Password reset 6-digit OTP dispatched to registered university email (${cleanEmail}).`,
       metadata: {
         deliveryChannel: 'university_email',
         expiresAt: new Date(expiresAt).toISOString(),
       },
     });
 
-    // Dispatch real email via Nodemailer
-    EmailService.sendPasswordResetEmail({
-      to: cleanEmail,
-      name: profile.name || cleanEmail,
-      code: otpCode,
-      resetToken: rawToken,
-      resetUrl,
-      frontendUrl: frontendBaseUrl,
-      expiresAt,
-    }).catch((mailErr) => {
-      console.warn(`[Nodemailer] Warning: Could not deliver reset email to ${cleanEmail}:`, mailErr.message);
-    });
-
-    return {
+    const response = {
       success: true,
       email: cleanEmail,
-      message: `Password reset instructions have been sent to your registered university email (${cleanEmail}).`,
-      resetToken: rawToken,
-      code: otpCode,
+      message: `A 6-digit verification code has been sent to your registered university email (${cleanEmail}).`,
       expiresAt: new Date(expiresAt).toISOString(),
     };
+
+    // Never expose raw OTP or recovery token in production HTTP responses
+    if (!isProductionRuntime()) {
+      response.resetToken = rawToken;
+      response.code = otpCode;
+    }
+
+    return response;
   },
 
   /**
@@ -787,8 +809,12 @@ const AuthService = {
       throw err;
     }
 
+    const scopedOtpHash = providedEmail ? sha256(`${providedEmail}:${rawToken}`) : null;
     const tokenHash = sha256(rawToken);
-    let tokenRecord = passwordResetTokens.get(tokenHash) || null;
+    let tokenRecord =
+      (scopedOtpHash && passwordResetTokens.get(scopedOtpHash)) ||
+      passwordResetTokens.get(tokenHash) ||
+      null;
 
     // Fallback to PostgreSQL-persisted reset tokens (survives Vercel Serverless cold starts)
     if (!tokenRecord) {
@@ -925,8 +951,13 @@ const AuthService = {
       customPasswordHashes.set(targetEmail, sha256(newPassword));
     }
 
-    // Invalidate token immediately (single-use — both in-memory and in PostgreSQL)
+    // Invalidate token & OTP immediately (single-use — both in-memory and in PostgreSQL)
     tokenRecord.used = true;
+    for (const rec of passwordResetTokens.values()) {
+      if (rec.email === targetEmail) {
+        rec.used = true;
+      }
+    }
     try {
       await SessionModel.consumePasswordResetTokens(profile.id);
     } catch (consumeErr) {
@@ -945,8 +976,8 @@ const AuthService = {
       secretsToRedact: secrets,
     });
 
-    // Notify user of password update via Nodemailer
-    EmailService.sendPasswordChangedAlert({
+    // Notify user of password update via Nodemailer (awaited safely for Vercel Serverless)
+    await EmailService.sendPasswordChangedAlert({
       to: targetEmail,
       name: profile?.name || targetEmail,
     }).catch((err) => {
@@ -1105,8 +1136,8 @@ const AuthService = {
       secretsToRedact: secrets,
     });
 
-    // Notify user of password update via Nodemailer
-    EmailService.sendPasswordChangedAlert({
+    // Notify user of password update via Nodemailer (awaited safely for Vercel Serverless)
+    await EmailService.sendPasswordChangedAlert({
       to: cleanEmail,
       name: actor.name || cleanEmail,
     }).catch((err) => {
@@ -1343,8 +1374,8 @@ const AuthService = {
         reason: 'Verified against approved whitelist during self-registration.',
       });
 
-      // Send real email notification via Nodemailer
-      EmailService.sendAccountActivatedEmail({
+      // Send real email notification via Nodemailer (awaited safely for Vercel Serverless)
+      await EmailService.sendAccountActivatedEmail({
         to: cleanEmail,
         name: existingUser.name || cleanName,
         role: existingUser.role,
@@ -1425,8 +1456,8 @@ const AuthService = {
       });
     }
 
-    // Send real email notification via Nodemailer
-    EmailService.sendRegistrationQueuedEmail({
+    // Send real email notification via Nodemailer (awaited safely for Vercel Serverless)
+    await EmailService.sendRegistrationQueuedEmail({
       to: cleanEmail,
       name: cleanName,
       requestedRole: safePendingRole,
@@ -1496,8 +1527,8 @@ const AuthService = {
       reason: overrides.reason || 'Verified and approved by College Secretary.',
     });
 
-    // Send real activation email via Nodemailer
-    EmailService.sendAccountActivatedEmail({
+    // Send real activation email via Nodemailer (awaited safely for Vercel Serverless)
+    await EmailService.sendAccountActivatedEmail({
       to: reg.email,
       name: reg.name,
       role: verifiedRole,
@@ -1555,9 +1586,9 @@ const AuthService = {
       reason: reason || 'Application credentials could not be verified against institutional masterlists.',
     });
 
-    // PB-02: Notify student/faculty when Secretary rejects their account
+    // PB-02: Notify student/faculty when Secretary rejects their account (awaited safely for Vercel Serverless)
     if (reg?.email) {
-      EmailService.sendRegistrationRejectedEmail({
+      await EmailService.sendRegistrationRejectedEmail({
         to: reg.email,
         name: reg.name,
         reason: reason || 'Application credentials could not be verified against institutional masterlists.',

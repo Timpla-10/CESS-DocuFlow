@@ -218,32 +218,29 @@ const EmailService = {
   },
 
   /**
-   * PB-03: Send Password Reset Verification Code & Recovery Link
+   * PB-03: Send Password Reset 6-Digit Verification Code (OTP-only, no reset hyperlinks)
    */
   async sendPasswordResetEmail({
     to,
     name = 'Valued User',
     code = '658485',
-    resetToken,
-    resetUrl: providedResetUrl,
-    frontendUrl,
     expiresAt,
   }) {
     const formattedExpires = expiresAt
       ? new Date(expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      : '15 minutes';
+      : null;
 
-    const resetUrl =
-      providedResetUrl ||
-      buildPasswordResetUrl({
-        email: to,
-        token: resetToken || '',
-        origin: frontendUrl,
-      });
+    const expiryHtml = formattedExpires
+      ? `Valid for <strong>15 minutes</strong> (until <strong>${formattedExpires}</strong>). Single-use only.`
+      : `Valid for <strong>15 minutes</strong>. Single-use only.`;
+
+    const expiryText = formattedExpires
+      ? `Valid for 15 minutes (until ${formattedExpires}). Single-use only.`
+      : `Valid for 15 minutes. Single-use only.`;
 
     const contentHtml = `
       <h2 style="margin: 0 0 12px 0; font-size: 20px; font-weight: 700; color: #1E1035;">
-        Password Reset Request
+        Password Reset Verification Code
       </h2>
       <p style="margin: 0 0 16px 0; font-size: 14px; line-height: 1.6; color: #4B5563;">
         Hello <strong>${name}</strong>,<br>
@@ -252,24 +249,22 @@ const EmailService = {
 
       <div style="background-color: #FAF5FF; border: 1.5px dashed #A855F7; border-radius: 12px; padding: 20px; text-align: center; margin: 24px 0;">
         <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #7C3AED; margin-bottom: 6px;">
-          Your 6-Digit Verification Code
+          Your 6-Digit Verification Code (OTP)
         </div>
         <div style="font-family: 'Courier New', Courier, monospace; font-size: 34px; font-weight: 800; letter-spacing: 8px; color: #4C2882;">
           ${code}
         </div>
         <div style="font-size: 11px; color: #6B7280; margin-top: 8px;">
-          This code expires in <strong>${formattedExpires}</strong>. Single-use only.
+          ${expiryHtml}
         </div>
       </div>
 
-      <div style="text-align: center; margin: 24px 0;">
-        <a href="${resetUrl}" style="display: inline-block; background: linear-gradient(135deg, #7C3AED 0%, #6B21A8 100%); color: #FFFFFF; font-size: 14px; font-weight: 700; text-decoration: none; padding: 12px 28px; border-radius: 9999px; box-shadow: 0 4px 12px rgba(124, 58, 237, 0.35);">
-          Reset Password in DocuFlow
-        </a>
-      </div>
+      <p style="margin: 0 0 16px 0; font-size: 14px; line-height: 1.6; color: #4B5563;">
+        Enter this 6-digit verification code on the <strong>CESS DocuFlow</strong> password reset screen to create your new password.
+      </p>
 
       <div style="background-color: #FEF2F2; border-left: 4px solid #EF4444; padding: 12px 16px; border-radius: 4px; margin-top: 24px;">
-        <div style="font-size: 12px; font-weight: 700; color: #991B1B;">Security Reminder (PB-03)</div>
+        <div style="font-size: 12px; font-weight: 700; color: #991B1B;">Security Reminder</div>
         <div style="font-size: 12px; color: #7F1D1D; margin-top: 2px; line-height: 1.5;">
           If you did not request this password reset, please ignore this email or contact the College Secretary immediately. Your password has not been changed.
         </div>
@@ -279,20 +274,20 @@ const EmailService = {
     const text = `CESS DocuFlow - Password Reset Verification Code\n\n` +
       `Hello ${name},\n\n` +
       `We received a request to reset your password for your institutional account (${to}).\n\n` +
-      `YOUR 6-DIGIT VERIFICATION CODE: ${code}\n\n` +
-      `This code expires in ${formattedExpires}. Enter this code on the password reset screen or open:\n` +
-      `${resetUrl}\n\n` +
-      `If you did not request this, please contact the College Secretary.`;
+      `YOUR 6-DIGIT VERIFICATION CODE (OTP): ${code}\n\n` +
+      `${expiryText}\n` +
+      `Enter this 6-digit verification code on the CESS DocuFlow password reset screen to create your new password.\n\n` +
+      `If you did not request this, please ignore this email or contact the College Secretary.`;
 
     return this.sendMail({
       to,
-      subject: `[CESS DocuFlow] Password Reset Verification Code: ${code}`,
-      html: wrapHtmlLayout('Password Reset Request', contentHtml),
+      subject: '[CESS DocuFlow] Password Reset Verification Code',
+      html: wrapHtmlLayout('Password Reset Verification Code', contentHtml),
       text,
       notificationType: 'Status_Update',
-      secretsToRedact: [code, resetUrl],
+      secretsToRedact: [code],
       logTitle: '[CESS DocuFlow] Password Reset Verification Code ([REDACTED])',
-      logMessage: `Password reset verification email dispatched to ${to}. Sensitive code and recovery link redacted for security.`,
+      logMessage: `Password reset 6-digit OTP email dispatched to ${to}. Verification code redacted for security.`,
       allowRetry: false,
       eventCategory: 'system_email',
     });

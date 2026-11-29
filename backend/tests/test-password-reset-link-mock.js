@@ -173,14 +173,16 @@ async function runTests() {
       'http://localhost:5174/forgot-password?email=student.reset%40msunaawan.edu.ph&token=tokLocal'
     );
 
-    // 2. End-to-end HTTP flow in production/Vercel mode
+    // 2. End-to-end OTP-only HTTP flow in production/Vercel mode
     process.env.NODE_ENV = 'production';
     process.env.VERCEL = '1';
 
     UserModel.findByEmail = async (email) =>
       String(email).toLowerCase() === testUser.email ? testUser : null;
 
+    let supabaseResetCalls = 0;
     supabase.auth.resetPasswordForEmail = async (email, opts) => {
+      supabaseResetCalls += 1;
       lastSupabaseRedirect = opts?.redirectTo || null;
       return { data: {}, error: null };
     };
@@ -203,9 +205,19 @@ async function runTests() {
       },
     });
 
-    EmailService.sendPasswordResetEmail = async (payload) => {
-      lastEmailPayload = payload;
-      return { success: true };
+    const origSendMail = EmailService.sendMail;
+    let sendMailFinishedBeforeResponse = false;
+    let capturedMail = null;
+    let simulateSmtpFailure = false;
+
+    EmailService.sendMail = async (mailOptions) => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      if (simulateSmtpFailure) {
+        return { success: false, reason: 'smtp_not_configured', error: 'SMTP credentials are not configured.' };
+      }
+      capturedMail = mailOptions;
+      sendMailFinishedBeforeResponse = true;
+      return { success: true, messageId: '<mock-otp-email@msunaawan.edu.ph>' };
     };
     EmailService.sendPasswordChangedAlert = async () => ({ success: true });
 
@@ -238,84 +250,133 @@ async function runTests() {
         req.end();
       });
 
-    // 2A. Request reset from Vercel production Origin
-    const prodRes = await postJson(
-      '/api/auth/forgot-password',
-      { Origin: 'https://cess-docu-flow.vercel.app' },
-      { email: testUser.email }
-    );
-    assert.strictEqual(prodRes.status, 200);
-    assert.strictEqual(prodRes.body.success, true);
+    try {
+      // 2A. Request OTP reset from Vercel production Origin
+      const prodRes = await postJson(
+        '/api/auth/forgot-password',
+        { Origin: 'https://cess-docu-flow.vercel.app' },
+        { email: testUser.email }
+      );
+      assert.strictEqual(prodRes.status, 200);
+      assert.strictEqual(prodRes.body.success, true);
 
-    const expectedResetUrl = `https://cess-docu-flow.vercel.app/forgot-password?email=${encodeURIComponent(
-      testUser.email
-    )}&token=${encodeURIComponent(prodRes.body.resetToken)}`;
+      // Must NOT expose raw OTP or recovery token in production HTTP response
+      assert.strictEqual(prodRes.body.code, undefined, 'Production response must not expose raw OTP code');
+      assert.strictEqual(prodRes.body.resetToken, undefined, 'Production response must not expose raw resetToken');
 
-    assert.strictEqual(lastSupabaseRedirect, expectedResetUrl);
-    assert.strictEqual(lastEmailPayload?.resetUrl, expectedResetUrl);
+      // Must NOT call Supabase Auth resetPasswordForEmail (prevents broken localhost:3000 hyperlink email)
+      assert.strictEqual(supabaseResetCalls, 0, 'supabase.auth.resetPasswordForEmail must NOT be called');
 
-    // Verify reset token hashes were persisted to DB (survives Vercel cold start)
-    const persistedResetRows = mockSessionDb._rows.filter((r) => r.role === 'password_reset');
-    assert.strictEqual(persistedResetRows.length, 2, 'Both reset token and 6-digit OTP hashes must be persisted');
+      // Must AWAIT Nodemailer OTP email BEFORE returning HTTP response (prevents Vercel serverless drop)
+      assert.strictEqual(sendMailFinishedBeforeResponse, true, 'Nodemailer sendMail must finish before HTTP response');
+      assert(capturedMail, 'OTP email must be dispatched via EmailService.sendPasswordResetEmail');
 
-    // 2B. Confirm password reset using a cold-start-only persisted token (not in in-memory Map!)
-    const coldStartToken = crypto.randomBytes(24).toString('hex');
-    await SessionModel.createPasswordResetTokens({
-      userId: testUser.id,
-      email: testUser.email,
-      rawToken: coldStartToken,
-      otpCode: '918273',
-      expiresAt: Date.now() + 15 * 60 * 1000,
-      ttlMs: 15 * 60 * 1000,
-    });
+      // Extract the 6-digit OTP from the dispatched email and prove ZERO hyperlinks exist in HTML or text
+      const otpMatch = String(capturedMail.text || '').match(/YOUR 6-DIGIT VERIFICATION CODE \(OTP\):\s*(\d{6})/);
+      assert(otpMatch && otpMatch[1], `Expected 6-digit OTP in email text, got: ${capturedMail.text}`);
+      const firstOtp = otpMatch[1];
 
-    const newPassword = 'MyBrandNewPassword#2026!';
-    const confirmRes = await postJson(
-      '/api/auth/reset-password',
-      { Origin: 'https://cess-docu-flow.vercel.app' },
-      {
+      assert(capturedMail.html.includes(firstOtp), 'HTML email must contain the 6-digit OTP');
+      assert(!/<a\s+href=/i.test(capturedMail.html), 'HTML email must NOT contain any clickable <a href> hyperlinks');
+      assert(!/https?:\/\//i.test(capturedMail.html), 'HTML email must NOT contain any reset URLs');
+      assert(!/https?:\/\//i.test(capturedMail.text), 'Plain-text email must NOT contain any reset URLs');
+      assert(!/Reset Password in DocuFlow/i.test(capturedMail.html), 'HTML email must NOT contain a Reset Password button');
+
+      // Verify reset token & 6-digit OTP hashes were persisted to DB (survives Vercel cold start)
+      const persistedResetRows = mockSessionDb._rows.filter((r) => r.role === 'password_reset');
+      assert.strictEqual(persistedResetRows.length, 2, 'Both reset token and 6-digit OTP hashes must be persisted');
+
+      // 2B. Production fails cleanly with 503 if SMTP is unconfigured or fails (no silent fake 200)
+      simulateSmtpFailure = true;
+      const smtpFailRes = await postJson(
+        '/api/auth/forgot-password',
+        { Origin: 'https://cess-docu-flow.vercel.app' },
+        { email: testUser.email }
+      );
+      assert.strictEqual(smtpFailRes.status, 503, `Expected 503 when SMTP fails in prod, got ${smtpFailRes.status}`);
+      assert(smtpFailRes.body.error.includes('6-digit verification code'));
+      simulateSmtpFailure = false;
+
+      // 2C. Resend invalidates previous OTP so only the latest OTP works
+      const resendRes = await postJson(
+        '/api/auth/forgot-password',
+        { Origin: 'https://cess-docu-flow.vercel.app' },
+        { email: testUser.email }
+      );
+      assert.strictEqual(resendRes.status, 200);
+      const oldOtpAttempt = await postJson(
+        '/api/auth/reset-password',
+        { Origin: 'https://cess-docu-flow.vercel.app' },
+        {
+          email: testUser.email,
+          code: firstOtp,
+          newPassword: 'OldOtpPassword#2026!',
+          confirmPassword: 'OldOtpPassword#2026!',
+        }
+      );
+      assert.strictEqual(oldOtpAttempt.status, 400, 'Previous OTP must be invalidated after resend');
+
+      // 2D. Confirm password reset using a cold-start-only persisted 6-digit OTP (not in in-memory Map!)
+      const coldStartOtp = '918273';
+      await SessionModel.createPasswordResetTokens({
+        userId: testUser.id,
         email: testUser.email,
-        code: coldStartToken,
-        newPassword,
-        confirmPassword: newPassword,
-      }
-    );
-    assert.strictEqual(confirmRes.status, 200, `Cold-start password reset must succeed, got: ${JSON.stringify(confirmRes.body)}`);
-    assert.strictEqual(confirmRes.body.success, true);
-    assert.strictEqual(currentSupabasePassword, newPassword, 'Supabase Auth password must be updated to new password');
+        rawToken: crypto.randomBytes(24).toString('hex'),
+        otpCode: coldStartOtp,
+        expiresAt: Date.now() + 15 * 60 * 1000,
+        ttlMs: 15 * 60 * 1000,
+      });
 
-    // 2C. Replay of consumed cold-start token must fail (400 single-use)
-    const replayRes = await postJson(
-      '/api/auth/reset-password',
-      { Origin: 'https://cess-docu-flow.vercel.app' },
-      {
-        email: testUser.email,
-        code: coldStartToken,
-        newPassword: 'AnotherPassword#2026!',
-        confirmPassword: 'AnotherPassword#2026!',
-      }
-    );
-    assert.strictEqual(replayRes.status, 400);
-    assert(replayRes.body.error.includes('already been used'));
+      const newPassword = 'MyBrandNewPassword#2026!';
+      const confirmRes = await postJson(
+        '/api/auth/reset-password',
+        { Origin: 'https://cess-docu-flow.vercel.app' },
+        {
+          email: testUser.email,
+          code: coldStartOtp,
+          newPassword,
+          confirmPassword: newPassword,
+        }
+      );
+      assert.strictEqual(confirmRes.status, 200, `Cold-start 6-digit OTP reset must succeed, got: ${JSON.stringify(confirmRes.body)}`);
+      assert.strictEqual(confirmRes.body.success, true);
+      assert.strictEqual(currentSupabasePassword, newPassword, 'Supabase Auth password must be updated to new password');
 
-    // 2D. Old password must be rejected (401), NEW password must sign in cleanly (200)
-    const oldLoginRes = await postJson(
-      '/api/auth/login',
-      { Origin: 'https://cess-docu-flow.vercel.app' },
-      { email: testUser.email, password: 'OldPassword#2025!' }
-    );
-    assert.strictEqual(oldLoginRes.status, 401, 'Old password must be rejected after reset');
+      // 2E. Replay of consumed cold-start 6-digit OTP must fail (400 single-use)
+      const replayRes = await postJson(
+        '/api/auth/reset-password',
+        { Origin: 'https://cess-docu-flow.vercel.app' },
+        {
+          email: testUser.email,
+          code: coldStartOtp,
+          newPassword: 'AnotherPassword#2026!',
+          confirmPassword: 'AnotherPassword#2026!',
+        }
+      );
+      assert.strictEqual(replayRes.status, 400);
+      assert(replayRes.body.error.includes('already been used'));
 
-    const newLoginRes = await postJson(
-      '/api/auth/login',
-      { Origin: 'https://cess-docu-flow.vercel.app' },
-      { email: testUser.email, password: newPassword }
-    );
-    assert.strictEqual(newLoginRes.status, 200, `Login with new password must succeed, got: ${JSON.stringify(newLoginRes.body)}`);
-    assert.strictEqual(newLoginRes.body.verified, true);
-    assert(newLoginRes.body.token && newLoginRes.body.token.startsWith('sess_'));
+      // 2F. Old password must be rejected (401), NEW password must sign in cleanly (200)
+      const oldLoginRes = await postJson(
+        '/api/auth/login',
+        { Origin: 'https://cess-docu-flow.vercel.app' },
+        { email: testUser.email, password: 'OldPassword#2025!' }
+      );
+      assert.strictEqual(oldLoginRes.status, 401, 'Old password must be rejected after reset');
 
-    console.log('✅ ALL PASSWORD RESET LINK, COLD-START PERSISTENCE & POST-RESET LOGIN TESTS PASSED!');
+      const newLoginRes = await postJson(
+        '/api/auth/login',
+        { Origin: 'https://cess-docu-flow.vercel.app' },
+        { email: testUser.email, password: newPassword }
+      );
+      assert.strictEqual(newLoginRes.status, 200, `Login with new password must succeed, got: ${JSON.stringify(newLoginRes.body)}`);
+      assert.strictEqual(newLoginRes.body.verified, true);
+      assert(newLoginRes.body.token && newLoginRes.body.token.startsWith('sess_'));
+
+      console.log('✅ ALL OTP-ONLY PASSWORD RESET, ZERO-HYPERLINK, COLD-START & POST-RESET LOGIN TESTS PASSED!');
+    } finally {
+      EmailService.sendMail = origSendMail;
+    }
   } finally {
     if (server) await new Promise((resolve) => server.close(resolve));
     SessionModel._resetClient();
