@@ -129,16 +129,6 @@ export function OverviewPage() {
         eyebrow="College Secretary Dashboard"
         title="Document Processing Overview"
         description="Track active document queues, verify submissions, and release signed documents."
-        actions={
-          <div className="flex flex-wrap gap-2">
-            <ButtonLink to="/app/requirements-check" variant="primary">
-              Verify Submissions ({queues.toCheck.length})
-            </ButtonLink>
-            <ButtonLink to="/app/release" variant="secondary">
-              Ready for Release ({queues.ready.length})
-            </ButtonLink>
-          </div>
-        }
       />
 
       {/* Delay Alert if any documents exceed standard turnaround (REQ-WFM-3, REQ-WFM-8) */}
@@ -172,7 +162,7 @@ export function OverviewPage() {
           value={queues.toCheck.length}
           hint="Passed completeness check"
           icon={CheckSquare}
-          tone={queues.toCheck.length > 0 ? 'warning' : 'neutral'}
+          tone="brand"
         />
         <StatCard
           label="In Office Review"
@@ -186,21 +176,21 @@ export function OverviewPage() {
           value={queues.ready.length}
           hint="Ready for requester pickup"
           icon={PackageCheck}
-          tone={queues.ready.length > 0 ? 'success' : 'neutral'}
+          tone="brand"
         />
         <StatCard
           label="Returned for Revision"
           value={returnedDocs.length}
           hint="With requester for corrections"
           icon={RotateCcw}
-          tone={returnedDocs.length > 0 ? 'warning' : 'neutral'}
+          tone="brand"
         />
         <StatCard
           label="Disapproved / Rejected"
           value={rejectedDocs.length}
           hint="Officially closed records"
           icon={XCircle}
-          tone={rejectedDocs.length > 0 ? 'danger' : 'neutral'}
+          tone="brand"
         />
       </div>
 
