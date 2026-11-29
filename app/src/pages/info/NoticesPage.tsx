@@ -4,12 +4,15 @@ import {
   Eye,
   FileText,
   Megaphone,
+  Paperclip,
   Pencil,
   Plus,
   Search,
   Send,
   Trash2,
+  UploadCloud,
   Users,
+  X,
 } from 'lucide-react'
 import { useMemo, useState, type FormEvent } from 'react'
 import { useUser } from '../../app/session'
@@ -69,6 +72,7 @@ export function NoticesPage() {
   const [summary, setSummary] = useState('')
   const [content, setContent] = useState('')
   const [fileName, setFileName] = useState('')
+  const [uploadedFile, setUploadedFile] = useState<File | null>(null)
   const [isPosting, setIsPosting] = useState(false)
   const [formErrors, setFormErrors] = useState<{ title?: string; summary?: string }>({})
 
@@ -83,6 +87,7 @@ export function NoticesPage() {
   const [editSummary, setEditSummary] = useState('')
   const [editContent, setEditContent] = useState('')
   const [editFileName, setEditFileName] = useState('')
+  const [editUploadedFile, setEditUploadedFile] = useState<File | null>(null)
   const [isUpdating, setIsUpdating] = useState(false)
 
   // Delete notice state
@@ -174,6 +179,7 @@ export function NoticesPage() {
     setSummary('')
     setContent('')
     setFileName('')
+    setUploadedFile(null)
     setFormErrors({})
     setIsPostOpen(true)
   }
@@ -237,6 +243,7 @@ export function NoticesPage() {
     setEditSummary(n.summary)
     setEditContent(n.content || '')
     setEditFileName(n.fileName)
+    setEditUploadedFile(null)
   }
 
   const handleUpdate = async (e: FormEvent) => {
@@ -714,14 +721,81 @@ export function NoticesPage() {
             />
           </Field>
 
-          <Field label="Attached File Name (Optional)" hint="Official PDF file exported for this announcement">
-            <Input
-              type="text"
-              value={fileName}
-              onChange={(e) => setFileName(e.target.value)}
-              placeholder="e.g. Announcement.pdf"
-            />
-          </Field>
+          <div className="space-y-1.5">
+            <label className="flex items-center justify-between gap-2 text-sm font-semibold text-ink-800">
+              <span className="inline-flex items-center gap-1.5">
+                <Paperclip className="size-4 text-brand-700" aria-hidden />
+                <span>Attach Supporting Document</span>
+              </span>
+              <span className="text-xs font-normal text-ink-500">Optional</span>
+            </label>
+
+            {fileName ? (
+              <div className="flex items-center justify-between rounded-xl bg-brand-50/70 p-3 ring-1 ring-inset ring-brand-200">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-brand-600 text-white shadow-2xs">
+                    <FileText className="size-4" aria-hidden />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-bold text-brand-950">{fileName}</p>
+                    <p className="text-xs text-brand-700/80">
+                      {uploadedFile ? `${Math.round(uploadedFile.size / 1024)} KB` : 'Attached Official Document'}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <label className="cursor-pointer rounded-lg bg-white px-2.5 py-1 text-xs font-bold text-brand-700 ring-1 ring-inset ring-brand-200 hover:bg-brand-50 transition-colors">
+                    <span>Replace</span>
+                    <input
+                      type="file"
+                      accept=".pdf,.doc,.docx,.png,.jpg,.jpeg"
+                      className="sr-only"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0]
+                        if (file) {
+                          setUploadedFile(file)
+                          setFileName(file.name)
+                        }
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFileName('')
+                      setUploadedFile(null)
+                    }}
+                    className="grid size-7 place-items-center rounded-lg text-ink-500 hover:bg-danger-50 hover:text-danger-600 transition-colors"
+                    title="Remove attached file"
+                  >
+                    <X className="size-4" aria-hidden />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <label className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-ink-200 bg-ink-50/40 p-5 text-center cursor-pointer hover:border-brand-400 hover:bg-brand-50/20 transition-all">
+                <UploadCloud className="size-8 text-brand-600 mb-2" aria-hidden />
+                <span className="text-xs font-bold text-brand-700">
+                  Click to select file or drag &amp; drop here
+                </span>
+                <span className="mt-1 text-[11px] text-ink-500">
+                  PDF, Word (.docx), or images up to 25 MB
+                </span>
+                <input
+                  type="file"
+                  accept=".pdf,.doc,.docx,.png,.jpg,.jpeg"
+                  className="sr-only"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0]
+                    if (file) {
+                      setUploadedFile(file)
+                      setFileName(file.name)
+                    }
+                  }}
+                />
+              </label>
+            )}
+          </div>
         </form>
       </Dialog>
 
@@ -825,13 +899,81 @@ export function NoticesPage() {
             />
           </Field>
 
-          <Field label="Attachment File Name (Optional)">
-            <Input
-              type="text"
-              value={editFileName}
-              onChange={(e) => setEditFileName(e.target.value)}
-            />
-          </Field>
+          <div className="space-y-1.5">
+            <label className="flex items-center justify-between gap-2 text-sm font-semibold text-ink-800">
+              <span className="inline-flex items-center gap-1.5">
+                <Paperclip className="size-4 text-brand-700" aria-hidden />
+                <span>Attach Supporting Document</span>
+              </span>
+              <span className="text-xs font-normal text-ink-500">Optional</span>
+            </label>
+
+            {editFileName ? (
+              <div className="flex items-center justify-between rounded-xl bg-brand-50/70 p-3 ring-1 ring-inset ring-brand-200">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-brand-600 text-white shadow-2xs">
+                    <FileText className="size-4" aria-hidden />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-bold text-brand-950">{editFileName}</p>
+                    <p className="text-xs text-brand-700/80">
+                      {editUploadedFile ? `${Math.round(editUploadedFile.size / 1024)} KB` : 'Attached Official Document'}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <label className="cursor-pointer rounded-lg bg-white px-2.5 py-1 text-xs font-bold text-brand-700 ring-1 ring-inset ring-brand-200 hover:bg-brand-50 transition-colors">
+                    <span>Replace</span>
+                    <input
+                      type="file"
+                      accept=".pdf,.doc,.docx,.png,.jpg,.jpeg"
+                      className="sr-only"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0]
+                        if (file) {
+                          setEditUploadedFile(file)
+                          setEditFileName(file.name)
+                        }
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditFileName('')
+                      setEditUploadedFile(null)
+                    }}
+                    className="grid size-7 place-items-center rounded-lg text-ink-500 hover:bg-danger-50 hover:text-danger-600 transition-colors"
+                    title="Remove attached file"
+                  >
+                    <X className="size-4" aria-hidden />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <label className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-ink-200 bg-ink-50/40 p-5 text-center cursor-pointer hover:border-brand-400 hover:bg-brand-50/20 transition-all">
+                <UploadCloud className="size-8 text-brand-600 mb-2" aria-hidden />
+                <span className="text-xs font-bold text-brand-700">
+                  Click to select file or drag &amp; drop here
+                </span>
+                <span className="mt-1 text-[11px] text-ink-500">
+                  PDF, Word (.docx), or images up to 25 MB
+                </span>
+                <input
+                  type="file"
+                  accept=".pdf,.doc,.docx,.png,.jpg,.jpeg"
+                  className="sr-only"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0]
+                    if (file) {
+                      setEditUploadedFile(file)
+                      setEditFileName(file.name)
+                    }
+                  }}
+                />
+              </label>
+            )}
+          </div>
         </form>
       </Dialog>
 
