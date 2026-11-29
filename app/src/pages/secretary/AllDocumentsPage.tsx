@@ -13,10 +13,12 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  GraduationCap,
   School,
   Send,
   Trash2,
   UploadCloud,
+  Users,
 } from 'lucide-react'
 import { useState, useRef, type ChangeEvent, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -46,7 +48,7 @@ import { DocumentNumberField } from '../../components/DocumentNumberField'
 import { ACCEPTED_EXT, MAX_FILE_MB, type NewFile } from '../../data/engine'
 import { isDelayed, userById, visibleDocuments } from '../../data/selectors'
 import { api, useDb } from '../../data/store'
-import type { DocumentFolder, DocumentType, FolderCategory, Requirement } from '../../data/types'
+import type { DocumentFolder, DocumentType, FolderCategory, OfficeId, Requirement } from '../../data/types'
 import { formatDate } from '../../lib/time'
 
 const FOLDER_CATEGORY_LABELS: Record<FolderCategory, { label: string; tone: 'brand' | 'success' | 'warning' | 'neutral' | 'danger' }> = {
@@ -88,6 +90,121 @@ export function AllDocumentsPage() {
   const selectedFolderType: DocumentType | undefined = unitTypes.find(
     (t) => t.id === selectedFolderTypeId,
   )
+
+  // Switch tab for Student vs Faculty folders (Requested by College Secretary)
+  const [folderAudienceTab, setFolderAudienceTab] = useState<'student' | 'faculty' | 'all'>('student')
+
+  const studentTypes = unitTypes.filter((t) => t.audience === 'student')
+  const facultyTypes = unitTypes.filter((t) => t.audience === 'faculty')
+
+  const displayedTypes =
+    folderAudienceTab === 'student'
+      ? studentTypes
+      : folderAudienceTab === 'faculty'
+      ? facultyTypes
+      : unitTypes
+
+  // Create Document Folder Modal State (Requested by College Secretary)
+  const [isCreateDocFolderOpen, setIsCreateDocFolderOpen] = useState(false)
+  const [newDocFolderTitle, setNewDocFolderTitle] = useState('')
+  const [newDocFolderUnit, setNewDocFolderUnit] = useState<'CESS' | 'IDS' | 'both'>('CESS')
+  const [newDocFolderAudience, setNewDocFolderAudience] = useState<'student' | 'faculty'>('student')
+  const [newDocFolderDescription, setNewDocFolderDescription] = useState('')
+  const [newDocFolderTemplateFile, setNewDocFolderTemplateFile] = useState<File | null>(null)
+  const [newDocFolderRequirements, setNewDocFolderRequirements] = useState<string[]>([
+    'Duly Accomplished Form / Document Packet',
+  ])
+  const [requirementDraft, setRequirementDraft] = useState('')
+  const [createDocFolderBusy, setCreateDocFolderBusy] = useState(false)
+
+  const handleAddRequirement = () => {
+    if (!requirementDraft.trim()) return
+    setNewDocFolderRequirements((prev) => [...prev, requirementDraft.trim()])
+    setRequirementDraft('')
+  }
+
+  const handleRemoveRequirement = (index: number) => {
+    setNewDocFolderRequirements((prev) => prev.filter((_, i) => i !== index))
+  }
+
+  const handleCreateDocumentTypeFolder = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!newDocFolderTitle.trim()) {
+      toast.error('Title Required', 'Please enter a title for the folder.')
+      return
+    }
+
+    setCreateDocFolderBusy(true)
+    try {
+      let templateUrl: string | undefined
+      let templateName: string | undefined
+      if (newDocFolderTemplateFile) {
+        templateUrl = await saveUploadedFile(newDocFolderTemplateFile)
+        templateName = newDocFolderTemplateFile.name
+      }
+
+      const cleanedReqs: Requirement[] = newDocFolderRequirements
+        .filter((r) => r.trim())
+        .map((label, idx) => ({
+          id: `req-${Date.now()}-${idx}`,
+          label: label.trim(),
+          required: true,
+        }))
+
+      if (cleanedReqs.length === 0) {
+        cleanedReqs.push({
+          id: `req-${Date.now()}-0`,
+          label: `${newDocFolderTitle.trim()} Attachment`,
+          required: true,
+        })
+      }
+
+      const cessRoute: OfficeId[] =
+        newDocFolderUnit === 'IDS' ? [] : ['chairperson', 'dean']
+      const idsRoute: OfficeId[] =
+        newDocFolderUnit === 'CESS' ? [] : ['ids_principal', 'dean']
+
+      await api.saveDocumentType(user, {
+        id: `dt-${Date.now()}`,
+        name: newDocFolderTitle.trim(),
+        audience: newDocFolderAudience,
+        summary:
+          newDocFolderDescription.trim() ||
+          `Official folder and routing workflow for ${newDocFolderTitle.trim()}.`,
+        processingDays: [3, 5],
+        templateName,
+        templateUrl,
+        requirements: cleanedReqs,
+        cessRoute,
+        idsRoute,
+        higherApproval: [],
+      })
+
+      toast.success(
+        'Folder Created',
+        `Folder "${newDocFolderTitle.trim()}" successfully created for ${newDocFolderAudience === 'student' ? 'Students' : 'Faculty'} under ${newDocFolderUnit}.`,
+      )
+
+      setFolderAudienceTab(newDocFolderAudience)
+      if (newDocFolderUnit === 'IDS' && unitTab !== 'IDS') {
+        setUnitTab('IDS')
+      } else if (newDocFolderUnit === 'CESS' && unitTab !== 'CESS') {
+        setUnitTab('CESS')
+      }
+
+      setIsCreateDocFolderOpen(false)
+      setNewDocFolderTitle('')
+      setNewDocFolderDescription('')
+      setNewDocFolderTemplateFile(null)
+      setNewDocFolderRequirements(['Duly Accomplished Form / Document Packet'])
+      setRequirementDraft('')
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to create document folder.'
+      toast.error('Creation Failed', msg)
+    } finally {
+      setCreateDocFolderBusy(false)
+    }
+  }
 
   // PB-58: Custom Repository Folders State
   const [folderSubTab, setFolderSubTab] = useState<'categories' | 'custom'>('categories')
@@ -438,8 +555,28 @@ export function AllDocumentsPage() {
             >
               Export {unitTab} CSV ({unitDocs.length})
             </Button>
-            <Button onClick={() => handleOpenWalkIn()} icon={FilePlus2}>
-              Encode Walk-In Document
+            <Button
+              variant="secondary"
+              onClick={() => handleOpenWalkIn()}
+              icon={FilePlus2}
+            >
+              Encode Walk-In
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                setNewDocFolderTitle('')
+                setNewDocFolderUnit(unitTab)
+                setNewDocFolderAudience(folderAudienceTab === 'faculty' ? 'faculty' : 'student')
+                setNewDocFolderDescription('')
+                setNewDocFolderTemplateFile(null)
+                setNewDocFolderRequirements(['Duly Accomplished Form / Document Packet'])
+                setRequirementDraft('')
+                setIsCreateDocFolderOpen(true)
+              }}
+              icon={FolderPlus}
+            >
+              Create Folder
             </Button>
           </div>
         }
@@ -973,57 +1110,126 @@ export function AllDocumentsPage() {
           {/* VIEW 1: CATEGORY FOLDERS vs CUSTOM FOLDERS */}
           {viewMode === 'folders' && (
             <div className="space-y-4">
-              {/* Secondary Sub-Navigation for Folders: Official Types vs Custom Folders */}
+              {/* Secondary Sub-Navigation for Folders: Student vs Faculty Folders (Requested by College Secretary) */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink-100 pb-3">
-                <div className="flex items-center gap-1.5 rounded-xl bg-ink-100/70 p-1 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-ink-100/70 p-1 text-xs">
                   <button
                     type="button"
-                    onClick={() => setFolderSubTab('categories')}
+                    onClick={() => {
+                      setFolderSubTab('categories')
+                      setFolderAudienceTab('student')
+                    }}
                     className={cn(
                       'flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-bold transition-all',
-                      folderSubTab === 'categories'
+                      folderSubTab === 'categories' && folderAudienceTab === 'student'
+                        ? 'bg-white text-brand-950 shadow-2xs ring-1 ring-ink-200/50'
+                        : 'text-ink-600 hover:text-ink-950',
+                    )}
+                  >
+                    <GraduationCap className="size-3.5" />
+                    <span>Student Documents ({studentTypes.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFolderSubTab('categories')
+                      setFolderAudienceTab('faculty')
+                    }}
+                    className={cn(
+                      'flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-bold transition-all',
+                      folderSubTab === 'categories' && folderAudienceTab === 'faculty'
+                        ? 'bg-white text-brand-950 shadow-2xs ring-1 ring-ink-200/50'
+                        : 'text-ink-600 hover:text-ink-950',
+                    )}
+                  >
+                    <Users className="size-3.5" />
+                    <span>Faculty Documents ({facultyTypes.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFolderSubTab('categories')
+                      setFolderAudienceTab('all')
+                    }}
+                    className={cn(
+                      'flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-bold transition-all',
+                      folderSubTab === 'categories' && folderAudienceTab === 'all'
                         ? 'bg-white text-brand-950 shadow-2xs ring-1 ring-ink-200/50'
                         : 'text-ink-600 hover:text-ink-950',
                     )}
                   >
                     <Folder className="size-3.5" />
-                    <span>Official Categories ({unitTypes.length})</span>
+                    <span>All Folders ({unitTypes.length})</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setFolderSubTab('custom')}
-                    className={cn(
-                      'flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-bold transition-all',
-                      folderSubTab === 'custom'
-                        ? 'bg-white text-brand-950 shadow-2xs ring-1 ring-ink-200/50'
-                        : 'text-ink-600 hover:text-ink-950',
-                    )}
-                  >
-                    <FolderOpen className="size-3.5" />
-                    <span>Custom Repository Folders ({customFolders.length})</span>
-                  </button>
+                  {customFolders.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setFolderSubTab('custom')}
+                      className={cn(
+                        'flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-bold transition-all',
+                        folderSubTab === 'custom'
+                          ? 'bg-white text-brand-950 shadow-2xs ring-1 ring-ink-200/50'
+                          : 'text-ink-600 hover:text-ink-950',
+                      )}
+                    >
+                      <FolderOpen className="size-3.5" />
+                      <span>Custom Repositories ({customFolders.length})</span>
+                    </button>
+                  )}
                 </div>
 
-                {folderSubTab === 'custom' && user.role !== 'student' && (
+                {user.role !== 'student' && (
                   <Button
                     size="sm"
                     icon={FolderPlus}
                     onClick={() => {
-                      setNewFolderName('')
-                      setNewFolderCategory('academic')
-                      setNewFolderPurpose('')
-                      setNewFolderDescription('')
-                      setIsCreateFolderOpen(true)
+                      setNewDocFolderTitle('')
+                      setNewDocFolderUnit(unitTab)
+                      setNewDocFolderAudience(folderAudienceTab === 'faculty' ? 'faculty' : 'student')
+                      setNewDocFolderDescription('')
+                      setNewDocFolderTemplateFile(null)
+                      setNewDocFolderRequirements(['Duly Accomplished Form / Document Packet'])
+                      setRequirementDraft('')
+                      setIsCreateDocFolderOpen(true)
                     }}
                   >
-                    + Create Repository Folder
+                    + Create Folder
                   </Button>
                 )}
               </div>
 
               {folderSubTab === 'categories' ? (
+                displayedTypes.length === 0 ? (
+                  <Card className="p-8">
+                    <EmptyState
+                      icon={FolderOpen}
+                      title={`No ${folderAudienceTab === 'student' ? 'Student' : folderAudienceTab === 'faculty' ? 'Faculty' : ''} document folders found in ${unitTab}`}
+                      action={
+                        user.role !== 'student' ? (
+                          <Button
+                            icon={FolderPlus}
+                            onClick={() => {
+                              setNewDocFolderTitle('')
+                              setNewDocFolderUnit(unitTab)
+                              setNewDocFolderAudience(folderAudienceTab === 'faculty' ? 'faculty' : 'student')
+                              setNewDocFolderDescription('')
+                              setNewDocFolderTemplateFile(null)
+                              setNewDocFolderRequirements(['Duly Accomplished Form / Document Packet'])
+                              setRequirementDraft('')
+                              setIsCreateDocFolderOpen(true)
+                            }}
+                          >
+                            Create New Folder
+                          </Button>
+                        ) : undefined
+                      }
+                    >
+                      Establish official document category folders and checklists for {folderAudienceTab === 'student' ? 'students' : 'faculty'} in {unitTab}.
+                    </EmptyState>
+                  </Card>
+                ) : (
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-2">
-                  {unitTypes.map((t) => {
+                  {displayedTypes.map((t) => {
                     const typeDocs = unitDocs.filter((d) => d.typeId === t.id)
                     const toCheckCount = typeDocs.filter((d) => d.status === 'submitted').length
                     const inReviewCount = typeDocs.filter((d) => d.status === 'with_office').length
@@ -1120,6 +1326,7 @@ export function AllDocumentsPage() {
                     )
                   })}
                 </div>
+                )
               ) : (
                 /* CUSTOM FOLDERS GRID (PB-58) */
                 <div className="space-y-4">
@@ -1669,6 +1876,241 @@ export function AllDocumentsPage() {
             This action cannot be undone. System category folders are protected and cannot be deleted.
           </p>
         </div>
+      </Dialog>
+
+      {/* Create Document Folder Modal (Requested by College Secretary) */}
+      <Dialog
+        open={isCreateDocFolderOpen}
+        onClose={() => setIsCreateDocFolderOpen(false)}
+        title="Create Document Folder"
+        description="Establish an official document category folder under CESS or IDS for student or faculty paperwork."
+        busy={createDocFolderBusy}
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => setIsCreateDocFolderOpen(false)}
+              disabled={createDocFolderBusy}
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={handleCreateDocumentTypeFolder}
+              loading={createDocFolderBusy}
+              icon={FolderPlus}
+            >
+              Create Folder
+            </Button>
+          </>
+        }
+      >
+        <form onSubmit={handleCreateDocumentTypeFolder} className="space-y-4">
+          {/* 1. Title sa Folder */}
+          <Field
+            label="Folder Title / Document Name"
+            required
+            hint="Enter the official name or title of the folder."
+          >
+            <Input
+              value={newDocFolderTitle}
+              onChange={(e) => setNewDocFolderTitle(e.target.value)}
+              placeholder="e.g., Certificate of Good Moral / Faculty Study Leave"
+              required
+            />
+          </Field>
+
+          {/* 2. Asa na sya nga folder under ba sa CESS or IDS */}
+          <Field
+            label="Folder Unit Assignment"
+            required
+            hint="Specify whether this folder is for CESS, IDS, or both units."
+          >
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { value: 'CESS', label: 'CESS (College)', icon: Building2 },
+                { value: 'IDS', label: 'IDS (High School)', icon: School },
+                { value: 'both', label: 'Both Units', icon: Folder },
+              ].map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setNewDocFolderUnit(opt.value as 'CESS' | 'IDS' | 'both')}
+                  className={cn(
+                    'flex flex-col items-center justify-center gap-1.5 rounded-xl border p-3 text-center transition-all',
+                    newDocFolderUnit === opt.value
+                      ? 'border-brand-600 bg-brand-50 text-brand-900 font-bold ring-2 ring-brand-500/20'
+                      : 'border-ink-200 bg-white text-ink-700 hover:border-ink-300 hover:bg-ink-50',
+                  )}
+                >
+                  <opt.icon className="size-4 shrink-0 text-brand-700" />
+                  <span className="text-xs">{opt.label}</span>
+                </button>
+              ))}
+            </div>
+          </Field>
+
+          {/* 3. Choices if Student or Faculty bana sya nga documents */}
+          <Field
+            label="Document Audience"
+            required
+            hint="Select whether this document folder is for students or faculty."
+          >
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                {
+                  value: 'student',
+                  label: 'Student Documents',
+                  desc: 'For student requests and requirements',
+                  icon: GraduationCap,
+                },
+                {
+                  value: 'faculty',
+                  label: 'Faculty Documents',
+                  desc: 'For faculty and staff requests',
+                  icon: Users,
+                },
+              ].map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setNewDocFolderAudience(opt.value as 'student' | 'faculty')}
+                  className={cn(
+                    'flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-all',
+                    newDocFolderAudience === opt.value
+                      ? 'border-brand-600 bg-brand-50 text-brand-900 font-bold ring-2 ring-brand-500/20'
+                      : 'border-ink-200 bg-white text-ink-700 hover:border-ink-300 hover:bg-ink-50',
+                  )}
+                >
+                  <div className="flex items-center gap-2">
+                    <opt.icon className="size-4 shrink-0 text-brand-700" />
+                    <span className="text-xs font-bold">{opt.label}</span>
+                  </div>
+                  <span className="text-2xs text-ink-500 font-normal">{opt.desc}</span>
+                </button>
+              ))}
+            </div>
+          </Field>
+
+          {/* 4. Upload silag template ana nga document */}
+          <Field
+            label="Document Template (Optional)"
+            hint="Upload an official template or blank form that users can download."
+          >
+            <div className="rounded-xl border border-dashed border-ink-300 bg-ink-50/50 p-3.5 text-center transition-colors hover:border-brand-400">
+              {newDocFolderTemplateFile ? (
+                <div className="flex items-center justify-between gap-2 rounded-lg bg-white p-2.5 shadow-2xs border border-ink-200">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <UploadCloud className="size-4 text-brand-600 shrink-0" />
+                    <span className="text-xs font-semibold text-ink-900 truncate">
+                      {newDocFolderTemplateFile.name}
+                    </span>
+                    <span className="text-2xs text-ink-500 shrink-0">
+                      ({Math.round(newDocFolderTemplateFile.size / 1024)} KB)
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setNewDocFolderTemplateFile(null)}
+                    className="text-xs font-semibold text-danger-600 hover:text-danger-800 shrink-0 px-2"
+                  >
+                    Remove
+                  </button>
+                </div>
+              ) : (
+                <label className="flex cursor-pointer flex-col items-center justify-center py-2">
+                  <UploadCloud className="size-6 text-brand-600 mb-1" />
+                  <span className="text-xs font-semibold text-brand-700 hover:underline">
+                    Click to upload template file
+                  </span>
+                  <span className="mt-0.5 text-2xs text-ink-500">
+                    PDF, DOC, DOCX, JPG, PNG (up to {MAX_FILE_MB}MB)
+                  </span>
+                  <input
+                    type="file"
+                    accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0]
+                      if (file) setNewDocFolderTemplateFile(file)
+                    }}
+                    className="sr-only"
+                  />
+                </label>
+              )}
+            </div>
+          </Field>
+
+          {/* 5. Inputs sa mga required forms ana nga document (make sure nga attachments na sila) */}
+          <Field
+            label="Required Forms & Attachments"
+            required
+            hint="List all required forms and supporting documents. These will be configured as mandatory upload attachments for requesters."
+          >
+            <div className="space-y-2">
+              <div className="flex gap-2">
+                <Input
+                  value={requirementDraft}
+                  onChange={(e) => setRequirementDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      handleAddRequirement()
+                    }
+                  }}
+                  placeholder="e.g. Clearance Slip, Approved Study Plan, Endorsement Letter"
+                  className="flex-1"
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleAddRequirement}
+                  disabled={!requirementDraft.trim()}
+                >
+                  + Add Attachment
+                </Button>
+              </div>
+
+              {newDocFolderRequirements.length > 0 ? (
+                <div className="space-y-1.5 max-h-40 overflow-y-auto rounded-lg border border-ink-200 bg-ink-50/50 p-2">
+                  {newDocFolderRequirements.map((req, idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between gap-2 rounded-md bg-white px-3 py-1.5 text-xs shadow-2xs border border-ink-100"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <CheckCircle2 className="size-3.5 text-brand-600 shrink-0" />
+                        <span className="truncate font-medium text-ink-800">{req}</span>
+                        <Badge tone="warning" dot={false}>Mandatory Attachment</Badge>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveRequirement(idx)}
+                        className="text-ink-400 hover:text-danger-600 p-0.5 rounded transition-colors"
+                        title="Remove requirement"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-2xs text-ink-500 italic">
+                  No custom attachments added yet. Defaults to 1 general document attachment requirement.
+                </p>
+              )}
+            </div>
+          </Field>
+
+          {/* Description / Notes */}
+          <Field label="Description or Submission Notes (Optional)">
+            <Textarea
+              rows={2}
+              value={newDocFolderDescription}
+              onChange={(e) => setNewDocFolderDescription(e.target.value)}
+              placeholder="Brief instructions or notes for requesters submitting under this folder..."
+            />
+          </Field>
+        </form>
       </Dialog>
 
       {/* PB-58: File / Assign Document to Folder Dialog */}
