@@ -1282,11 +1282,13 @@ export function ForgotPasswordPage() {
               <ArrowLeft className="size-3.5" aria-hidden="true" /> Back to Sign In
             </Link>
 
-            <span className="grid size-12 place-items-center rounded-2xl bg-purple-50 text-purple-700 ring-1 ring-purple-100">
-              <KeyRound className="size-6" aria-hidden="true" />
-            </span>
-            <h1 className="mt-4 font-display text-2xl font-bold text-[#1E1035]">Reset your password</h1>
-            <p className="mt-1.5 text-sm text-[#6B7280]">
+            <div className="flex items-center gap-3 sm:gap-3.5">
+              <span className="grid size-11 sm:size-12 shrink-0 place-items-center rounded-2xl bg-purple-50 text-purple-700 ring-1 ring-purple-100">
+                <KeyRound className="size-5 sm:size-6" aria-hidden="true" />
+              </span>
+              <h1 className="font-display text-2xl font-bold text-[#1E1035]">Reset your password</h1>
+            </div>
+            <p className="mt-2 text-sm text-[#6B7280]">
               Enter your institutional email and we’ll send you a 6-digit verification code to create a new password.
             </p>
 
@@ -1353,11 +1355,13 @@ export function ForgotPasswordPage() {
               <ArrowLeft className="size-3.5" aria-hidden="true" /> Change Email
             </button>
 
-            <span className="grid size-12 place-items-center rounded-2xl bg-purple-50 text-purple-700 ring-1 ring-purple-100">
-              <KeyRound className="size-6" aria-hidden="true" />
-            </span>
-            <h1 className="mt-4 font-display text-2xl font-bold text-[#1E1035]">Enter verification code</h1>
-            <p className="mt-1.5 text-sm text-[#6B7280]">
+            <div className="flex items-center gap-3 sm:gap-3.5">
+              <span className="grid size-11 sm:size-12 shrink-0 place-items-center rounded-2xl bg-purple-50 text-purple-700 ring-1 ring-purple-100">
+                <KeyRound className="size-5 sm:size-6" aria-hidden="true" />
+              </span>
+              <h1 className="font-display text-2xl font-bold text-[#1E1035]">Enter verification code</h1>
+            </div>
+            <p className="mt-2 text-sm text-[#6B7280]">
               We sent a 6-digit verification code to <strong className="text-[#1E1035]">{maskEmail(email)}</strong>
             </p>
 
@@ -1429,11 +1433,13 @@ export function ForgotPasswordPage() {
 
         {step === 'new_password' && (
           <>
-            <span className="grid size-12 place-items-center rounded-2xl bg-purple-50 text-purple-700 ring-1 ring-purple-100">
-              <Lock className="size-6" aria-hidden="true" />
-            </span>
-            <h1 className="mt-4 font-display text-2xl font-bold text-[#1E1035]">Create new password</h1>
-            <p className="mt-1.5 text-sm text-[#6B7280]">
+            <div className="flex items-center gap-3 sm:gap-3.5">
+              <span className="grid size-11 sm:size-12 shrink-0 place-items-center rounded-2xl bg-purple-50 text-purple-700 ring-1 ring-purple-100">
+                <Lock className="size-5 sm:size-6" aria-hidden="true" />
+              </span>
+              <h1 className="font-display text-2xl font-bold text-[#1E1035]">Create new password</h1>
+            </div>
+            <p className="mt-2 text-sm text-[#6B7280]">
               Enter a secure new password for <strong className="text-[#1E1035]">{email}</strong>
             </p>
 
