@@ -278,13 +278,25 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
     setAttachedFiles((prev) => prev.filter((_, i) => i !== index))
   }
 
-  const requiredList = selectedType ? selectedType.requirements.filter((r) => r.required) : []
+  const requirements = useMemo(() => {
+    if (!selectedType) return []
+    const seen = new Set<string>()
+    return selectedType.requirements.map((req, idx) => {
+      const raw = req.id ? String(req.id).trim() : ''
+      const invalid = !raw || raw === 'undefined' || raw === 'null' || seen.has(raw)
+      const uniqueId = invalid ? `${selectedType.id}-req-${idx}` : raw
+      seen.add(uniqueId)
+      return uniqueId === req.id ? req : { ...req, id: uniqueId }
+    })
+  }, [selectedType])
+
+  const requiredList = requirements.filter((r) => r.required)
   const attachedRequiredCount = requiredList.filter((r) => attachedFiles.some((f) => f.requirementId === r.id)).length
   const allRequiredAttached = attachedRequiredCount === requiredList.length
 
-  const mandatoryMissing = selectedType
-    ? selectedType.requirements.filter((r) => r.required && !attachedFiles.some((f) => f.requirementId === r.id))
-    : []
+  const mandatoryMissing = requirements.filter(
+    (r) => r.required && !attachedFiles.some((f) => f.requirementId === r.id),
+  )
 
   const isTitleValid = title.trim().length >= 3
   const isDescriptionValid = description.trim().length > 0
@@ -779,7 +791,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
             )}
 
             <div className="mt-5 space-y-3.5">
-              {selectedType.requirements.map((req) => {
+              {requirements.map((req) => {
                 const attached = attachedFiles.find((f) => f.requirementId === req.id)
                 const hasError = !!fileErrors[req.id] || (errors.attachments && req.required && !attached)
                 const isOpen = !!openReqIds[req.id]
@@ -1024,7 +1036,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
               })}
 
               {/* Supporting documents drag-and-drop bin — shown only when the selected type has no predefined required forms (e.g. "Others") */}
-              {selectedType.requirements.length === 0 && (
+              {requirements.length === 0 && (
                 <div className="space-y-3">
                   <label
                     onDragEnter={(e) => {

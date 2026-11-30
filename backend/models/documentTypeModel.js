@@ -78,10 +78,10 @@ function getAudienceForType(typeName = '') {
   return 'student';
 }
 
-function normalizeRequirement(f, defaultDocTypeId = null) {
+function normalizeRequirement(f, defaultDocTypeId = null, index = 0) {
   if (!f) return null;
   const isReq = f.is_required !== undefined ? Boolean(f.is_required) : Boolean(f.required);
-  const fid = f.form_id || f.id || null;
+  const fid = f.form_id ?? f.id ?? f.req_id ?? f.required_form_id ?? `${defaultDocTypeId ?? 'dt'}-req-${index}`;
   const formFileName = f.form_file_name || f.formName || (fid ? FORM_FILE_NAMES[String(fid)] : null) || null;
   return {
     form_id: fid,
@@ -109,7 +109,7 @@ function normalizeDocType(raw) {
   const summary = raw.summary || raw.description || TYPE_DESCRIPTIONS[key] || TYPE_DESCRIPTIONS[docTypeId] || `${raw.type_name} document processing.`;
 
   const dbForms = Array.isArray(raw.required_form) && raw.required_form.length > 0 ? raw.required_form : [];
-  const requirements = dbForms.map((f) => normalizeRequirement(f, docTypeId));
+  const requirements = dbForms.map((f, idx) => normalizeRequirement(f, docTypeId, idx));
 
   const hasExplicitTemplate = Boolean(TYPE_EXPLICIT_TEMPLATE[key] || TYPE_EXPLICIT_TEMPLATE[docTypeId]);
   const customTemplate = TYPE_TEMPLATES[key] !== undefined ? TYPE_TEMPLATES[key] : TYPE_TEMPLATES[docTypeId];
@@ -303,7 +303,7 @@ const DocumentTypeModel = {
     if (error) throw error;
 
     const forms = data ?? [];
-    return forms.map((f) => normalizeRequirement(f, numericId));
+    return forms.map((f, idx) => normalizeRequirement(f, numericId, idx));
   },
 
   /**

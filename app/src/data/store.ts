@@ -59,6 +59,16 @@ function load(): Database {
         for (const type of createCustomDocumentTypes()) {
           if (!parsed.documentTypes.some((item) => item.id === type.id)) parsed.documentTypes.push(type)
         }
+        for (const type of parsed.documentTypes) {
+          const seen = new Set<string>()
+          type.requirements = (type.requirements ?? []).map((req, idx) => {
+            const raw = req.id ? String(req.id).trim() : ''
+            const invalid = !raw || raw === 'undefined' || raw === 'null' || seen.has(raw)
+            const uniqueId = invalid ? `${type.id}-req-${idx}` : raw
+            seen.add(uniqueId)
+            return uniqueId === req.id ? req : { ...req, id: uniqueId }
+          })
+        }
         return parsed
       }
     }
@@ -133,7 +143,8 @@ interface CatalogType {
   template_url?: string | null
   template_name?: string | null
   requirements?: {
-    id: string | number
+    id?: string | number | null
+    form_id?: string | number | null
     label: string
     required: boolean
     source?: string
@@ -147,6 +158,7 @@ interface CatalogType {
 function mapCatalogType(type: CatalogType, existing?: DocumentType): DocumentType {
   const id = String(type.id)
   const rawDays = Number(type.standard_processing_days) || 3
+  const seenReqIds = new Set<string>()
   return {
     ...existing,
     id,
@@ -158,12 +170,17 @@ function mapCatalogType(type: CatalogType, existing?: DocumentType): DocumentTyp
     templateName: type.template_name ?? existing?.templateName,
     processingDays: existing?.processingDays ?? [rawDays, Math.max(rawDays, rawDays + 2)],
     higherApproval: existing?.higherApproval ?? [],
-    requirements: (type.requirements ?? []).map((item) => {
-      const existingReq = existing?.requirements.find((r) => r.id === String(item.id) || r.label === item.label)
+    requirements: (type.requirements ?? []).map((item, idx) => {
+      const rawId = item.id ?? item.form_id
+      const candidate = rawId !== undefined && rawId !== null ? String(rawId).trim() : ''
+      const hasValidId = Boolean(candidate && candidate !== 'undefined' && candidate !== 'null' && !seenReqIds.has(candidate))
+      const reqId = hasValidId ? candidate : `${id}-req-${idx}`
+      seenReqIds.add(reqId)
+      const existingReq = existing?.requirements.find((r) => (hasValidId && r.id === reqId) || r.label === item.label)
       const rawSource = item.source ?? item.source_office ?? existingReq?.source
       const cleanSource = rawSource && rawSource !== 'Not specified' ? rawSource : undefined
       return {
-        id: String(item.id),
+        id: reqId,
         label: item.label,
         required: item.required,
         source: cleanSource,
