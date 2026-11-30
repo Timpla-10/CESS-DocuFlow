@@ -168,6 +168,7 @@ const ALL_INTERNAL_OFFICES: OfficeId[] = ['secretary', 'chairperson', 'ids_princ
 
 export function FilterBar({
   db,
+  documentTypes = db.documentTypes,
   filters,
   setFilters,
   showOrigin,
@@ -178,6 +179,7 @@ export function FilterBar({
   searchLabel,
 }: {
   db: Database
+  documentTypes?: Database['documentTypes']
   filters: Filters
   setFilters: (f: Filters) => void
   showOrigin?: boolean
@@ -187,7 +189,7 @@ export function FilterBar({
   audience: 'student' | 'faculty' | 'all'
   searchLabel: string
 }) {
-  const types = db.documentTypes.filter((t) => audience === 'all' || t.audience === audience)
+  const types = documentTypes.filter((t) => audience === 'all' || t.audience === audience)
   const statusList = statuses ?? (Object.keys(STATUS_FILTER_LABEL) as Status[])
   const activeCount = [
     !!filters.q,

@@ -2194,7 +2194,7 @@ export function DocumentDetailPage() {
               onChange={(e) => setTargetFolderId(e.target.value)}
             >
               <option value="">-- None (Root Repository) --</option>
-              {(db.folders || []).map((f) => (
+              {(db.folders || []).filter((f) => !f.origin || f.origin === (doc.origin ?? 'CESS')).map((f) => (
                 <option key={f.id} value={f.id}>
                   {f.name} ({f.category})
                 </option>

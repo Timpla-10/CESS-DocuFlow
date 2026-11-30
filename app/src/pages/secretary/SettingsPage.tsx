@@ -23,6 +23,7 @@ import { useToast } from '../../components/Toast'
 import { Badge, Button, Card, CardHeader, PageHeader, cn } from '../../components/ui'
 import { OFFICE_LABEL } from '../../content/language'
 import { api, useDb } from '../../data/store'
+import { documentTypeUnit } from '../../data/documentTypeUnit'
 import type { DocumentType, ExternalOfficeItem, OfficeId, Requirement } from '../../data/types'
 
 const REVIEW_OFFICE_CHOICES: OfficeId[] = ['chairperson', 'ids_principal', 'dean', 'ovcaa', 'vcaf', 'chancellor']
@@ -84,6 +85,7 @@ export function SettingsPage() {
   const openEditDocType = (t: DocumentType) => {
     setDtDraft({
       ...structuredClone(t),
+      unit: documentTypeUnit(t),
       cessRoute: t.cessRoute && t.cessRoute.length > 0 ? [...t.cessRoute] : ['chairperson', 'dean'],
       idsRoute: t.idsRoute && t.idsRoute.length > 0 ? [...t.idsRoute] : ['chairperson', 'ids_principal', 'dean'],
     })

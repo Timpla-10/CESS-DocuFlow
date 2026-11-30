@@ -15,6 +15,7 @@ import { FriendlyError, MESSAGES, OFFICE_LABEL, ROLE_OFFICE, controlNumber, exte
 import { daysSince, formatDate, plural } from '../lib/time'
 import { customDocumentTypeError, isCustomDocumentType } from './customDocumentTypes'
 import { documentNumberError } from './documentNumbers'
+import { availableInUnit } from './documentTypeUnit'
 import { canSignDocument, isSignatureImage } from './documentSignatures'
 export { daysSince }
 import { EXTERNAL_RETURN_OUTCOMES } from './types'
@@ -247,6 +248,7 @@ export function submitRequest(
   }
   validateFiles(type, input.files)
   const origin = user.origin ?? (user.role === 'ids_principal' || user.department.includes('Integrated Developmental School') ? 'IDS' : 'CESS')
+  if (!availableInUnit(type, origin)) throw new FriendlyError('This document folder belongs to another unit.')
   const id = nextId(db, 'd')
   const year = new Date(at).getFullYear()
   const controlBase = generateUniqueControlBase(db, origin, year)

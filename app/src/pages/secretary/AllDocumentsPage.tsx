@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   ArrowRight,
   Building2,
-  CheckCircle2,
   Download,
   Edit3,
   FilePlus2,
@@ -15,13 +14,12 @@ import {
   GraduationCap,
   Info,
   School,
-  Send,
   Trash2,
   UploadCloud,
   Users,
 } from 'lucide-react'
 import { useState, useRef, type ChangeEvent, type FormEvent } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import {
@@ -43,14 +41,15 @@ import {
   docAcademicYear,
   revisionLabel,
 } from '../../content/language'
-import { CUSTOM_DOCUMENT_TYPE_LIMIT, customDocumentTypeError, isCustomDocumentType } from '../../data/customDocumentTypes'
-import { documentNumberError } from '../../data/documentNumbers'
-import { DocumentNumberField } from '../../components/DocumentNumberField'
-import { ACCEPTED_EXT, MAX_FILE_MB, type NewFile } from '../../data/engine'
+import { availableInUnit } from '../../data/documentTypeUnit'
+import { MAX_FILE_MB } from '../../data/engine'
 import { isDelayed, userById, visibleDocuments } from '../../data/selectors'
 import { api, useDb } from '../../data/store'
-import type { DocumentFolder, DocumentType, FolderCategory, OfficeId, Requirement } from '../../data/types'
+import type { DocumentFolder, DocumentType, FolderCategory } from '../../data/types'
 import { formatDate } from '../../lib/time'
+
+import { downloadFolderForm, isWordForm } from '../../lib/folderForms'
+import { CreateDocumentFolderDialog } from './CreateDocumentFolderDialog'
 
 const FOLDER_CATEGORY_LABELS: Record<FolderCategory, { label: string; tone: 'brand' | 'success' | 'warning' | 'neutral' | 'danger' }> = {
   academic: { label: 'Academic Curriculum', tone: 'brand' },
@@ -64,7 +63,6 @@ export function AllDocumentsPage() {
   const user = useUser()
   const db = useDb()
   const toast = useToast()
-  const navigate = useNavigate()
 
   // Base list of unarchived documents
   const allActiveDocs = visibleDocuments(db, user).filter((d) => !d.archived)
@@ -80,13 +78,7 @@ export function AllDocumentsPage() {
   // FilterBar state for Table View
   const { filters, setFilters, result, active, clear } = useDocumentFilters(db, unitDocs, 'oldest')
 
-  // Available document types for this unit
-  const unitTypes = db.documentTypes.filter((t) => {
-    if (unitTab === 'IDS') {
-      return (t.idsRoute && t.idsRoute.length > 0) || t.audience === 'faculty'
-    }
-    return t.audience === 'student' || t.audience === 'faculty'
-  })
+  const unitTypes = db.documentTypes.filter((type) => availableInUnit(type, unitTab))
 
   const selectedFolderType: DocumentType | undefined = unitTypes.find(
     (t) => t.id === selectedFolderTypeId,
@@ -107,114 +99,14 @@ export function AllDocumentsPage() {
 
   // Create Document Folder Modal State (Requested by College Secretary)
   const [isCreateDocFolderOpen, setIsCreateDocFolderOpen] = useState(false)
-  const [newDocFolderTitle, setNewDocFolderTitle] = useState('')
-  const [newDocFolderUnit, setNewDocFolderUnit] = useState<'CESS' | 'IDS' | 'both'>('CESS')
-  const [newDocFolderAudience, setNewDocFolderAudience] = useState<'student' | 'faculty'>('student')
-  const [newDocFolderDescription, setNewDocFolderDescription] = useState('')
-  const [newDocFolderTemplateFile, setNewDocFolderTemplateFile] = useState<File | null>(null)
-  const [newDocFolderRequirements, setNewDocFolderRequirements] = useState<string[]>([
-    'Duly Accomplished Form / Document Packet',
-  ])
-  const [requirementDraft, setRequirementDraft] = useState('')
-  const [createDocFolderBusy, setCreateDocFolderBusy] = useState(false)
-
-  const handleAddRequirement = () => {
-    if (!requirementDraft.trim()) return
-    setNewDocFolderRequirements((prev) => [...prev, requirementDraft.trim()])
-    setRequirementDraft('')
-  }
-
-  const handleRemoveRequirement = (index: number) => {
-    setNewDocFolderRequirements((prev) => prev.filter((_, i) => i !== index))
-  }
-
-  const handleCreateDocumentTypeFolder = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!newDocFolderTitle.trim()) {
-      toast.error('Title Required', 'Please enter a title for the folder.')
-      return
-    }
-
-    setCreateDocFolderBusy(true)
-    try {
-      let templateUrl: string | undefined
-      let templateName: string | undefined
-      if (newDocFolderTemplateFile) {
-        templateUrl = await saveUploadedFile(newDocFolderTemplateFile)
-        templateName = newDocFolderTemplateFile.name
-      }
-
-      const cleanedReqs: Requirement[] = newDocFolderRequirements
-        .filter((r) => r.trim())
-        .map((label, idx) => ({
-          id: `req-${Date.now()}-${idx}`,
-          label: label.trim(),
-          required: true,
-        }))
-
-      if (cleanedReqs.length === 0) {
-        cleanedReqs.push({
-          id: `req-${Date.now()}-0`,
-          label: `${newDocFolderTitle.trim()} Attachment`,
-          required: true,
-        })
-      }
-
-      const cessRoute: OfficeId[] =
-        newDocFolderUnit === 'IDS' ? [] : ['chairperson', 'dean']
-      const idsRoute: OfficeId[] =
-        newDocFolderUnit === 'CESS' ? [] : ['ids_principal', 'dean']
-
-      await api.saveDocumentType(user, {
-        id: `dt-${Date.now()}`,
-        name: newDocFolderTitle.trim(),
-        audience: newDocFolderAudience,
-        summary:
-          newDocFolderDescription.trim() ||
-          `Official folder and routing workflow for ${newDocFolderTitle.trim()}.`,
-        processingDays: [3, 5],
-        templateName,
-        templateUrl,
-        requirements: cleanedReqs,
-        cessRoute,
-        idsRoute,
-        higherApproval: [],
-      })
-
-      toast.success(
-        'Folder Created',
-        `Folder "${newDocFolderTitle.trim()}" successfully created for ${newDocFolderAudience === 'student' ? 'Students' : 'Faculty'} under ${newDocFolderUnit}.`,
-      )
-
-      setFolderAudienceTab(newDocFolderAudience)
-      if (newDocFolderUnit === 'IDS' && unitTab !== 'IDS') {
-        setUnitTab('IDS')
-      } else if (newDocFolderUnit === 'CESS' && unitTab !== 'CESS') {
-        setUnitTab('CESS')
-      }
-
-      setIsCreateDocFolderOpen(false)
-      setNewDocFolderTitle('')
-      setNewDocFolderDescription('')
-      setNewDocFolderTemplateFile(null)
-      setNewDocFolderRequirements(['Duly Accomplished Form / Document Packet'])
-      setRequirementDraft('')
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to create document folder.'
-      toast.error('Creation Failed', msg)
-    } finally {
-      setCreateDocFolderBusy(false)
-    }
-  }
-
   // PB-58: Custom Repository Folders State
   const [folderSubTab, setFolderSubTab] = useState<'categories' | 'custom'>('categories')
   const [selectedCustomFolderId, setSelectedCustomFolderId] = useState<string | null>(null)
 
   const customFolders = (db.folders || []).filter(
-    (f) => !f.origin || f.origin === unitTab || f.isSystem,
+    (f) => !f.origin || f.origin === unitTab,
   )
-  const selectedCustomFolder = (db.folders || []).find((f) => f.id === selectedCustomFolderId)
+  const selectedCustomFolder = customFolders.find((f) => f.id === selectedCustomFolderId)
 
   // Create folder modal state
   const [isCreateFolderOpen, setIsCreateFolderOpen] = useState(false)
@@ -353,160 +245,7 @@ export function AllDocumentsPage() {
     }
   }
 
-  // Walk-in encoding dialog state (REQ-REC-8)
-  const requesters = db.users.filter(
-    (u) =>
-      (u.role === 'student' ||
-        u.role === 'faculty' ||
-        u.role === 'ids_principal' ||
-        u.role === 'chairperson' ||
-        u.role === 'dean') &&
-      u.active,
-  )
-  const [isWalkInOpen, setIsWalkInOpen] = useState(false)
-  const [requesterId, setRequesterId] = useState(requesters[0]?.id ?? '')
-  const selectedRequester = requesters.find((u) => u.id === requesterId)
-  const requesterAudience = selectedRequester?.role === 'student' ? 'student' : 'faculty'
-  const availableTypes = db.documentTypes.filter(
-    (t) => !selectedRequester || t.audience === requesterAudience,
-  )
-  const [typeId, setTypeId] = useState(availableTypes[0]?.id ?? '')
-  const selectedType = availableTypes.find((t) => t.id === typeId) ?? availableTypes[0]
-  const isCustom = selectedType !== undefined && isCustomDocumentType(selectedType.id)
-
-  const [title, setTitle] = useState('')
-  const [description, setDescription] = useState('')
-  const [customTypeName, setCustomTypeName] = useState('')
-  const [documentNumber, setDocumentNumber] = useState('')
-  const [walkInAcademicYear, setWalkInAcademicYear] = useState('2026-2027')
-  const [attachedFiles, setAttachedFiles] = useState<
-    { requirementId?: string; name: string; sizeKb: number; fileObj?: File }[]
-  >([])
-  const [walkInBusy, setWalkInBusy] = useState(false)
-  const [walkInErrors, setWalkInErrors] = useState<{ title?: string; files?: string; customTypeName?: string; description?: string; documentNumber?: string }>({})
-
-  const handleOpenWalkIn = (preselectedTypeId?: string) => {
-    const firstReq = requesters[0]
-    setRequesterId(firstReq?.id ?? '')
-    const firstReqAudience = firstReq?.role === 'student' ? 'student' : 'faculty'
-    const firstTypes = db.documentTypes.filter((t) => !firstReq || t.audience === firstReqAudience)
-    setTypeId(preselectedTypeId ?? firstTypes[0]?.id ?? '')
-    setTitle('')
-    setDescription('')
-    setCustomTypeName('')
-    setDocumentNumber('')
-    setAttachedFiles([])
-    setWalkInErrors({})
-    setIsWalkInOpen(true)
-  }
-
-  const handleRequesterChange = (newReqId: string) => {
-    setRequesterId(newReqId)
-    const req = requesters.find((u) => u.id === newReqId)
-    const reqAudience = req?.role === 'student' ? 'student' : 'faculty'
-    const nextTypes = db.documentTypes.filter((t) => !req || t.audience === reqAudience)
-    setTypeId(nextTypes[0]?.id ?? '')
-    setDocumentNumber('')
-    setAttachedFiles([])
-    setWalkInErrors({})
-  }
-
-  const handleFileChosen = (e: ChangeEvent<HTMLInputElement>, req?: Requirement) => {
-    const fileList = e.target.files
-    if (!fileList || fileList.length === 0) return
-    const file = fileList[0]
-    const sizeKb = Math.round(file.size / 1024)
-    const ext = `.${file.name.split('.').pop()?.toLowerCase()}`
-    if (!ACCEPTED_EXT.includes(ext)) {
-      toast.error('Unsupported File Type', 'Please attach a PDF, JPG, or PNG file.')
-      e.target.value = ''
-      return
-    }
-    if (sizeKb > MAX_FILE_MB * 1024) {
-      toast.error('File Too Large', `Please upload a file smaller than ${MAX_FILE_MB} MB.`)
-      e.target.value = ''
-      return
-    }
-    setAttachedFiles((prev) => {
-      const filtered = req ? prev.filter((f) => f.requirementId !== req.id) : prev
-      return [...filtered, { requirementId: req?.id, name: file.name, sizeKb, fileObj: file }]
-    })
-    setWalkInErrors((prev) => ({ ...prev, files: undefined }))
-    e.target.value = ''
-  }
-
-  const handleWalkInSubmit = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!selectedType || !selectedRequester) return
-
-    const errs: typeof walkInErrors = {}
-    const numberError = documentNumberError(documentNumber, selectedType.documentNumberRequired)
-    if (numberError) errs.documentNumber = numberError
-    if (!title.trim()) {
-      errs.title = 'Please enter a title or subject for this walk-in document.'
-    }
-    if (isCustom) {
-      const typeError = customDocumentTypeError(customTypeName)
-      if (typeError) errs.customTypeName = typeError
-      if (!description.trim()) errs.description = 'Enter the purpose or description of the custom document.'
-    }
-    const missingReqs = (selectedType.requirements ?? []).filter(
-      (r) => r.required && !attachedFiles.some((f) => f.requirementId === r.id),
-    )
-    if (missingReqs.length > 0) {
-      errs.files = `Missing required attachment: ${missingReqs.map((r) => r.label).join(', ')}`
-    }
-
-    if (Object.keys(errs).length > 0) {
-      setWalkInErrors(errs)
-      toast.error(
-        'Submission Incomplete',
-        errs.title ?? errs.files ?? 'Please provide all required walk-in information.',
-      )
-      return
-    }
-
-    setWalkInErrors({})
-    setWalkInBusy(true)
-    try {
-      const payloadFiles: NewFile[] = await Promise.all(attachedFiles.map(async (f) => ({
-        requirementId: f.requirementId,
-        name: f.name,
-        sizeKb: f.sizeKb,
-        fileUrl: f.fileObj ? await saveUploadedFile(f.fileObj) : undefined,
-      })))
-
-      const doc = await api.encodeWalkInRequest(user, {
-        requesterId: selectedRequester.id,
-        typeId: selectedType.id,
-        customTypeName: isCustom ? customTypeName : undefined,
-        documentNumber,
-        academicYear: walkInAcademicYear,
-        title: title.trim(),
-        description: description.trim() || 'Walk-in physical document packet encoded by the College Secretary.',
-        files: payloadFiles,
-      })
-      toast.success(
-        'Walk-In Document Encoded',
-        `Created record ${doc.controlBase}-REV00 marked as encoded by the College Secretary.`,
-      )
-      setIsWalkInOpen(false)
-      navigate(`/app/documents/${doc.id}`)
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Unable to encode walk-in document.'
-      toast.error('Encoding Failed', msg)
-    } finally {
-      setWalkInBusy(false)
-    }
-  }
-
   const templateInputRef = useRef<HTMLInputElement>(null)
-
-  const handleDownloadTemplate = (type: DocumentType) => {
-    downloadStoredFile(type.templateUrl, type.templateName).catch(() =>
-      toast.error('Download unavailable', 'No original template file is available for this request type.'),
-    )
-  }
 
   const handleUploadTemplate = async (
     e: ChangeEvent<HTMLInputElement>,
@@ -515,8 +254,8 @@ export function AllDocumentsPage() {
     const file = e.target.files?.[0]
     if (!file) return
     const sizeKb = Math.round(file.size / 1024)
-    if (sizeKb > MAX_FILE_MB * 1024) {
-      toast.error('File Too Large', `Please upload a template smaller than ${MAX_FILE_MB} MB.`)
+    if (!/\.docx$/i.test(file.name) || !file.size || sizeKb > MAX_FILE_MB * 1024) {
+      toast.error('Choose a Word document', `Please upload a non-empty .docx file smaller than ${MAX_FILE_MB} MB.`)
       return
     }
     try {
@@ -545,7 +284,7 @@ export function AllDocumentsPage() {
       <PageHeader
         eyebrow="Active Repository & Task Management"
         title="All Documents"
-        description="Monitor active paperwork moving through offices across CESS and IDS, track delayed files, and encode walk-in submissions."
+        description="Browse document folders and active requests by unit."
         actions={
           <div className="flex flex-wrap gap-2">
             <Button
@@ -559,24 +298,8 @@ export function AllDocumentsPage() {
               Export {unitTab} CSV ({unitDocs.length})
             </Button>
             <Button
-              variant="secondary"
-              onClick={() => handleOpenWalkIn()}
-              icon={FilePlus2}
-            >
-              Encode Walk-In
-            </Button>
-            <Button
               variant="primary"
-              onClick={() => {
-                setNewDocFolderTitle('')
-                setNewDocFolderUnit(unitTab)
-                setNewDocFolderAudience(folderAudienceTab === 'faculty' ? 'faculty' : 'student')
-                setNewDocFolderDescription('')
-                setNewDocFolderTemplateFile(null)
-                setNewDocFolderRequirements(['Duly Accomplished Form / Document Packet'])
-                setRequirementDraft('')
-                setIsCreateDocFolderOpen(true)
-              }}
+              onClick={() => setIsCreateDocFolderOpen(true)}
               icon={FolderPlus}
             >
               Create Folder
@@ -592,6 +315,7 @@ export function AllDocumentsPage() {
           value={unitTab}
           onChange={(newUnit) => {
             setUnitTab(newUnit)
+            setFilters({ ...filters, type: '' })
             setSelectedFolderTypeId(null) // reset folder drill-down when switching unit
             setSelectedCustomFolderId(null)
           }}
@@ -754,12 +478,12 @@ export function AllDocumentsPage() {
                 </p>
               </div>
               <span className="rounded-full bg-ink-100 px-3 py-1 text-xs font-semibold text-ink-700">
-                {allActiveDocs.filter((d) => d.folderId === selectedCustomFolder.id).length} document(s)
+                {unitDocs.filter((d) => d.folderId === selectedCustomFolder.id).length} document(s)
               </span>
             </div>
 
             {(() => {
-              const folderDocs = allActiveDocs.filter((d) => d.folderId === selectedCustomFolder.id)
+              const folderDocs = unitDocs.filter((d) => d.folderId === selectedCustomFolder.id)
               if (folderDocs.length === 0) {
                 return (
                   <Card className="p-8">
@@ -945,7 +669,7 @@ export function AllDocumentsPage() {
                             </div>
                             <div>
                               <span className="font-semibold text-brand-200">Official Template:</span>{' '}
-                              <span>{selectedFolderType.templateName || 'No template uploaded'}</span>
+                              <span>{selectedFolderType.templateName || 'Blank Word template'}</span>
                             </div>
                           </div>
                         }
@@ -972,16 +696,32 @@ export function AllDocumentsPage() {
                 {selectedFolderType.summary}
               </p>
 
-              {/* Action Buttons: Moved below the description */}
+              <div className="mt-4 space-y-2">
+                <h3 className="text-sm font-semibold">Required forms</h3>
+                {selectedFolderType.requirements.filter((item) => item.required).map((item) => (
+                  <div key={item.id} className="flex flex-wrap gap-2">
+                    <Button type="button" size="sm" variant="secondary" icon={Download}
+                      onClick={() => downloadFolderForm(selectedFolderType, unitTab, item).catch(() => toast.error('Form download failed'))}>
+                      {item.label} (.docx)
+                    </Button>
+                    {item.formUrl && !isWordForm(item.formName ?? item.formUrl) && <Button type="button" size="sm" variant="ghost" icon={Download}
+                      onClick={() => downloadStoredFile(item.formUrl, item.formName).catch(() => toast.error('Form download failed'))}>Download original {item.label}</Button>}
+                  </div>
+                ))}
+                {!selectedFolderType.requirements.some((item) => item.required) && <p className="text-sm text-ink-600">No required forms.</p>}
+              </div>
+
               <div className="mt-5 flex flex-wrap items-center gap-2.5 border-t border-brand-100/60 pt-4">
                 <Button
                   variant="secondary"
                   icon={Download}
-                  onClick={() => handleDownloadTemplate(selectedFolderType)}
-                  disabled={!selectedFolderType.templateUrl}
+                  onClick={() => downloadFolderForm(selectedFolderType, unitTab).catch(() => toast.error('Template download failed'))}
                 >
-                  Download Template
+                  Download template (.docx)
                 </Button>
+                {selectedFolderType.templateUrl && !isWordForm(selectedFolderType.templateName ?? selectedFolderType.templateUrl) && (
+                  <Button variant="secondary" icon={Download} onClick={() => downloadStoredFile(selectedFolderType.templateUrl, selectedFolderType.templateName).catch(() => toast.error('Template download failed'))}>Download original template</Button>
+                )}
                 <Button
                   variant="secondary"
                   icon={UploadCloud}
@@ -993,15 +733,9 @@ export function AllDocumentsPage() {
                   type="file"
                   ref={templateInputRef}
                   className="hidden"
-                  accept=".pdf,.doc,.docx,.xlsx,.xls"
+                  accept=".docx"
                   onChange={(e) => handleUploadTemplate(e, selectedFolderType)}
                 />
-                <Button
-                  onClick={() => handleOpenWalkIn(selectedFolderType.id)}
-                  icon={FilePlus2}
-                >
-                  Encode Walk-In for this Type
-                </Button>
               </div>
             </div>
           </Card>
@@ -1032,14 +766,6 @@ export function AllDocumentsPage() {
                     <EmptyState
                       icon={FolderOpen}
                       title={`No active ${selectedFolderType.name} records for ${unitTab}`}
-                      action={
-                        <Button
-                          onClick={() => handleOpenWalkIn(selectedFolderType.id)}
-                          icon={FilePlus2}
-                        >
-                          Encode Walk-In Document
-                        </Button>
-                      }
                     >
                       There are currently no active document requests under this category in the {unitTab} registry.
                     </EmptyState>
@@ -1207,16 +933,7 @@ export function AllDocumentsPage() {
                   <Button
                     size="sm"
                     icon={FolderPlus}
-                    onClick={() => {
-                      setNewDocFolderTitle('')
-                      setNewDocFolderUnit(unitTab)
-                      setNewDocFolderAudience(folderAudienceTab === 'faculty' ? 'faculty' : 'student')
-                      setNewDocFolderDescription('')
-                      setNewDocFolderTemplateFile(null)
-                      setNewDocFolderRequirements(['Duly Accomplished Form / Document Packet'])
-                      setRequirementDraft('')
-                      setIsCreateDocFolderOpen(true)
-                    }}
+                    onClick={() => setIsCreateDocFolderOpen(true)}
                   >
                     + Create Folder
                   </Button>
@@ -1233,16 +950,7 @@ export function AllDocumentsPage() {
                         user.role !== 'student' ? (
                           <Button
                             icon={FolderPlus}
-                            onClick={() => {
-                              setNewDocFolderTitle('')
-                              setNewDocFolderUnit(unitTab)
-                              setNewDocFolderAudience(folderAudienceTab === 'faculty' ? 'faculty' : 'student')
-                              setNewDocFolderDescription('')
-                              setNewDocFolderTemplateFile(null)
-                              setNewDocFolderRequirements(['Duly Accomplished Form / Document Packet'])
-                              setRequirementDraft('')
-                              setIsCreateDocFolderOpen(true)
-                            }}
+                            onClick={() => setIsCreateDocFolderOpen(true)}
                           >
                             Create New Folder
                           </Button>
@@ -1331,13 +1039,6 @@ export function AllDocumentsPage() {
                               Open Folder <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
                             </button>
 
-                            <button
-                              type="button"
-                              onClick={() => handleOpenWalkIn(t.id)}
-                              className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-brand-700 shadow-2xs ring-1 ring-ink-200 hover:bg-brand-50"
-                            >
-                              <FilePlus2 className="size-3 text-brand-600" /> Encode Walk-In
-                            </button>
                           </div>
                         </Card>
                       )
@@ -1375,7 +1076,7 @@ export function AllDocumentsPage() {
                   ) : (
                     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-2">
                       {customFolders.map((f) => {
-                        const folderDocs = allActiveDocs.filter((d) => d.folderId === f.id)
+                        const folderDocs = unitDocs.filter((d) => d.folderId === f.id)
                         const catInfo = FOLDER_CATEGORY_LABELS[f.category] || { label: f.category, tone: 'brand' as const }
                         return (
                           <Card
@@ -1518,6 +1219,7 @@ export function AllDocumentsPage() {
 
               <FilterBar
                 db={db}
+                documentTypes={unitTypes}
                 filters={filters}
                 setFilters={setFilters}
                 showOffice
@@ -1545,199 +1247,6 @@ export function AllDocumentsPage() {
           )}
         </div>
       )}
-
-      {/* Walk-In Document Encoding Dialog */}
-      <Dialog
-        open={isWalkInOpen}
-        onClose={() => setIsWalkInOpen(false)}
-        size="xl"
-        title="Encode Document Received in Person"
-        description="Create an official CESS DocuFlow record for a physical document packet submitted at the counter. The record will be marked as encoded by the College Secretary."
-        busy={walkInBusy}
-        footer={
-          <>
-            <Button
-              variant="secondary"
-              onClick={() => setIsWalkInOpen(false)}
-              disabled={walkInBusy}
-            >
-              Cancel
-            </Button>
-            <Button onClick={handleWalkInSubmit} loading={walkInBusy} icon={Send}>
-              Encode & Save Record
-            </Button>
-          </>
-        }
-      >
-        <form className="space-y-6">
-          <div className="grid gap-5 sm:grid-cols-2">
-            <Field
-              label="Requester"
-              required
-              hint="Select the student, faculty member, or principal submitting the physical packet."
-            >
-              <Select
-                value={requesterId}
-                onChange={(e) => handleRequesterChange(e.target.value)}
-                className="w-full"
-              >
-                {requesters.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name} (
-                    {u.role === 'student'
-                      ? 'Student'
-                      : u.role === 'ids_principal'
-                        ? 'IDS Principal (Faculty)'
-                        : u.role === 'chairperson'
-                          ? `Chairperson (${u.department})`
-                          : u.role === 'dean'
-                            ? 'Dean'
-                            : `Faculty - ${u.origin ?? 'CESS'}`}
-                    )
-                  </option>
-                ))}
-              </Select>
-            </Field>
-
-            <Field label="Document Type" required>
-              <Select
-                value={typeId}
-                onChange={(e) => {
-                  setTypeId(e.target.value)
-                  setDocumentNumber('')
-                  setWalkInErrors({})
-                  setAttachedFiles([])
-                }}
-                className="w-full"
-              >
-                {availableTypes.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-
-            <Field label="Academic Year" required hint="Academic Year of filing for document tracking.">
-              <Select
-                value={walkInAcademicYear}
-                onChange={(e) => setWalkInAcademicYear(e.target.value)}
-                className="w-full"
-              >
-                <option value="2026-2027">AY 2026–2027 (Current)</option>
-                <option value="2025-2026">AY 2025–2026</option>
-                <option value="2024-2025">AY 2024–2025</option>
-              </Select>
-            </Field>
-          </div>
-
-          {selectedType && <DocumentNumberField
-            value={documentNumber}
-            required={selectedType.documentNumberRequired}
-            disabled={walkInBusy}
-            error={walkInErrors.documentNumber}
-            onChange={(value) => {
-              setDocumentNumber(value)
-              if (walkInErrors.documentNumber) setWalkInErrors((previous) => ({ ...previous, documentNumber: undefined }))
-            }}
-          />}
-
-          {isCustom && (
-            <Field label="Custom document type" required error={walkInErrors.customTypeName}>
-              <Input
-                value={customTypeName}
-                maxLength={CUSTOM_DOCUMENT_TYPE_LIMIT}
-                onChange={(event) => {
-                  setCustomTypeName(event.target.value)
-                  if (walkInErrors.customTypeName) setWalkInErrors((previous) => ({ ...previous, customTypeName: undefined }))
-                }}
-              />
-            </Field>
-          )}
-
-          <Field
-            label="Title or Subject"
-            required
-            error={walkInErrors.title}
-            hint="A clear title identifying the paper packet (e.g. Leave Application — First Semester)."
-          >
-            <Input
-              type="text"
-              value={title}
-              onChange={(e) => {
-                setTitle(e.target.value)
-                if (walkInErrors.title) setWalkInErrors((prev) => ({ ...prev, title: undefined }))
-              }}
-              placeholder="Enter specific subject / title"
-            />
-          </Field>
-
-          <Field label="Description or Purpose" required={isCustom} optional={!isCustom} error={isCustom ? walkInErrors.description : undefined}>
-            <Textarea
-              rows={2}
-              value={description}
-              onChange={(e) => {
-                setDescription(e.target.value)
-                if (walkInErrors.description) setWalkInErrors((previous) => ({ ...previous, description: undefined }))
-              }}
-              placeholder="Notes on the submitted packet..."
-            />
-          </Field>
-
-          {/* Attachments Section */}
-          <div>
-            <div className="flex items-center justify-between">
-              <label className="block text-xs font-semibold text-ink-800">
-                Attach Physical Document Scans
-              </label>
-              {walkInErrors.files && (
-                <p role="alert" className="text-2xs font-semibold text-danger-700">
-                  {walkInErrors.files}
-                </p>
-              )}
-            </div>
-            <div className="mt-2 space-y-2">
-              {selectedType?.requirements.map((req) => {
-                const attached = attachedFiles.find((f) => f.requirementId === req.id)
-                return (
-                  <div
-                    key={req.id}
-                    className="flex items-center justify-between gap-3 rounded-lg border border-ink-200 bg-ink-50/50 p-2.5 text-xs"
-                  >
-                    <div>
-                      <span className="font-semibold text-ink-900">{req.label}</span>
-                      {req.required ? (
-                        <span className="ml-1 text-danger-600">*</span>
-                      ) : (
-                        <span className="ml-1 text-ink-400">(optional)</span>
-                      )}
-                      {attached ? (
-                        <p className="mt-0.5 inline-flex items-center gap-1 text-2xs text-success-700">
-                          <CheckCircle2 className="size-3 shrink-0" />
-                          <span>{attached.name} ({attached.sizeKb} KB)</span>
-                        </p>
-                      ) : (
-                        <p className="mt-0.5 text-2xs text-ink-500">Not uploaded</p>
-                      )}
-                    </div>
-
-                    <label className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-white px-2.5 py-1 text-xs font-semibold text-brand-700 shadow-2xs ring-1 ring-ink-200 hover:bg-brand-50">
-                      <UploadCloud className="size-3.5" />
-                      {attached ? 'Replace' : 'Attach Scan'}
-                      <input
-                        type="file"
-                        accept=".pdf,.jpg,.jpeg,.png"
-                        className="sr-only"
-                        onChange={(e) => handleFileChosen(e, req)}
-                      />
-                    </label>
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        </form>
-      </Dialog>
 
       {/* PB-58: Create Custom Repository Folder Dialog */}
       <Dialog
@@ -1907,240 +1416,16 @@ export function AllDocumentsPage() {
         </div>
       </Dialog>
 
-      {/* Create Document Folder Modal (Requested by College Secretary) */}
-      <Dialog
-        open={isCreateDocFolderOpen}
-        onClose={() => setIsCreateDocFolderOpen(false)}
-        title="Create Document Folder"
-        description="Establish an official document category folder under CESS or IDS for student or faculty paperwork."
-        busy={createDocFolderBusy}
-        footer={
-          <>
-            <Button
-              variant="secondary"
-              onClick={() => setIsCreateDocFolderOpen(false)}
-              disabled={createDocFolderBusy}
-            >
-              Cancel
-            </Button>
-            <Button
-              onClick={handleCreateDocumentTypeFolder}
-              loading={createDocFolderBusy}
-              icon={FolderPlus}
-            >
-              Create Folder
-            </Button>
-          </>
-        }
-      >
-        <form onSubmit={handleCreateDocumentTypeFolder} className="space-y-4">
-          {/* 1. Title sa Folder */}
-          <Field
-            label="Folder Title / Document Name"
-            required
-            hint="Enter the official name or title of the folder."
-          >
-            <Input
-              value={newDocFolderTitle}
-              onChange={(e) => setNewDocFolderTitle(e.target.value)}
-              placeholder="e.g., Certificate of Good Moral / Faculty Study Leave"
-              required
-            />
-          </Field>
-
-          {/* 2. Asa na sya nga folder under ba sa CESS or IDS */}
-          <Field
-            label="Folder Unit Assignment"
-            required
-            hint="Specify whether this folder is for CESS, IDS, or both units."
-          >
-            <div className="grid grid-cols-3 gap-2">
-              {[
-                { value: 'CESS', label: 'CESS (College)', icon: Building2 },
-                { value: 'IDS', label: 'IDS (High School)', icon: School },
-                { value: 'both', label: 'Both Units', icon: Folder },
-              ].map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setNewDocFolderUnit(opt.value as 'CESS' | 'IDS' | 'both')}
-                  className={cn(
-                    'flex flex-col items-center justify-center gap-1.5 rounded-xl border p-3 text-center transition-all',
-                    newDocFolderUnit === opt.value
-                      ? 'border-brand-600 bg-brand-50 text-brand-900 font-bold ring-2 ring-brand-500/20'
-                      : 'border-ink-200 bg-white text-ink-700 hover:border-ink-300 hover:bg-ink-50',
-                  )}
-                >
-                  <opt.icon className="size-4 shrink-0 text-brand-700" />
-                  <span className="text-xs">{opt.label}</span>
-                </button>
-              ))}
-            </div>
-          </Field>
-
-          {/* 3. Choices if Student or Faculty bana sya nga documents */}
-          <Field
-            label="Document Audience"
-            required
-            hint="Select whether this document folder is for students or faculty."
-          >
-            <div className="grid grid-cols-2 gap-2">
-              {[
-                {
-                  value: 'student',
-                  label: 'Student Documents',
-                  desc: 'For student requests and requirements',
-                  icon: GraduationCap,
-                },
-                {
-                  value: 'faculty',
-                  label: 'Faculty Documents',
-                  desc: 'For faculty and staff requests',
-                  icon: Users,
-                },
-              ].map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setNewDocFolderAudience(opt.value as 'student' | 'faculty')}
-                  className={cn(
-                    'flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-all',
-                    newDocFolderAudience === opt.value
-                      ? 'border-brand-600 bg-brand-50 text-brand-900 font-bold ring-2 ring-brand-500/20'
-                      : 'border-ink-200 bg-white text-ink-700 hover:border-ink-300 hover:bg-ink-50',
-                  )}
-                >
-                  <div className="flex items-center gap-2">
-                    <opt.icon className="size-4 shrink-0 text-brand-700" />
-                    <span className="text-xs font-bold">{opt.label}</span>
-                  </div>
-                  <span className="text-2xs text-ink-500 font-normal">{opt.desc}</span>
-                </button>
-              ))}
-            </div>
-          </Field>
-
-          {/* 4. Upload silag template ana nga document */}
-          <Field
-            label="Document Template (Optional)"
-            hint="Upload an official template or blank form that users can download."
-          >
-            <div className="rounded-xl border border-dashed border-ink-300 bg-ink-50/50 p-3.5 text-center transition-colors hover:border-brand-400">
-              {newDocFolderTemplateFile ? (
-                <div className="flex items-center justify-between gap-2 rounded-lg bg-white p-2.5 shadow-2xs border border-ink-200">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <UploadCloud className="size-4 text-brand-600 shrink-0" />
-                    <span className="text-xs font-semibold text-ink-900 truncate">
-                      {newDocFolderTemplateFile.name}
-                    </span>
-                    <span className="text-2xs text-ink-500 shrink-0">
-                      ({Math.round(newDocFolderTemplateFile.size / 1024)} KB)
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setNewDocFolderTemplateFile(null)}
-                    className="text-xs font-semibold text-danger-600 hover:text-danger-800 shrink-0 px-2"
-                  >
-                    Remove
-                  </button>
-                </div>
-              ) : (
-                <label className="flex cursor-pointer flex-col items-center justify-center py-2">
-                  <UploadCloud className="size-6 text-brand-600 mb-1" />
-                  <span className="text-xs font-semibold text-brand-700 hover:underline">
-                    Click to upload template file
-                  </span>
-                  <span className="mt-0.5 text-2xs text-ink-500">
-                    PDF, DOC, DOCX, JPG, PNG (up to {MAX_FILE_MB}MB)
-                  </span>
-                  <input
-                    type="file"
-                    accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0]
-                      if (file) setNewDocFolderTemplateFile(file)
-                    }}
-                    className="sr-only"
-                  />
-                </label>
-              )}
-            </div>
-          </Field>
-
-          {/* 5. Inputs sa mga required forms ana nga document (make sure nga attachments na sila) */}
-          <Field
-            label="Required Forms & Attachments"
-            required
-            hint="List all required forms and supporting documents. These will be configured as mandatory upload attachments for requesters."
-          >
-            <div className="space-y-2">
-              <div className="flex gap-2">
-                <Input
-                  value={requirementDraft}
-                  onChange={(e) => setRequirementDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault()
-                      handleAddRequirement()
-                    }
-                  }}
-                  placeholder="e.g. Clearance Slip, Approved Study Plan, Endorsement Letter"
-                  className="flex-1"
-                />
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  onClick={handleAddRequirement}
-                  disabled={!requirementDraft.trim()}
-                >
-                  + Add Attachment
-                </Button>
-              </div>
-
-              {newDocFolderRequirements.length > 0 ? (
-                <div className="space-y-1.5 max-h-40 overflow-y-auto rounded-lg border border-ink-200 bg-ink-50/50 p-2">
-                  {newDocFolderRequirements.map((req, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-center justify-between gap-2 rounded-md bg-white px-3 py-1.5 text-xs shadow-2xs border border-ink-100"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <CheckCircle2 className="size-3.5 text-brand-600 shrink-0" />
-                        <span className="truncate font-medium text-ink-800">{req}</span>
-                        <Badge tone="warning" dot={false}>Mandatory Attachment</Badge>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveRequirement(idx)}
-                        className="text-ink-400 hover:text-danger-600 p-0.5 rounded transition-colors"
-                        title="Remove requirement"
-                      >
-                        <Trash2 className="size-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-2xs text-ink-500 italic">
-                  No custom attachments added yet. Defaults to 1 general document attachment requirement.
-                </p>
-              )}
-            </div>
-          </Field>
-
-          {/* Description / Notes */}
-          <Field label="Description or Submission Notes (Optional)">
-            <Textarea
-              rows={2}
-              value={newDocFolderDescription}
-              onChange={(e) => setNewDocFolderDescription(e.target.value)}
-              placeholder="Brief instructions or notes for requesters submitting under this folder..."
-            />
-          </Field>
-        </form>
-      </Dialog>
+      {isCreateDocFolderOpen && <CreateDocumentFolderDialog onClose={() => setIsCreateDocFolderOpen(false)}
+        onCreated={(type, unit) => {
+          setUnitTab(unit)
+          setViewMode('folders')
+          setFolderSubTab('categories')
+          setFolderAudienceTab(type.audience)
+          setSelectedCustomFolderId(null)
+          setSelectedFolderTypeId(type.id)
+          setIsCreateDocFolderOpen(false)
+        }} />}
 
       {/* PB-58: File / Assign Document to Folder Dialog */}
       <Dialog
@@ -2177,7 +1462,7 @@ export function AllDocumentsPage() {
               required
             >
               <option value="">-- Choose a document from the registry --</option>
-              {allActiveDocs
+              {unitDocs
                 .filter((d) => d.folderId !== selectedCustomFolder?.id)
                 .map((d) => {
                   const req = userById(db, d.requesterId)

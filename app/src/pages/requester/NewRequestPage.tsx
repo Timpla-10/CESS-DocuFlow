@@ -1,4 +1,6 @@
 import { downloadStoredFile, saveUploadedFile } from '../../lib/storedFiles'
+import { downloadFolderForm } from '../../lib/folderForms'
+import { availableInUnit } from '../../data/documentTypeUnit'
 import {
   AlertCircle,
   ArrowLeft,
@@ -57,12 +59,12 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
 
   // Allowed document types for this user's role (REQ-SUB-1)
   const userAudience = user.role === 'student' ? 'student' : 'faculty'
-  const types = useMemo(() => db.documentTypes.filter((t) => t.audience === userAudience), [db.documentTypes, userAudience])
 
   // Origin is strictly derived from account and affiliation (REQ-SUB-6)
   const derivedOrigin: Origin =
     user.origin ??
     (user.role === 'ids_principal' || user.department.includes('Integrated Developmental School') ? 'IDS' : 'CESS')
+  const types = useMemo(() => db.documentTypes.filter((t) => t.audience === userAudience && availableInUnit(t, derivedOrigin)), [db.documentTypes, userAudience, derivedOrigin])
 
   // Automatic timestamp preview per acceptance criteria
   const [submissionTimePreview, setSubmissionTimePreview] = useState<string>(() => new Date().toISOString())
@@ -129,7 +131,8 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
 
   // REQ-REQT-9: Download blank official form template for the chosen document type
   const handleDownloadTemplate = (type: DocumentType) => {
-    downloadStoredFile(type.templateUrl, type.templateName).catch(() =>
+    const download = type.templateUrl ? downloadStoredFile(type.templateUrl, type.templateName) : downloadFolderForm(type, derivedOrigin)
+    download.catch(() =>
       toast.error('Download unavailable', 'No original template file is available for this request type.'),
     )
   }
@@ -404,7 +407,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                   onChange={(e) => { setCustomTypeName(e.target.value); clearError('customTypeName') }} />
               </Field>
             )}
-            {selectedType?.templateUrl && (
+            {selectedType && (selectedType.templateUrl || selectedType.unit) && (
               <div className="flex items-center gap-2">
                 <Button type="button" variant="secondary" size="sm" icon={Download}
                   onClick={() => handleDownloadTemplate(selectedType)}>Download Form Template</Button>
@@ -430,6 +433,8 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                 const hint = [req.why, req.source && `Available from ${req.source}.`].filter(Boolean).join(' ')
                 return (
                   <div key={req.id} className="space-y-1">
+                    {(req.formUrl || selectedType.unit) && <Button type="button" variant="secondary" size="sm" icon={Download}
+                      onClick={() => downloadFolderForm(selectedType, derivedOrigin, req).catch(() => toast.error('Form download failed'))}>Download {req.label} (.docx)</Button>}
                     <Field label={req.label} required={req.required} optional={!req.required} hint={hint}
                       error={fileErrors[req.id] || (errors.attachments && req.required && !attachment ? 'Please attach this form.' : undefined)}>
                       <Input type="file" accept=".pdf,.jpg,.jpeg,.png" data-missing-required={req.required && !attachment ? '' : undefined}
@@ -581,7 +586,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
 
             {selectedType && numberField}
 
-            {selectedType?.templateUrl && (
+            {selectedType && (selectedType.templateUrl || selectedType.unit) && (
               <div className="rounded-xl bg-brand-50/70 p-4 ring-1 ring-inset ring-brand-100">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="min-w-0 flex-1">
@@ -609,7 +614,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                       Download Form Template
                     </Button>
                     <p className="mt-1 text-right text-[11px] text-ink-500">
-                      {selectedType.templateName || `${selectedType.id}_template.pdf`}
+                      {selectedType.templateName || 'Word document (.docx)'}
                     </p>
                   </div>
                 </div>
@@ -894,6 +899,8 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                       <div className="min-w-0 max-w-xl">
                         <div className="flex items-center gap-2">
                           <p className="text-sm font-bold text-ink-900">{req.label}</p>
+                          {(req.formUrl || selectedType.unit) && <Button type="button" variant="secondary" size="sm" icon={Download}
+                            onClick={() => downloadFolderForm(selectedType, derivedOrigin, req).catch(() => toast.error('Form download failed'))}>Download form (.docx)</Button>}
                           <Badge tone={req.required ? 'brand' : 'neutral'} dot={false}>
                             {req.required ? 'Required' : 'Optional'}
                           </Badge>

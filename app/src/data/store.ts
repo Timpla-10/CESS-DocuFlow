@@ -113,10 +113,11 @@ interface CatalogType {
   id: string | number
   name: string
   audience: DocumentType['audience']
+  origin?: Origin | 'ALL'
   summary: string
   standard_processing_days: number
   template_url?: string
-  requirements?: { id: string | number; label: string; required: boolean; source?: string }[]
+  requirements?: { id: string | number; label: string; required: boolean; source?: string; template_url?: string }[]
 }
 
 async function syncDocumentCatalog() {
@@ -128,10 +129,11 @@ async function syncDocumentCatalog() {
       const existing = draft.documentTypes[index]
       const mapped: DocumentType = {
         ...existing, id, name: type.name, audience: type.audience, summary: type.summary,
+        unit: type.origin === 'ALL' ? undefined : type.origin ?? existing?.unit,
         templateUrl: type.template_url || existing?.templateUrl,
         processingDays: [type.standard_processing_days, type.standard_processing_days],
         higherApproval: existing?.higherApproval ?? [],
-        requirements: (type.requirements ?? []).map((item) => ({ ...item, id: String(item.id) })),
+        requirements: (type.requirements ?? []).map((item) => ({ ...item, id: String(item.id), formUrl: item.template_url })),
       }
       if (existing) draft.documentTypes[index] = mapped
       else draft.documentTypes.push(mapped)
@@ -1128,6 +1130,9 @@ export const api = {
       if (folderId) {
         const folder = (d.folders || []).find((f) => f.id === folderId)
         if (!folder) throw new FriendlyError('Target folder not found.')
+        if (folder.origin && folder.origin !== (doc.origin ?? 'CESS')) {
+          throw new FriendlyError('Choose a folder in the same unit as the document.')
+        }
         doc.folderId = folderId
       } else {
         delete doc.folderId

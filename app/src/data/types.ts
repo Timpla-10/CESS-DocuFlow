@@ -79,6 +79,8 @@ export interface User {
 }
 
 export interface Requirement {
+  formUrl?: string
+  formName?: string
   id: string
   label: string
   required: boolean
@@ -89,6 +91,7 @@ export interface Requirement {
 }
 
 export interface DocumentType {
+  unit?: Origin
   id: string
   name: string
   audience: 'student' | 'faculty'
