@@ -97,15 +97,13 @@ export function navFor(role: Role): NavSection[] {
               to: '/app/my-documents',
               label: 'My Documents',
               icon: FolderOpen,
-              count: (db, u) => visibleDocuments(db, u).filter((d) => d.status === 'ready').length,
-              countTone: 'brand',
             },
             consultations,
           ],
         },
         {
           heading: 'College information',
-          items: [notices, directory, serviceFeedback],
+          items: [directory, serviceFeedback],
         },
       ]
     case 'faculty':

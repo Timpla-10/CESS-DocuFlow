@@ -63,9 +63,11 @@ function RequesterDashboard() {
         description="Track the real-time routing progress, current reviewing office, and status of all your submitted documents."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <ButtonLink to="/app/my-documents" variant="secondary" icon={FolderOpen} size="md">
-              My Documents
-            </ButtonLink>
+            {user.role !== 'student' && (
+              <ButtonLink to="/app/my-documents" variant="secondary" icon={FolderOpen} size="md">
+                My Documents
+              </ButtonLink>
+            )}
             <ButtonLink to="/app/requests/new" icon={FilePlus2} size="md">
               Submit Document Request
             </ButtonLink>
@@ -202,9 +204,11 @@ function RequesterDashboard() {
               icon={FolderOpen}
               title="You haven't submitted any document requests yet"
               action={
-                <ButtonLink to="/app/requests/new" icon={FilePlus2}>
-                  Submit Document Request
-                </ButtonLink>
+                user.role !== 'student' && (
+                  <ButtonLink to="/app/requests/new" icon={FilePlus2}>
+                    Submit Document Request
+                  </ButtonLink>
+                )
               }
             >
               When you submit a document request online, you will be able to track its movement

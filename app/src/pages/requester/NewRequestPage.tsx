@@ -76,6 +76,9 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
   const defaultTypeId = types.find((t) => t.id === initialType)?.id ?? types[0]?.id ?? ''
 
   const [selectedTypeId, setSelectedTypeId] = useState<string>(defaultTypeId)
+  const repositoryPath = user.role !== 'student' && selectedTypeId
+    ? `/app/my-documents?folder=${selectedTypeId}`
+    : '/app/my-documents'
   const selectedType: DocumentType | undefined = types.find((t) => t.id === selectedTypeId)
   const isCustom = isCustomDocumentType(selectedTypeId)
 
@@ -377,11 +380,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
   return (
     <div className="w-full space-y-6">
       <Link
-        to={
-          selectedTypeId
-            ? `/app/my-documents?folder=${selectedTypeId}`
-            : '/app/my-documents'
-        }
+        to={repositoryPath}
         className="inline-flex items-center gap-1.5 text-sm font-semibold text-brand-700 hover:underline"
       >
         <ArrowLeft className="size-4" aria-hidden /> Back to Document Repository
@@ -1556,7 +1555,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                 variant="secondary"
                 onClick={() => {
                   setIsConfirmModalOpen(false)
-                  navigate(`/app/my-documents?folder=${selectedTypeId}`)
+                  navigate(repositoryPath)
                 }}
               >
                 Go to Document Repository

@@ -97,6 +97,7 @@ export function myNotifications(db: Database, user: User) {
   return db.notifications.filter((n) => {
     const isForUser = n.recipientId === user.id || (office && n.recipientId === office)
     if (!isForUser) return false
+    if (user.role === 'student' && n.kind === 'notice') return false
     if (n.channels && !n.channels.includes('in_system')) return false
     return true
   })

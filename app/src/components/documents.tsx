@@ -9,7 +9,9 @@ import {
   FileCheck2,
   FileText,
   Hourglass,
+  LayoutGrid,
   Link2,
+  List,
   Lock,
   Paperclip,
   RotateCcw,
@@ -504,6 +506,42 @@ export function exportDocumentsCsv(db: Database, docs: DocRecord[], filePrefix =
 /* ------------------------------------------------------------------------ */
 /* Document list                                                             */
 /* ------------------------------------------------------------------------ */
+
+export type DocumentViewMode = 'cards' | 'table'
+
+export function DocumentViewToggle({ value, onChange }: {
+  value: DocumentViewMode
+  onChange: (mode: DocumentViewMode) => void
+}) {
+  return (
+    <div role="group" aria-label="View as" className="flex items-center gap-2">
+      <span className="text-2xs font-semibold text-ink-500">View as:</span>
+      <div className="flex items-center rounded-lg bg-ink-100 p-0.5 text-xs">
+        {(['cards', 'table'] as const).map((mode) => {
+          const isCards = mode === 'cards'
+          const label = isCards ? 'Cards' : 'Table'
+          const Icon = isCards ? LayoutGrid : List
+          return (
+            <Tooltip key={mode} content={isCards ? 'Display requests as cards' : 'Display requests as a table'}>
+              <button
+                type="button"
+                aria-label={`${label} view`}
+                aria-pressed={value === mode}
+                onClick={() => onChange(mode)}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium',
+                  value === mode ? 'bg-white text-brand-900 shadow-2xs' : 'text-ink-600 hover:text-ink-900',
+                )}
+              >
+                <Icon className="size-3.5" aria-hidden /> {label}
+              </button>
+            </Tooltip>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
 
 export function DocumentList({
   db,

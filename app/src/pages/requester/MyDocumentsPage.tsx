@@ -17,8 +17,6 @@ import {
   FolderOpen,
   FolderPlus,
   History,
-  LayoutGrid,
-  List,
   ListFilter,
   PackageCheck,
   RotateCcw,
@@ -33,6 +31,8 @@ import { Dialog } from '../../components/Dialog'
 import {
   DelayedBadge,
   DocumentList,
+  DocumentViewToggle,
+  type DocumentViewMode,
   FilterBar,
   StatusBadge,
   WaitingTime,
@@ -64,22 +64,14 @@ import { api, useDb } from '../../data/store'
 import type { DocRecord, DocumentFolder, DocumentType, FolderCategory } from '../../data/types'
 import { fetchRequesterDocumentRequests } from '../../lib/supabase'
 import { formatDate, formatDateTime, timeAgo } from '../../lib/time'
+import { StudentDocumentsPage } from './StudentDocumentsPage'
 
-/**
- * Requester Dashboard — "All My Requests" (SRS §3.7 REQ-MON-1 to REQ-MON-4).
- *
- * Fulfills the user story where a student or faculty requester can view all the documents
- * they have requested along with their latest status on a dedicated "My Documents" dashboard.
- *
- * Acceptance Criteria Met:
- *  - Displays each document's reference/control number, document type & title, submission date,
- *    current status, current office holding the document (where allowed), and last-updated timestamp.
- *  - Strictly enforces access control: requesters can only view their own submitted requests (RLS).
- *  - Highlights "Returned" and "Ready for Release" items prominently with immediate actions.
- *  - Provides search and filtering options by status, document type, and date.
- *  - Connected to Supabase PostgreSQL `Document_Request` records.
- */
 export function MyDocumentsPage() {
+  const user = useUser()
+  return user.role === 'student' ? <StudentDocumentsPage /> : <StaffDocumentsPage />
+}
+
+function StaffDocumentsPage() {
   const user = useUser()
   const db = useDb()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -90,7 +82,7 @@ export function MyDocumentsPage() {
   })
 
   // Display mode for All Requests: 'table' vs 'cards'
-  const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards')
+  const [viewMode, setViewMode] = useState<DocumentViewMode>('cards')
 
   // Live Supabase PostgreSQL sync status
   const [isSupabaseSynced, setIsSupabaseSynced] = useState(false)
@@ -736,41 +728,7 @@ export function MyDocumentsPage() {
             </div>
 
             {activeTab === 'all' && (
-              <div className="flex items-center gap-2">
-                <span className="text-2xs font-semibold text-ink-500">View as:</span>
-                <div className="flex items-center rounded-lg bg-ink-100 p-0.5 text-xs">
-                  <Tooltip content="Display requests in visual card layout">
-                    <button
-                      type="button"
-                      onClick={() => setViewMode('cards')}
-                      className={cn(
-                        'inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium',
-                        viewMode === 'cards'
-                          ? 'bg-white text-brand-900 shadow-2xs'
-                          : 'text-ink-600 hover:text-ink-900',
-                      )}
-                      aria-label="Cards view"
-                    >
-                      <LayoutGrid className="size-3.5" /> Cards
-                    </button>
-                  </Tooltip>
-                  <Tooltip content="Display requests in structured data table">
-                    <button
-                      type="button"
-                      onClick={() => setViewMode('table')}
-                      className={cn(
-                        'inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium',
-                        viewMode === 'table'
-                          ? 'bg-white text-brand-900 shadow-2xs'
-                          : 'text-ink-600 hover:text-ink-900',
-                      )}
-                      aria-label="Table view"
-                    >
-                      <List className="size-3.5" /> Table
-                    </button>
-                  </Tooltip>
-                </div>
-              </div>
+              <DocumentViewToggle value={viewMode} onChange={setViewMode} />
             )}
           </div>
 
