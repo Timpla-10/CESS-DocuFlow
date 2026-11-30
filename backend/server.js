@@ -33,7 +33,7 @@ app.use(
     allowedHeaders: ['Content-Type', 'Authorization', 'x-user-email', 'x-user-id'],
   })
 );
-app.use(express.json());
+app.use(express.json({ limit: '15mb' }));
 
 // Swagger API Documentation (Interactive UI & Raw JSON Spec)
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec, {
@@ -66,8 +66,12 @@ app.get('/', (req, res) => {
       masterlist: 'GET /api/auth/masterlist',
       pending: 'GET /api/auth/pending',
       documents: 'GET /api/documents',
+      overview: 'GET /api/documents/overview',
+      overdue: 'GET /api/documents/overdue',
       documentTypes: 'GET /api/document-types',
       folders: 'GET /api/documents/folders',
+      files: 'POST /api/files/upload',
+      notices: 'GET /api/notices',
       routes: 'GET /api/workflow/routes',
       directory: 'GET /api/directory',
       notificationLogs: 'GET /api/notifications/logs',

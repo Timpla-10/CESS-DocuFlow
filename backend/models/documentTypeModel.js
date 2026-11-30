@@ -1,4 +1,5 @@
 const supabase = require('../config/database');
+const FileStorageService = require('../services/fileStorageService');
 const { ROLES } = require('../utils/roles');
 
 /**
@@ -21,10 +22,88 @@ const TYPE_DESCRIPTIONS = { ...DEFAULT_TYPE_DESCRIPTIONS };
  */
 const TYPE_AUDIENCES = {};
 const TYPE_TEMPLATES = {};
+const TYPE_TEMPLATE_NAMES = {};
+const TYPE_TEMPLATE_MIMES = {};
+const TYPE_TEMPLATE_STORAGE_PATHS = {};
 const TYPE_CATEGORIES = {};
 const TYPE_PURPOSES = {};
 const TYPE_UPDATED_AT = {};
 const TYPE_CREATED_BY = {};
+
+function parseRequirementsInput(rawReqs) {
+  if (!rawReqs) return [];
+  let list = rawReqs;
+  if (typeof list === 'string') {
+    const trimmed = list.trim();
+    if (!trimmed) return [];
+    try {
+      list = JSON.parse(trimmed);
+    } catch {
+      list = trimmed.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  const normalized = [];
+  for (const item of list) {
+    if (typeof item === 'string') {
+      const label = item.trim();
+      if (label) {
+        normalized.push({
+          form_name: label,
+          is_required: true,
+          source_office: 'College Secretary',
+          template_url: null,
+        });
+      }
+    } else if (item && (item.form_name || item.label || item.name)) {
+      normalized.push({
+        form_name: String(item.form_name || item.label || item.name).trim(),
+        is_required:
+          item.is_required !== undefined
+            ? Boolean(item.is_required)
+            : Boolean(item.required ?? true),
+        source_office: String(item.source_office || item.source || 'Not specified').trim(),
+        template_url: item.template_url || item.templateUrl || null,
+      });
+    }
+  }
+  return normalized;
+}
+
+function extractIncomingTemplateFile(payload = {}, uploadedFile = null) {
+  if (uploadedFile) {
+    return FileStorageService.parseIncomingFile(uploadedFile, {
+      defaultName: payload.templateName || payload.template_name || 'template',
+      kind: 'document',
+    });
+  }
+  const candidate = payload.templateFile || payload.template_file || null;
+  if (candidate && typeof candidate === 'object') {
+    return FileStorageService.parseIncomingFile(candidate, {
+      defaultName: payload.templateName || payload.template_name || 'template',
+      kind: 'document',
+    });
+  }
+  const rawBase64 =
+    payload.templateBase64 ||
+    payload.template_base64 ||
+    payload.templateDataUrl ||
+    payload.template_data_url ||
+    payload.fileBase64 ||
+    payload.dataUrl ||
+    null;
+  if (rawBase64) {
+    return FileStorageService.parseIncomingFile(
+      {
+        fileName: payload.templateName || payload.template_name || payload.fileName || payload.name || '',
+        mimeType: payload.templateMimeType || payload.template_mime_type || payload.mimeType || '',
+        fileBase64: rawBase64,
+      },
+      { defaultName: 'template', kind: 'document' }
+    );
+  }
+  return null;
+}
 
 const STANDARD_FOLDER_CATEGORIES = new Set([
   'academic',
@@ -213,6 +292,23 @@ function normalizeDocType(raw) {
     customTemplate ||
     (requirements.find((r) => r.template_url)?.template_url) ||
     null;
+  const templateStoragePath =
+    raw.template_storage_path || TYPE_TEMPLATE_STORAGE_PATHS[docTypeId] || null;
+  const templateName =
+    raw.template_name ||
+    TYPE_TEMPLATE_NAMES[docTypeId] ||
+    (primaryTemplate ? String(primaryTemplate).split('/').pop().split('?')[0] : null);
+  const templateMimeType =
+    raw.template_mime_type || TYPE_TEMPLATE_MIMES[docTypeId] || null;
+  const hasStoredTemplate = Boolean(templateStoragePath);
+  const templateDownloadUrl =
+    hasStoredTemplate || primaryTemplate
+      ? `/api/document-types/${docTypeId}/template/download`
+      : null;
+  const templatePreviewUrl =
+    hasStoredTemplate || primaryTemplate
+      ? `/api/document-types/${docTypeId}/template/preview`
+      : null;
 
   return {
     id: docTypeId,
@@ -232,6 +328,15 @@ function normalizeDocType(raw) {
     purpose,
     template_url: primaryTemplate,
     templateUrl: primaryTemplate,
+    template_name: templateName,
+    templateName,
+    template_mime_type: templateMimeType,
+    templateMimeType,
+    template_storage_path: templateStoragePath,
+    templateStoragePath,
+    hasStoredTemplate,
+    templateDownloadUrl,
+    templatePreviewUrl,
     is_active: raw.is_active ?? true,
     isSystem: Number(docTypeId) <= 6,
     requirements,
@@ -262,6 +367,12 @@ function toFolderRecord(docType, actor = null) {
     standardProcessingDays: docType.standardProcessingDays,
     template_url: docType.template_url,
     templateUrl: docType.templateUrl,
+    template_name: docType.templateName || null,
+    templateName: docType.templateName || null,
+    templateMimeType: docType.templateMimeType || null,
+    hasStoredTemplate: Boolean(docType.hasStoredTemplate),
+    templateDownloadUrl: docType.templateDownloadUrl || null,
+    templatePreviewUrl: docType.templatePreviewUrl || null,
     is_active: docType.is_active,
     isSystem: Boolean(docType.isSystem ?? Number(docType.id) <= 6),
     requirements: docType.requirements || [],
@@ -286,6 +397,9 @@ const DocumentTypeModel = {
     Object.assign(TYPE_DESCRIPTIONS, DEFAULT_TYPE_DESCRIPTIONS);
     for (const key of Object.keys(TYPE_AUDIENCES)) delete TYPE_AUDIENCES[key];
     for (const key of Object.keys(TYPE_TEMPLATES)) delete TYPE_TEMPLATES[key];
+    for (const key of Object.keys(TYPE_TEMPLATE_NAMES)) delete TYPE_TEMPLATE_NAMES[key];
+    for (const key of Object.keys(TYPE_TEMPLATE_MIMES)) delete TYPE_TEMPLATE_MIMES[key];
+    for (const key of Object.keys(TYPE_TEMPLATE_STORAGE_PATHS)) delete TYPE_TEMPLATE_STORAGE_PATHS[key];
     for (const key of Object.keys(TYPE_CATEGORIES)) delete TYPE_CATEGORIES[key];
     for (const key of Object.keys(TYPE_PURPOSES)) delete TYPE_PURPOSES[key];
     for (const key of Object.keys(TYPE_UPDATED_AT)) delete TYPE_UPDATED_AT[key];
@@ -602,7 +716,24 @@ const DocumentTypeModel = {
       purposeRaw !== undefined && purposeRaw !== null && String(purposeRaw).trim() !== ''
         ? String(purposeRaw).trim()
         : null;
-    const templateUrl = payload.template_url || payload.templateUrl || null;
+    let templateUrl = payload.template_url || payload.templateUrl || null;
+    let templateName = payload.template_name || payload.templateName || null;
+    let templateMimeType = payload.template_mime_type || payload.templateMimeType || null;
+    let templateStoragePath = payload.template_storage_path || payload.templateStoragePath || null;
+    const incomingTemplate = extractIncomingTemplateFile(payload, options.uploadedFile || null);
+    if (incomingTemplate) {
+      const storedTemplate = await FileStorageService.uploadFile({
+        fileName: incomingTemplate.fileName,
+        buffer: incomingTemplate.buffer,
+        mimeType: incomingTemplate.mimeType,
+        category: 'templates',
+        scopeId: typeName,
+        kind: 'document',
+      });
+      templateStoragePath = storedTemplate.storagePath;
+      templateName = templateName || storedTemplate.fileName;
+      templateMimeType = storedTemplate.mimeType;
+    }
     const nowIso = new Date().toISOString();
 
     // Prevent duplicate active document type / folder names within the same origin
@@ -635,6 +766,9 @@ const DocumentTypeModel = {
       category,
       purpose,
       template_url: templateUrl,
+      template_name: templateName,
+      template_mime_type: templateMimeType,
+      template_storage_path: templateStoragePath,
       updated_at: nowIso,
     };
 
@@ -655,6 +789,18 @@ const DocumentTypeModel = {
     if (insertResult.error) throw insertResult.error;
     const newId = insertResult.data.doc_type_id;
 
+    // If a binary template file was uploaded without an explicit templateUrl, bind the canonical download URL
+    if (templateStoragePath && !templateUrl) {
+      templateUrl = `/api/document-types/${newId}/template/download`;
+      const urlPatch = await supabase
+        .from('document_type')
+        .update({ template_url: templateUrl })
+        .eq('doc_type_id', newId);
+      if (urlPatch.error && !isMissingColumnError(urlPatch.error)) {
+        throw urlPatch.error;
+      }
+    }
+
     // Populate runtime fallback caches for unmigrated environments
     TYPE_AUDIENCES[newId] = resolvedAudience;
     if (description) {
@@ -667,6 +813,15 @@ const DocumentTypeModel = {
     if (templateUrl) {
       TYPE_TEMPLATES[newId] = templateUrl;
     }
+    if (templateName) {
+      TYPE_TEMPLATE_NAMES[newId] = templateName;
+    }
+    if (templateMimeType) {
+      TYPE_TEMPLATE_MIMES[newId] = templateMimeType;
+    }
+    if (templateStoragePath) {
+      TYPE_TEMPLATE_STORAGE_PATHS[newId] = templateStoragePath;
+    }
     TYPE_UPDATED_AT[newId] = nowIso;
     if (options.actor) {
       TYPE_CREATED_BY[newId] = {
@@ -676,17 +831,16 @@ const DocumentTypeModel = {
       };
     }
 
-    const rawReqs = payload.requirements || payload.required_forms || [];
-    if (Array.isArray(rawReqs) && rawReqs.length > 0) {
-      for (const r of rawReqs) {
-        if (r && (r.form_name || r.label)) {
-          await this.createRequirement(newId, {
-            form_name: r.form_name || r.label,
-            is_required: r.is_required !== undefined ? Boolean(r.is_required) : Boolean(r.required ?? true),
-            source_office: r.source_office || r.source || 'Not specified',
-            template_url: r.template_url || r.templateUrl || null,
-          });
-        }
+    const parsedReqs = parseRequirementsInput(payload.requirements ?? payload.required_forms);
+    if (parsedReqs.length > 0) {
+      for (let i = 0; i < parsedReqs.length; i += 1) {
+        const r = parsedReqs[i];
+        await this.createRequirement(newId, {
+          form_name: r.form_name,
+          is_required: r.is_required,
+          source_office: r.source_office,
+          template_url: r.template_url || (i === 0 ? templateUrl : null),
+        });
       }
     }
 
@@ -696,7 +850,7 @@ const DocumentTypeModel = {
   /**
    * PB-44 / PB WANMILYON / REQ-REQT-1: Secretary / Admin updates an existing document type or folder
    */
-  async updateDocumentType(docTypeIdOrSlug, payload = {}) {
+  async updateDocumentType(docTypeIdOrSlug, payload = {}, options = {}) {
     const existing = await this.findById(docTypeIdOrSlug);
     if (!existing) {
       return null;
@@ -788,9 +942,37 @@ const DocumentTypeModel = {
     }
 
     let nextTemplateUrl;
-    if (payload.template_url !== undefined || payload.templateUrl !== undefined) {
-      nextTemplateUrl = payload.template_url || payload.templateUrl || null;
+    let nextTemplateName;
+    let nextTemplateMime;
+    let nextTemplateStoragePath;
+
+    const incomingTemplate = extractIncomingTemplateFile(payload, options.uploadedFile || null);
+    if (incomingTemplate) {
+      const storedTemplate = await FileStorageService.uploadFile({
+        fileName: incomingTemplate.fileName,
+        buffer: incomingTemplate.buffer,
+        mimeType: incomingTemplate.mimeType,
+        category: 'templates',
+        scopeId: String(numericId),
+        kind: 'document',
+      });
+      nextTemplateStoragePath = storedTemplate.storagePath;
+      nextTemplateName = payload.templateName || payload.template_name || storedTemplate.fileName;
+      nextTemplateMime = storedTemplate.mimeType;
+      nextTemplateUrl = payload.template_url || payload.templateUrl || `/api/document-types/${numericId}/template/download`;
       extendedUpdates.template_url = nextTemplateUrl;
+      extendedUpdates.template_name = nextTemplateName;
+      extendedUpdates.template_mime_type = nextTemplateMime;
+      extendedUpdates.template_storage_path = nextTemplateStoragePath;
+    } else {
+      if (payload.template_url !== undefined || payload.templateUrl !== undefined) {
+        nextTemplateUrl = payload.template_url || payload.templateUrl || null;
+        extendedUpdates.template_url = nextTemplateUrl;
+      }
+      if (payload.template_name !== undefined || payload.templateName !== undefined) {
+        nextTemplateName = payload.template_name || payload.templateName || null;
+        extendedUpdates.template_name = nextTemplateName;
+      }
     }
 
     const fullUpdates = {
@@ -834,6 +1016,15 @@ const DocumentTypeModel = {
     if (nextTemplateUrl !== undefined) {
       TYPE_TEMPLATES[numericId] = nextTemplateUrl;
     }
+    if (nextTemplateName !== undefined) {
+      TYPE_TEMPLATE_NAMES[numericId] = nextTemplateName;
+    }
+    if (nextTemplateMime !== undefined) {
+      TYPE_TEMPLATE_MIMES[numericId] = nextTemplateMime;
+    }
+    if (nextTemplateStoragePath !== undefined) {
+      TYPE_TEMPLATE_STORAGE_PATHS[numericId] = nextTemplateStoragePath;
+    }
     TYPE_UPDATED_AT[numericId] = nowIso;
 
     return await this.findById(numericId);
@@ -876,9 +1067,9 @@ const DocumentTypeModel = {
   },
 
   /**
-   * PB-44 / REQ-REQT-9,10: Secretary / Admin replaces document blank template
+   * PB-44 / REQ-REQT-9,10: Secretary / Admin replaces document blank template (URL or real uploaded file)
    */
-  async replaceTemplate(docTypeIdOrSlug, templateUrl, formId = null) {
+  async replaceTemplate(docTypeIdOrSlug, templateUrl, formId = null, options = {}) {
     const existing = await this.findById(docTypeIdOrSlug);
     if (!existing) {
       throw createHttpError('Document type not found.', 404);
@@ -886,28 +1077,88 @@ const DocumentTypeModel = {
     const numericId = existing.doc_type_id;
     const nowIso = new Date().toISOString();
 
-    TYPE_TEMPLATES[numericId] = templateUrl;
+    let resolvedUrl = templateUrl || null;
+    let templateName = options.templateName || null;
+    let templateMimeType = options.templateMimeType || null;
+    let templateStoragePath = null;
+
+    const incomingTemplate = extractIncomingTemplateFile(options.payload || {}, options.uploadedFile || null);
+    if (incomingTemplate) {
+      const stored = await FileStorageService.uploadFile({
+        fileName: incomingTemplate.fileName,
+        buffer: incomingTemplate.buffer,
+        mimeType: incomingTemplate.mimeType,
+        category: 'templates',
+        scopeId: String(numericId),
+        kind: 'document',
+      });
+      templateStoragePath = stored.storagePath;
+      templateName = templateName || stored.fileName;
+      templateMimeType = stored.mimeType;
+      resolvedUrl = resolvedUrl || `/api/document-types/${numericId}/template/download`;
+    }
+
+    if (!resolvedUrl) {
+      throw createHttpError('A template file or template_url is required.', 400);
+    }
+
+    TYPE_TEMPLATES[numericId] = resolvedUrl;
+    if (templateName) TYPE_TEMPLATE_NAMES[numericId] = templateName;
+    if (templateMimeType) TYPE_TEMPLATE_MIMES[numericId] = templateMimeType;
+    if (templateStoragePath) TYPE_TEMPLATE_STORAGE_PATHS[numericId] = templateStoragePath;
     TYPE_UPDATED_AT[numericId] = nowIso;
 
-    // Best-effort persist template_url on document_type if migrated
+    const dbPatch = {
+      template_url: resolvedUrl,
+      updated_at: nowIso,
+    };
+    if (templateName) dbPatch.template_name = templateName;
+    if (templateMimeType) dbPatch.template_mime_type = templateMimeType;
+    if (templateStoragePath) dbPatch.template_storage_path = templateStoragePath;
+
     const templateUpdate = await supabase
       .from('document_type')
-      .update({ template_url: templateUrl, updated_at: nowIso })
+      .update(dbPatch)
       .eq('doc_type_id', numericId);
     if (templateUpdate.error && !isMissingColumnError(templateUpdate.error)) {
       throw templateUpdate.error;
     }
 
     if (formId) {
-      await this.updateRequirement(formId, { template_url: templateUrl });
+      await this.updateRequirement(formId, { template_url: resolvedUrl });
     } else {
       const forms = await this.getRequirementsByDocTypeId(numericId);
       if (forms && forms.length > 0 && forms[0].id) {
-        await this.updateRequirement(forms[0].id, { template_url: templateUrl });
+        await this.updateRequirement(forms[0].id, { template_url: resolvedUrl });
       }
     }
 
     return await this.findById(numericId);
+  },
+
+  /**
+   * Retrieve real stored binary template file for download or inline preview
+   */
+  async getTemplateBinary(docTypeIdOrSlug) {
+    const docType = await this.findById(docTypeIdOrSlug);
+    if (!docType) {
+      throw createHttpError('Document type / folder not found.', 404);
+    }
+    if (!docType.templateStoragePath) {
+      throw createHttpError(
+        `No uploaded binary template file is stored for '${docType.name}'.`,
+        404
+      );
+    }
+    const file = await FileStorageService.downloadFile(docType.templateStoragePath, {
+      fallbackFileName: docType.templateName || `${docType.name}_template.pdf`,
+      fallbackMimeType: docType.templateMimeType || 'application/pdf',
+    });
+    return {
+      docType,
+      ...file,
+      fileName: docType.templateName || file.fileName,
+    };
   },
 
   /**
@@ -958,11 +1209,13 @@ const DocumentTypeModel = {
 
   /**
    * PB WANMILYON: Secretary creates a folder that immediately becomes an active Document Type choice
+   * with optional uploaded blank template file and required forms checklist
    */
-  async createFolder(payload = {}, actor = null) {
+  async createFolder(payload = {}, actor = null, options = {}) {
     const created = await this.createDocumentType(payload, {
       defaultAudienceAll: true,
       actor,
+      uploadedFile: options.uploadedFile || null,
     });
     return {
       folder: toFolderRecord(created, actor),
@@ -973,8 +1226,10 @@ const DocumentTypeModel = {
   /**
    * PB WANMILYON: Secretary updates/renames a folder and immediately syncs Document Type choices
    */
-  async updateFolder(folderIdOrSlug, payload = {}, actor = null) {
-    const updated = await this.updateDocumentType(folderIdOrSlug, payload);
+  async updateFolder(folderIdOrSlug, payload = {}, actor = null, options = {}) {
+    const updated = await this.updateDocumentType(folderIdOrSlug, payload, {
+      uploadedFile: options.uploadedFile || null,
+    });
     if (!updated) return null;
     return {
       folder: toFolderRecord(updated, actor),

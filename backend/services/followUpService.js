@@ -43,7 +43,7 @@ const FollowUpService = {
       }
     }
 
-    if (rule.notifySecretaryOnOverdue && daysWaiting >= rule.escalationDays) {
+    if (rule.notifySecretaryOnOverdue && (daysWaiting >= rule.escalationDays || Boolean(doc.isOverdue))) {
       for (const sec of secretaries) {
         if (sec.id !== doc.requester_id && !targets.has(sec.id)) {
           targets.set(sec.id, { user: sec, targetType: 'secretary_escalation' });
@@ -146,6 +146,8 @@ const FollowUpService = {
     });
 
     let matchedDocumentsCount = 0;
+    let overdueDocumentsCount = 0;
+    let agingDocumentsCount = 0;
     let sentCount = 0;
     let emailSentCount = 0;
     let inSystemSentCount = 0;
@@ -157,18 +159,28 @@ const FollowUpService = {
     for (const doc of evaluatedDocs) {
       const officeSinceIso = doc.officeSince || doc.submitted_at;
       const officeSinceMs = officeSinceIso ? new Date(officeSinceIso).getTime() : safeRefTimeMs;
+      const submittedMs = doc.submitted_at ? new Date(doc.submitted_at).getTime() : officeSinceMs;
       const elapsedMs = Math.max(0, safeRefTimeMs - officeSinceMs);
+      const totalElapsedMs = Math.max(0, safeRefTimeMs - submittedMs);
       const exactDaysWaiting = elapsedMs / (1000 * 60 * 60 * 24);
+      const exactTotalDays = totalElapsedMs / (1000 * 60 * 60 * 24);
       const daysWaiting = Math.floor(exactDaysWaiting);
+      const standardProcessingDays = Number(doc.standardProcessingDays || doc.document_type?.standard_processing_days) || 3;
+      const effectiveElapsedDays = Math.max(exactDaysWaiting, exactTotalDays);
+      const isOverdue = effectiveElapsedDays > standardProcessingDays;
+      const overdueByDays = isOverdue ? Math.max(1, Math.ceil(effectiveElapsedDays - standardProcessingDays)) : 0;
+      const isAging = !isOverdue && exactDaysWaiting >= rule.reminderIntervalDays;
 
-      if (exactDaysWaiting < rule.reminderIntervalDays) {
+      if (!isOverdue && exactDaysWaiting < rule.reminderIntervalDays) {
         continue;
       }
 
       matchedDocumentsCount += 1;
-      const isEscalated = exactDaysWaiting >= rule.escalationDays;
+      if (isOverdue) overdueDocumentsCount += 1;
+      if (isAging) agingDocumentsCount += 1;
+      const isEscalated = isOverdue || exactDaysWaiting >= rule.escalationDays;
       const { holdingOffice, recipients } = this.resolveTargetsForDocument(
-        doc,
+        { ...doc, isOverdue },
         allUsers,
         rule,
         exactDaysWaiting
@@ -220,12 +232,16 @@ const FollowUpService = {
 
         // 1. Respect In-System preference ('both' or 'in_system_only')
         if (pref.receive_in_system) {
-          const title = isEscalated
+          const title = isOverdue
+            ? `Overdue Alert: ${doc.control_number} (${overdueByDays}d past ${standardProcessingDays}d SLA)`
+            : isEscalated
             ? `Escalation Reminder: ${doc.control_number} (${daysWaiting}d pending)`
             : `Pending Review Reminder: ${doc.control_number} (${daysWaiting}d pending)`;
           const msg =
             targetType === 'requester'
               ? `Automated follow-up issued for your request ${doc.control_number} (${doc.title}), waiting at ${holdingOffice} for ${daysWaiting} day(s).`
+              : isOverdue
+              ? `OVERDUE: Request ${doc.control_number} (${doc.title}) has exceeded its ${standardProcessingDays}-day processing limit by ${overdueByDays} day(s) at ${holdingOffice}.`
               : `Request ${doc.control_number} (${doc.title}) has been pending at ${holdingOffice} for ${daysWaiting} day(s) (rule interval: ${rule.reminderIntervalDays}d).`;
 
           const created = await NotificationModel.createLog({
@@ -307,6 +323,11 @@ const FollowUpService = {
         currentStatus: doc.current_status,
         holdingOffice,
         daysWaiting,
+        standardProcessingDays,
+        isOverdue,
+        isAging,
+        overdueByDays,
+        signalSeverity: isOverdue ? 'critical' : 'warning',
         isEscalated,
         recipients: recipientOutcomes,
       });
@@ -323,6 +344,8 @@ const FollowUpService = {
       cooldownHours: rule.cooldownHours,
       evaluatedCount: evaluatedDocs.length,
       matchedDocumentsCount,
+      overdueDocumentsCount,
+      agingDocumentsCount,
       sentCount,
       emailSentCount,
       inSystemSentCount,

@@ -1947,6 +1947,179 @@ Mindanao State University at Naawan
         },
       },
     },
+
+    // --- SECRETARY OVERVIEW, OVERDUE MONITOR, E-SIGNATURES, FILES & NOTICES ---
+    '/api/documents/overview': {
+      get: {
+        summary: 'Get live Secretary Overview card counters, workflow map, and overdue/aging documents',
+        tags: ['Documents'],
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: { description: 'Live card counters (awaitingVerification, inOfficeReview, readyToRelease, returnedForRevision, disapprovedRejected, overdueCount, agingAndOverdueCount, idsHandoffCount, totalActive) and lists' },
+          403: { description: 'Forbidden: Staff/Secretary only' },
+        },
+      },
+    },
+    '/api/documents/overdue': {
+      get: {
+        summary: 'List active documents that have exceeded standard processing days (Overdue) or reached aging threshold',
+        tags: ['Documents'],
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'origin', in: 'query', schema: { type: 'string', enum: ['CESS', 'IDS'] } },
+          { name: 'office', in: 'query', schema: { type: 'string' } },
+          { name: 'includeAging', in: 'query', schema: { type: 'boolean' } },
+        ],
+        responses: {
+          200: { description: 'Overdue and aging documents sorted by severity and days overdue' },
+        },
+      },
+    },
+    '/api/documents/{id}/signatures': {
+      get: {
+        summary: 'List verified e-signatures attached to a document',
+        tags: ['Documents'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: { description: 'Array of DocumentSignature records with SHA-256 hashes and preview URLs' } },
+      },
+      post: {
+        summary: 'Upload or apply an official e-signature image (PNG/JPG/WEBP, <=5MB) onto a document (Secretary/Reviewer)',
+        tags: ['Documents'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: {
+          201: { description: 'E-signature validated, stored, and recorded' },
+          400: { description: 'Invalid image signature or unsupported format' },
+          403: { description: 'Forbidden: Only authorized Secretary or Reviewer may sign' },
+        },
+      },
+    },
+    '/api/documents/{id}/signatures/{signatureId}/preview': {
+      get: {
+        summary: 'Stream authorized e-signature image inline',
+        tags: ['Documents'],
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'signatureId', in: 'path', required: true, schema: { type: 'string' } },
+        ],
+        responses: { 200: { description: 'Inline PNG/JPEG/WEBP binary stream' } },
+      },
+    },
+    '/api/documents/{id}/attachments/{attachmentId}/preview': {
+      get: {
+        summary: 'Stream authorized inline preview of uploaded PDF/DOC/DOCX/image document attachment',
+        tags: ['Documents'],
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'attachmentId', in: 'path', required: true, schema: { type: 'string' } },
+        ],
+        responses: {
+          200: { description: 'Inline binary file stream (Content-Disposition: inline)' },
+          403: { description: 'Forbidden: Caller not authorized to access this document' },
+          404: { description: 'Attachment or stored binary file not found' },
+        },
+      },
+    },
+    '/api/document-types/{id}/template/download': {
+      get: {
+        summary: 'Download uploaded blank form template binary (Alias: /api/documents/folders/{id}/template/download)',
+        tags: ['Document Types'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: { description: 'Binary template file attachment download' } },
+      },
+    },
+    '/api/document-types/{id}/template/preview': {
+      get: {
+        summary: 'Preview uploaded blank form template inline (Alias: /api/documents/folders/{id}/template/preview)',
+        tags: ['Document Types'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: { description: 'Inline binary template preview stream' } },
+      },
+    },
+    '/api/files/upload': {
+      post: {
+        summary: 'Upload a verified binary file (PDF/DOC/DOCX/JPG/PNG/WEBP, magic-byte checked) to private Supabase Storage',
+        tags: ['Documents'],
+        security: [{ bearerAuth: [] }],
+        responses: {
+          201: { description: 'File uploaded with storagePath, sha256, mimeType, sizeKb, and signedUrl' },
+          400: { description: 'Unsupported or forged file format' },
+          413: { description: 'File exceeds 20 MB limit' },
+        },
+      },
+    },
+    '/api/files/upload-url': {
+      post: {
+        summary: 'Generate a short-lived Supabase Storage signed upload URL for large files up to 20 MB',
+        tags: ['Documents'],
+        security: [{ bearerAuth: [] }],
+        responses: { 201: { description: 'Signed upload URL and storagePath generated' } },
+      },
+    },
+    '/api/notices': {
+      get: {
+        summary: 'List notices and announcements visible to the authenticated user (Alias: /api/announcements)',
+        tags: ['Notifications & Email Logs'],
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'kind', in: 'query', schema: { type: 'string', enum: ['notice', 'minutes'] } },
+          { name: 'status', in: 'query', schema: { type: 'string', enum: ['draft', 'published'] } },
+          { name: 'audience', in: 'query', schema: { type: 'string', enum: ['all', 'students', 'faculty', 'reviewers', 'staff'] } },
+          { name: 'search', in: 'query', schema: { type: 'string' } },
+        ],
+        responses: { 200: { description: 'Audience-filtered notices with unreadCount and attachment download/preview URLs' } },
+      },
+      post: {
+        summary: 'Create a draft or publish and deliver a notice/announcement with optional file attachment (Secretary only)',
+        tags: ['Notifications & Email Logs'],
+        security: [{ bearerAuth: [] }],
+        responses: {
+          201: { description: 'Notice created and (if published) delivered via in-system notifications and email' },
+          403: { description: 'Forbidden: Only College Secretary may publish notices' },
+        },
+      },
+    },
+    '/api/notices/{id}/publish': {
+      post: {
+        summary: 'Publish a draft notice and deliver in-system & email alerts to the target audience (Secretary only)',
+        tags: ['Notifications & Email Logs'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: { description: 'Notice published and delivery metrics returned' } },
+      },
+    },
+    '/api/notices/{id}/read': {
+      post: {
+        summary: 'Mark a notice or announcement as read for the authenticated user',
+        tags: ['Notifications & Email Logs'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: { description: 'Notice marked read' } },
+      },
+    },
+    '/api/notices/{id}/attachment/download': {
+      get: {
+        summary: 'Download notice attachment binary file',
+        tags: ['Notifications & Email Logs'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: { description: 'Binary file attachment stream' } },
+      },
+    },
+    '/api/notices/{id}/attachment/preview': {
+      get: {
+        summary: 'Preview notice attachment inline in browser',
+        tags: ['Notifications & Email Logs'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: { description: 'Inline binary preview stream' } },
+      },
+    },
   },
 };
 

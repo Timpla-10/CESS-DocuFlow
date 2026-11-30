@@ -2,20 +2,24 @@ const express = require('express');
 const router = express.Router();
 const DocumentController = require('../controllers/documentController');
 const { verifyUser, requireAction } = require('../middleware/authMiddleware');
+const { optionalSingleFile } = require('../middleware/uploadMiddleware');
 
 // All document routes require role verification
 router.use(verifyUser);
 
 // PB-10 & PB-44: Browse and manage document types (Role-filtered / Admin-managed)
 router.get('/types', DocumentController.listDocumentTypes);
-router.post('/types', requireAction('manage_requirements'), DocumentController.createDocumentType);
+router.post('/types', requireAction('manage_requirements'), optionalSingleFile(['templateFile', 'template', 'file']), DocumentController.createDocumentType);
 router.get('/types/:id', DocumentController.getDocumentType);
-router.put('/types/:id', requireAction('manage_requirements'), DocumentController.updateDocumentType);
+router.put('/types/:id', requireAction('manage_requirements'), optionalSingleFile(['templateFile', 'template', 'file']), DocumentController.updateDocumentType);
 router.delete('/types/:id', requireAction('manage_requirements'), DocumentController.deleteDocumentType);
 
-// PB-44 / REQ-REQT-9,10: Document Type Template management
+// PB-44 / REQ-REQT-9,10: Document Type Template upload, retrieval, binary download & inline preview
 router.get('/types/:id/template', DocumentController.getDocumentTypeTemplate);
-router.put('/types/:id/template', requireAction('manage_requirements'), DocumentController.replaceDocumentTypeTemplate);
+router.get('/types/:id/template/download', DocumentController.downloadDocumentTypeTemplate);
+router.get('/types/:id/template/preview', DocumentController.previewDocumentTypeTemplate);
+router.put('/types/:id/template', requireAction('manage_requirements'), optionalSingleFile(['templateFile', 'template', 'file']), DocumentController.replaceDocumentTypeTemplate);
+router.post('/types/:id/template', requireAction('manage_requirements'), optionalSingleFile(['templateFile', 'template', 'file']), DocumentController.replaceDocumentTypeTemplate);
 
 // PB-11: Show required forms, attachments, and source office
 router.get('/types/:id/requirements', DocumentController.getDocumentTypeRequirements);
@@ -23,16 +27,25 @@ router.post('/types/:id/requirements', requireAction('manage_requirements'), Doc
 router.put('/types/:id/requirements/:formId', requireAction('manage_requirements'), DocumentController.updateDocumentTypeRequirement);
 router.delete('/types/:id/requirements/:formId', requireAction('manage_requirements'), DocumentController.deleteDocumentTypeRequirement);
 
-// PB WANMILYON: Secretary-managed document folders synchronized with selectable Document Types
+// PB WANMILYON: Secretary-managed document folders synchronized with selectable Document Types & uploaded templates
 // Mounted ABOVE /:id so Express never treats "folders" as a document UUID/ID
 router.get('/folders', DocumentController.listFolders);
-router.post('/folders', requireAction('manage_requirements'), DocumentController.createFolder);
+router.post('/folders', requireAction('manage_requirements'), optionalSingleFile(['templateFile', 'template', 'file']), DocumentController.createFolder);
 router.get('/folders/:id', DocumentController.getFolder);
-router.put('/folders/:id', requireAction('manage_requirements'), DocumentController.updateFolder);
+router.put('/folders/:id', requireAction('manage_requirements'), optionalSingleFile(['templateFile', 'template', 'file']), DocumentController.updateFolder);
 router.delete('/folders/:id', requireAction('manage_requirements'), DocumentController.deleteFolder);
+router.get('/folders/:id/template', DocumentController.getDocumentTypeTemplate);
+router.get('/folders/:id/template/download', DocumentController.downloadDocumentTypeTemplate);
+router.get('/folders/:id/template/preview', DocumentController.previewDocumentTypeTemplate);
+router.post('/folders/:id/template', requireAction('manage_requirements'), optionalSingleFile(['templateFile', 'template', 'file']), DocumentController.replaceDocumentTypeTemplate);
+router.put('/folders/:id/template', requireAction('manage_requirements'), optionalSingleFile(['templateFile', 'template', 'file']), DocumentController.replaceDocumentTypeTemplate);
 
 // PB-02: Role-filtered document listing (Requester -> own, Reviewer -> routed, Secretary -> all)
 router.get('/', DocumentController.listDocuments);
+
+// Secretary Overview live card counters & Overdue / Aging monitor (Mounted ABOVE /:id)
+router.get('/overview', DocumentController.getSecretaryOverview);
+router.get('/overdue', DocumentController.getOverdueDocuments);
 
 // PB-35: Central repository (grouped by type/category, distinct active vs archived views)
 router.get('/repository', DocumentController.getRepository);
@@ -81,15 +94,15 @@ router.get('/:id/route', DocumentController.getDocumentRoute);
 // PB-02 & PB-10: Submit document (Requesters only: Student, CESS Faculty, IDS Faculty)
 router.post('/', requireAction('submit_document'), DocumentController.submitDocument);
 
-// PB-02 & PB-22: Completeness check (Secretary only)
-router.post('/:id/check', requireAction('check_requirements'), DocumentController.checkRequirements);
+// PB-02 & PB-22: Completeness check (Secretary only, supports optional inline e-signature)
+router.post('/:id/check', requireAction('check_requirements'), optionalSingleFile(['signature', 'file']), DocumentController.checkRequirements);
 
 // PB-29 / SRS 3.9: Flag approved exception for expedited processing (Secretary / Reviewer)
 router.post('/:id/flag-exception', DocumentController.flagException);
 
-// PB-02, PB-22, PB-23 & PB-24: Record endorsement, approval, and office decision (Reviewers only)
-router.post('/:id/review', DocumentController.reviewDocument);
-router.post('/:id/decision', DocumentController.reviewDocument);
+// PB-02, PB-22, PB-23 & PB-24: Record endorsement, approval, and office decision (Reviewers only, supports optional inline e-signature)
+router.post('/:id/review', optionalSingleFile(['signature', 'file']), DocumentController.reviewDocument);
+router.post('/:id/decision', optionalSingleFile(['signature', 'file']), DocumentController.reviewDocument);
 
 // PB-22: Dedicated return endpoint with required reason (Assigned Reviewer or Secretary)
 router.post('/:id/return', DocumentController.returnDocument);
@@ -100,11 +113,11 @@ router.post('/:id/reject', DocumentController.rejectDocument);
 // PB-23: Approved reopen path for rejected documents (College Secretary or College Dean only)
 router.post('/:id/reopen', DocumentController.reopenDocument);
 
-// PB-33: Mark processed document ready for release (College Secretary only)
-router.post('/:id/ready', requireAction('mark_ready'), DocumentController.markReady);
+// PB-33: Mark processed document ready for release (College Secretary only, supports optional e-signature)
+router.post('/:id/ready', requireAction('mark_ready'), optionalSingleFile(['signature', 'file']), DocumentController.markReady);
 
-// PB-33: Record document release to requester (College Secretary only)
-router.post('/:id/release', requireAction('release_document'), DocumentController.recordRelease);
+// PB-33: Record document release to requester (College Secretary only, supports optional e-signature)
+router.post('/:id/release', requireAction('release_document'), optionalSingleFile(['signature', 'file']), DocumentController.recordRelease);
 
 // PB-35: Archive document record into the central archive vault (College Secretary only)
 router.post('/:id/archive', requireAction('archive_document'), DocumentController.archiveDocument);
@@ -115,11 +128,17 @@ router.put('/:id', DocumentController.editDocument);
 // PB-18 / REQ-SUB-8: Resubmit returned document with new revision
 router.post('/:id/resubmit', requireAction('resubmit_document'), DocumentController.resubmitDocument);
 
-// PB-49 / PB-37: Direct URL access & unauthorized file access protection
+// Official E-Signatures attached to document routing decisions
+router.get('/:id/signatures', DocumentController.getDocumentSignatures);
+router.post('/:id/signatures', optionalSingleFile(['signature', 'file', 'image']), DocumentController.addDocumentSignature);
+router.get('/:id/signatures/:signatureId/preview', DocumentController.previewDocumentSignature);
+
+// PB-49 / PB-37: Real document file upload, authorized download, and inline preview
 router.get('/:id/attachments', DocumentController.getDocumentAttachments);
 router.get('/:id/attachments/:attachmentId', DocumentController.getAttachmentById);
 router.get('/:id/attachments/:attachmentId/download', DocumentController.downloadAttachment);
-router.post('/:id/attachments', DocumentController.addAttachment);
+router.get('/:id/attachments/:attachmentId/preview', DocumentController.previewAttachment);
+router.post('/:id/attachments', optionalSingleFile(['file', 'attachment', 'document']), DocumentController.addAttachment);
 
 // PB-48 AC 3: Records and files are not hard-deleted (Soft-delete / archive guard)
 router.delete('/:id', DocumentController.deleteDocument);

@@ -2,8 +2,10 @@ const path = require('path');
 const DocumentModel = require('../models/documentModel');
 const DocumentTypeModel = require('../models/documentTypeModel');
 const NotificationModel = require('../models/notificationModel');
+const SignatureModel = require('../models/signatureModel');
 const UserModel = require('../models/userModel');
 const EmailService = require('./emailService');
+const FileStorageService = require('./fileStorageService');
 const {
   ROLES,
   REVIEWER_ROLES,
@@ -558,11 +560,16 @@ const AccessControlService = {
     const allDocs = await DocumentModel.findAll();
 
     const awaiting_verification = allDocs.filter((d) => d.current_status === 'Submitted');
-    const in_review = allDocs.filter((d) => d.current_status === 'Under_Review');
+    const in_review = allDocs.filter(
+      (d) => d.current_status === 'Under_Review' || d.current_status === 'With_External_Office'
+    );
     const ready_for_release = allDocs.filter((d) => d.current_status === 'Ready_for_Release');
     const returned = allDocs.filter((d) => d.current_status === 'Returned');
     const rejected = allDocs.filter((d) => d.current_status === 'Rejected');
+    const released = allDocs.filter((d) => d.current_status === 'Released');
     const ids_handoff = allDocs.filter((d) => d.origin === 'IDS');
+    const overdue = allDocs.filter((d) => Boolean(d.isOverdue));
+    const aging = allDocs.filter((d) => Boolean(d.isAging || d.isOverdue));
 
     // PB-29 / SRS 3.9: Order all queues strictly by First-Come, First-Served (FIFO) with exceptions first
     function fifoQueueSort(a, b) {
@@ -581,7 +588,10 @@ const AccessControlService = {
     ready_for_release.sort(fifoQueueSort);
     returned.sort(fifoQueueSort);
     rejected.sort(fifoQueueSort);
+    released.sort(fifoQueueSort);
     ids_handoff.sort(fifoQueueSort);
+    overdue.sort((a, b) => (b.overdueByDays || 0) - (a.overdueByDays || 0) || fifoQueueSort(a, b));
+    aging.sort((a, b) => Number(b.isOverdue) - Number(a.isOverdue) || (b.daysWaiting || 0) - (a.daysWaiting || 0));
 
     return {
       counts: {
@@ -590,7 +600,14 @@ const AccessControlService = {
         ready_for_release: ready_for_release.length,
         returned: returned.length,
         rejected: rejected.length,
+        released: released.length,
         ids_handoff: ids_handoff.length,
+        overdue: overdue.length,
+        aging: aging.length,
+        totalActive:
+          awaiting_verification.length +
+          in_review.length +
+          ready_for_release.length,
         total: allDocs.length,
       },
       queues: {
@@ -599,8 +616,101 @@ const AccessControlService = {
         ready_for_release,
         returned,
         rejected,
+        released,
         ids_handoff,
+        overdue,
+        aging,
       },
+    };
+  },
+
+  /**
+   * Secretary Overview Dashboard: Live mutually exclusive card counts, workflow map, and overdue/aging monitor
+   */
+  async getSecretaryOverview(user) {
+    const ALLOWED_ROLES = [
+      ROLES.SECRETARY,
+      ROLES.CHAIRPERSON,
+      ROLES.DEAN,
+      ROLES.IDS_PRINCIPAL,
+      ROLES.OVCAA,
+      ROLES.VCAF,
+      ROLES.CHANCELLOR,
+    ];
+    if (!ALLOWED_ROLES.includes(user.role)) {
+      const err = new Error(
+        `Forbidden: Role '${getRoleLabel(user.role, user.origin)}' is not authorized to view the Secretary Overview.`
+      );
+      err.status = 403;
+      throw err;
+    }
+
+    const [mapData, allDocs] = await Promise.all([
+      DocumentModel.getWorkflowMapData(),
+      DocumentModel.findAll(),
+    ]);
+
+    const awaiting = allDocs.filter((d) => d.current_status === 'Submitted');
+    const inReview = allDocs.filter(
+      (d) => d.current_status === 'Under_Review' || d.current_status === 'With_External_Office'
+    );
+    const ready = allDocs.filter((d) => d.current_status === 'Ready_for_Release');
+    const returned = allDocs.filter((d) => d.current_status === 'Returned');
+    const rejected = allDocs.filter((d) => d.current_status === 'Rejected');
+    const released = allDocs.filter((d) => d.current_status === 'Released');
+    const overdueDocuments = allDocs
+      .filter((d) => Boolean(d.isOverdue))
+      .sort((a, b) => (b.overdueByDays || 0) - (a.overdueByDays || 0));
+    const agingDocuments = allDocs
+      .filter((d) => Boolean(d.isAging || d.isOverdue))
+      .sort((a, b) => Number(b.isOverdue) - Number(a.isOverdue) || (b.daysWaiting || 0) - (a.daysWaiting || 0));
+
+    return {
+      timestamp: mapData.timestamp,
+      cards: {
+        awaitingVerification: awaiting.length,
+        inOfficeReview: inReview.length,
+        readyToRelease: ready.length,
+        returnedForRevision: returned.length,
+        disapprovedRejected: rejected.length,
+        releasedCompleted: released.length,
+        overdueCount: overdueDocuments.length,
+        agingAndOverdueCount: agingDocuments.length,
+        idsHandoffCount: allDocs.filter((d) => d.origin === 'IDS' && !DocumentModel.isArchivedDocument(d)).length,
+        totalActive: awaiting.length + inReview.length + ready.length,
+        totalRecords: allDocs.length,
+      },
+      summary: mapData.summary,
+      stages: mapData.stages,
+      officeCounts: mapData.officeCounts,
+      routes: mapData.routes,
+      overdueDocuments,
+      agingDocuments,
+    };
+  },
+
+  /**
+   * Live Overdue & Aging Monitor for Secretary and Reviewing Offices
+   */
+  async getOverdueDocuments(user, options = {}) {
+    const visible = await this.getVisibleDocumentsForUser(user, {
+      origin: options.origin,
+      office: options.office,
+    });
+    const includeAging = options.includeAging !== 'false' && options.includeAging !== false;
+    const filtered = visible.filter((d) => (includeAging ? (d.isOverdue || d.isAging) : d.isOverdue));
+    filtered.sort(
+      (a, b) =>
+        Number(Boolean(b.isOverdue)) - Number(Boolean(a.isOverdue)) ||
+        (b.overdueByDays || 0) - (a.overdueByDays || 0) ||
+        (b.daysWaiting || 0) - (a.daysWaiting || 0)
+    );
+    return {
+      timestamp: new Date().toISOString(),
+      count: filtered.length,
+      overdueCount: filtered.filter((d) => d.isOverdue).length,
+      agingCount: filtered.filter((d) => d.isAging && !d.isOverdue).length,
+      documents: filtered,
     };
   },
 
@@ -712,10 +822,12 @@ const AccessControlService = {
     };
 
     const permitted = getPermittedActions(user, doc);
+    const signatures = await SignatureModel.listByDocument(doc.document_id).catch(() => []);
     return {
       ...doc,
       attachments,
       history,
+      signatures,
       metadata,
       permittedActions: permitted.actions,
       permittedOptions: permitted.options,
@@ -826,14 +938,41 @@ const AccessControlService = {
     validateAttachmentFiles(initialFiles);
     if (initialFiles.length > 0) {
       for (const f of initialFiles) {
+        const incomingBinary = FileStorageService.parseIncomingFile(f, {
+          defaultName: f.file_name || f.name || 'Initial_Attachment',
+          kind: 'document',
+        });
+        let storedPath = f.storage_path || f.storagePath || null;
+        let finalFileName = f.file_name || f.name || 'Initial_Attachment.pdf';
+        let finalFileType = resolveSafeFileType(f);
+        let finalSizeKb = f.file_size_kb || f.sizeKb || 100;
+        let finalUrl = f.file_url || f.url || null;
+
+        if (incomingBinary) {
+          const uploaded = await FileStorageService.uploadFile({
+            fileName: incomingBinary.fileName,
+            buffer: incomingBinary.buffer,
+            mimeType: incomingBinary.mimeType,
+            category: 'documents',
+            scopeId: `${created.document_id}/rev1`,
+            kind: 'document',
+          });
+          storedPath = uploaded.storagePath;
+          finalFileName = uploaded.fileName;
+          finalFileType = uploaded.mimeType.slice(0, 50);
+          finalSizeKb = uploaded.sizeKb;
+          finalUrl = uploaded.storagePath;
+        }
+
         await DocumentModel.addAttachment({
           document_id: created.document_id,
           form_id: f.form_id || f.formId || null,
           revision_no: 1,
-          file_name: f.file_name || f.name || 'Initial_Attachment.pdf',
-          file_url: f.file_url || f.url || `/uploads/${created.document_id}_rev1_${Date.now()}.pdf`,
-          file_type: resolveSafeFileType(f),
-          file_size_kb: f.file_size_kb || f.sizeKb || 100,
+          file_name: finalFileName,
+          file_url: finalUrl || `/uploads/${created.document_id}_rev1_${Date.now()}.pdf`,
+          ...(storedPath ? { storage_path: storedPath } : {}),
+          file_type: finalFileType,
+          file_size_kb: finalSizeKb,
         });
       }
     }
@@ -964,6 +1103,18 @@ const AccessControlService = {
         ? cleanRemarks
         : cleanRemarks || 'Requirements verified complete and routed.',
     });
+
+    const sigInput = payload.signature || payload.signatureImage || payload.signatureData || null;
+    if (sigInput || payload._uploadedSignature) {
+      await SignatureModel.createSignature({
+        documentId: docId,
+        signer: user,
+        actionType: isReject ? 'Rejected' : isReturn ? 'Returned' : 'Routed',
+        revisionNo: doc.current_revision_no,
+        signatureInput: sigInput,
+        uploadedFile: payload._uploadedSignature || null,
+      });
+    }
 
     let notification = null;
     if (isReturn || isReject) {
@@ -1284,10 +1435,26 @@ const AccessControlService = {
       }
     }
 
+    let recordedSignature = null;
+    const reviewSigInput = payload.signature || payload.signatureImage || payload.signatureData || null;
+    if (reviewSigInput || payload._uploadedSignature) {
+      recordedSignature = await SignatureModel.createSignature({
+        documentId: docId,
+        signer: user,
+        actionType: dbAction,
+        revisionNo: doc.current_revision_no,
+        signatureInput: reviewSigInput,
+        uploadedFile: payload._uploadedSignature || null,
+      });
+    }
+
     const updatedDoc = await DocumentModel.findById(docId);
+    const signatures = await SignatureModel.listByDocument(docId).catch(() => []);
     const nextPermitted = getPermittedActions(user, updatedDoc);
     return {
       ...updatedDoc,
+      signatures,
+      ...(recordedSignature ? { recordedSignature } : {}),
       permittedActions: nextPermitted.actions,
       permittedOptions: nextPermitted.options,
       recordedDecision,
@@ -1438,9 +1605,25 @@ const AccessControlService = {
       }).catch(() => null);
     }
 
+    let recordedSignature = null;
+    const readySigInput = payload.signature || payload.signatureImage || payload.signatureData || null;
+    if (readySigInput || payload._uploadedSignature) {
+      recordedSignature = await SignatureModel.createSignature({
+        documentId: docId,
+        signer: user,
+        actionType: 'Ready_for_Release',
+        revisionNo: doc.current_revision_no,
+        signatureInput: readySigInput,
+        uploadedFile: payload._uploadedSignature || null,
+      });
+    }
+
     const updatedDoc = await DocumentModel.findById(docId);
+    const signatures = await SignatureModel.listByDocument(docId).catch(() => []);
     return {
       ...updatedDoc,
+      signatures,
+      ...(recordedSignature ? { recordedSignature } : {}),
       markedReadyAt: historyEntry.action_timestamp,
       notification,
     };
@@ -1520,6 +1703,18 @@ const AccessControlService = {
       action_type: 'Released',
       action_remarks: releaseRemarks,
     });
+
+    const releaseSigInput = payload.signature || payload.signatureImage || payload.signatureData || null;
+    if (releaseSigInput || payload._uploadedSignature) {
+      await SignatureModel.createSignature({
+        documentId: docId,
+        signer: user,
+        actionType: 'Released',
+        revisionNo: doc.current_revision_no,
+        signatureInput: releaseSigInput,
+        uploadedFile: payload._uploadedSignature || null,
+      });
+    }
 
     const pref = await DocumentModel.getNotificationPreference(doc.requester_id);
     const notification = await DocumentModel.createNotification({
@@ -1748,6 +1943,7 @@ const AccessControlService = {
       history: doc.document_history || [],
       timeline: doc.document_history || [],
       attachments: doc.document_attachment || doc.attachments || [],
+      signatures: await SignatureModel.listByDocument(doc.document_id).catch(() => []),
       notifications,
     };
   },
@@ -1884,36 +2080,131 @@ const AccessControlService = {
   },
 
   /**
+   * List official e-signatures attached to a document (PB-24 / Secretary Routing)
+   */
+  async getDocumentSignatures(user, docId) {
+    const doc = await this.getDocumentByIdForUser(user, docId);
+    const signatures = await SignatureModel.listByDocument(doc.document_id);
+    return {
+      documentId: doc.document_id,
+      controlNumber: doc.control_number,
+      count: signatures.length,
+      signatures,
+    };
+  },
+
+  /**
+   * Apply / upload an official e-signature onto a document (Authorized Secretary or assigned Reviewer only)
+   */
+  async addDocumentSignature(user, docId, payload = {}, uploadedFile = null) {
+    const doc = await this.getDocumentByIdForUser(user, docId);
+    const isSecretary = user.role === ROLES.SECRETARY;
+    const isReviewer = REVIEWER_ROLES.includes(user.role);
+    const requesterId = doc.requester_id || doc.requesterId;
+
+    if ((!isSecretary && !isReviewer) || (!isSecretary && requesterId === user.id)) {
+      const err = new Error(
+        `Forbidden: Role '${getRoleLabel(user.role, user.origin)}' is not authorized to apply an e-signature on this document.`
+      );
+      err.status = 403;
+      throw err;
+    }
+
+    const sigInput = payload.signature || payload.signatureImage || payload.signatureData || payload;
+    const created = await SignatureModel.createSignature({
+      documentId: doc.document_id,
+      signer: user,
+      actionType: payload.actionType || payload.action_type || 'Signed',
+      revisionNo: Number(payload.revisionNo || payload.revision || doc.current_revision_no || 1),
+      signatureInput: sigInput,
+      uploadedFile,
+    });
+
+    return {
+      message: 'E-signature recorded and verified successfully.',
+      signature: created,
+    };
+  },
+
+  async getSignatureBinary(user, docId, signatureId) {
+    const doc = await this.getDocumentByIdForUser(user, docId);
+    return SignatureModel.getSignatureBinary(doc.document_id, signatureId);
+  },
+
+  /**
    * PB-49 AC 2 / PB-37: Download attachment with authorization and private URL security
    */
   async getAttachmentDownload(user, docId, attachmentId) {
     const doc = await this.getDocumentByIdForUser(user, docId);
     const attachments = doc.document_attachment || doc.attachments || [];
     const attachment = attachments.find(
-      (a) => String(a.attachment_id) === String(attachmentId)
+      (a) => String(a.attachment_id || a.id) === String(attachmentId)
     );
     if (!attachment) {
       const err = new Error('Attachment not found for this document.');
       err.status = 404;
       throw err;
     }
+    const storagePath = attachment.storagePath || attachment.storage_path || null;
+    const signedUrl = storagePath
+      ? await FileStorageService.createSignedDownloadUrl(storagePath)
+      : null;
+
     return {
       documentId: doc.document_id,
       controlNumber: doc.control_number,
-      attachmentId: attachment.attachment_id,
+      attachmentId: attachment.attachment_id || attachment.id,
       fileName: attachment.file_name,
       fileType: attachment.file_type,
       fileSizeKb: attachment.file_size_kb,
-      downloadUrl: attachment.file_url,
+      downloadUrl: signedUrl || attachment.file_url,
+      streamDownloadUrl: `/api/documents/${doc.document_id}/attachments/${attachment.attachment_id || attachment.id}/download?stream=true`,
+      previewUrl: `/api/documents/${doc.document_id}/attachments/${attachment.attachment_id || attachment.id}/preview`,
+      hasStoredFile: Boolean(storagePath),
     };
   },
 
   /**
-   * PB-49 AC 2 & 3: Add attachment to existing document with role & file rules enforcement
+   * Retrieve real stored binary bytes for authorized attachment download or inline preview
    */
-  async addAttachment(user, docId, fileInput = {}) {
+  async getAttachmentBinary(user, docId, attachmentId) {
     const doc = await this.getDocumentByIdForUser(user, docId);
-    
+    const attachments = doc.document_attachment || doc.attachments || [];
+    const attachment = attachments.find(
+      (a) => String(a.attachment_id || a.id) === String(attachmentId)
+    );
+    if (!attachment) {
+      const err = new Error('Attachment not found for this document.');
+      err.status = 404;
+      throw err;
+    }
+    const storagePath = attachment.storagePath || attachment.storage_path || null;
+    if (!storagePath) {
+      const err = new Error(
+        `No uploaded binary file is stored for attachment '${attachment.file_name}'.`
+      );
+      err.status = 404;
+      throw err;
+    }
+
+    const file = await FileStorageService.downloadFile(storagePath, {
+      fallbackFileName: attachment.file_name,
+      fallbackMimeType: attachment.file_type || 'application/octet-stream',
+    });
+
+    return {
+      attachment,
+      ...file,
+      fileName: attachment.file_name || file.fileName,
+    };
+  },
+
+  /**
+   * PB-49 AC 2 & 3: Add attachment to existing document with real file upload, magic-byte validation & 20 MB cap
+   */
+  async addAttachment(user, docId, fileInput = {}, uploadedFile = null) {
+    const doc = await this.getDocumentByIdForUser(user, docId);
+
     const requesterId = doc.requester_id || doc.requesterId;
     const isOwner = requesterId === user.id;
     const isSecretary = user.role === ROLES.SECRETARY;
@@ -1926,13 +2217,54 @@ const AccessControlService = {
       throw err;
     }
 
+    const revisionNo = Number(fileInput.revision_no || fileInput.revision || doc.current_revision_no || 1);
+    const incomingBinary = FileStorageService.parseIncomingFile(uploadedFile || fileInput, {
+      defaultName: fileInput.file_name || fileInput.name || 'attachment',
+      kind: 'document',
+    });
+
+    if (incomingBinary) {
+      const stored = await FileStorageService.uploadFile({
+        fileName: incomingBinary.fileName,
+        buffer: incomingBinary.buffer,
+        mimeType: incomingBinary.mimeType,
+        category: 'documents',
+        scopeId: `${doc.document_id}/rev${revisionNo}`,
+        kind: 'document',
+      });
+
+      const created = await DocumentModel.addAttachment({
+        document_id: doc.document_id,
+        form_id: fileInput.form_id || fileInput.formId || null,
+        revision_no: revisionNo,
+        file_name: stored.fileName,
+        file_url: stored.storagePath,
+        storage_path: stored.storagePath,
+        file_type: stored.mimeType.slice(0, 50),
+        file_size_kb: stored.sizeKb,
+      });
+
+      const attachmentId = created.attachment_id || created.id;
+      return {
+        ...created,
+        id: attachmentId,
+        storagePath: stored.storagePath,
+        downloadUrl: `/api/documents/${doc.document_id}/attachments/${attachmentId}/download`,
+        streamDownloadUrl: `/api/documents/${doc.document_id}/attachments/${attachmentId}/download?stream=true`,
+        previewUrl: `/api/documents/${doc.document_id}/attachments/${attachmentId}/preview`,
+        sha256: stored.sha256,
+      };
+    }
+
+    // Metadata-only or pre-uploaded signed storagePath path (preserves PB-49 & 20 MB signed-upload flows)
     const file = {
       file_name: fileInput.file_name || fileInput.name,
-      file_url: fileInput.file_url || fileInput.url,
+      file_url: fileInput.file_url || fileInput.url || fileInput.storagePath || fileInput.storage_path,
+      storage_path: fileInput.storage_path || fileInput.storagePath || null,
       file_type: fileInput.file_type || fileInput.type,
       file_size_kb: fileInput.file_size_kb || fileInput.sizeKb,
       form_id: fileInput.form_id || fileInput.formId || null,
-      revision_no: fileInput.revision_no || doc.current_revision_no || 1,
+      revision_no: revisionNo,
     };
 
     validateAttachmentFiles([file]);
@@ -1943,11 +2275,20 @@ const AccessControlService = {
       revision_no: file.revision_no,
       file_name: file.file_name,
       file_url: file.file_url || `/uploads/${doc.document_id}_rev${file.revision_no}_${Date.now()}.pdf`,
+      ...(file.storage_path ? { storage_path: file.storage_path } : {}),
       file_type: resolveSafeFileType(file),
       file_size_kb: file.file_size_kb || 100,
     });
 
-    return created;
+    const attachmentId = created.attachment_id || created.id;
+    return {
+      ...created,
+      id: attachmentId,
+      storagePath: file.storage_path || null,
+      downloadUrl: `/api/documents/${doc.document_id}/attachments/${attachmentId}/download`,
+      streamDownloadUrl: `/api/documents/${doc.document_id}/attachments/${attachmentId}/download?stream=true`,
+      previewUrl: `/api/documents/${doc.document_id}/attachments/${attachmentId}/preview`,
+    };
   },
 
   validateFiles(files) {

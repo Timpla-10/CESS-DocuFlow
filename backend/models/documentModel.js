@@ -92,8 +92,21 @@ const STATUS_LABELS = {
 
 const docCache = new Map();
 const prefCache = new Map();
+const attachmentStoragePaths = new Map();
 let officeLookupByName = {};
 let officeLookupById = {};
+
+function isMissingColumnError(error) {
+  if (!error) return false;
+  const code = String(error.code || '').toUpperCase();
+  const msg = String(error.message || '');
+  return (
+    code === '42703' ||
+    code === 'PGRST204' ||
+    /column .* does not exist/i.test(msg) ||
+    /could not find the .* column/i.test(msg)
+  );
+}
 
 async function ensureOfficesLoaded() {
   if (Object.keys(officeLookupByName).length > 0) return;
@@ -324,29 +337,91 @@ function normalizeDoc(raw) {
     if (revDiff !== 0) return revDiff;
     return new Date(a.uploaded_at || 0).getTime() - new Date(b.uploaded_at || 0).getTime();
   });
-  const normalizedAttachments = rawAttachments.map((a) => ({
-    ...a,
-    id: a.attachment_id,
-    name: a.file_name,
-    url: a.file_url,
-    type: a.file_type,
-    sizeKb: a.file_size_kb,
-    revision: Number(a.revision_no) || 1,
-    is_signed_copy:
-      Boolean(a.is_signed_copy) ||
-      /signed/i.test(a.file_name || '') ||
-      (releaseInfo?.remarks && releaseInfo.remarks.includes(a.file_name || '')),
-  }));
+  const normalizedAttachments = rawAttachments.map((a) => {
+    const attachmentId = a.attachment_id || a.id;
+    const inferredStoragePath =
+      a.storage_path ||
+      attachmentStoragePaths.get(attachmentId) ||
+      (a.file_url &&
+      !String(a.file_url).startsWith('/') &&
+      !String(a.file_url).startsWith('http://') &&
+      !String(a.file_url).startsWith('https://')
+        ? a.file_url
+        : null);
+    const downloadUrl = `/api/documents/${raw.document_id}/attachments/${attachmentId}/download`;
+    const streamDownloadUrl = `${downloadUrl}?stream=true`;
+    const previewUrl = `/api/documents/${raw.document_id}/attachments/${attachmentId}/preview`;
+    return {
+      ...a,
+      id: attachmentId,
+      name: a.file_name,
+      url: a.file_url,
+      storagePath: inferredStoragePath,
+      storage_path: inferredStoragePath,
+      downloadUrl,
+      streamDownloadUrl,
+      previewUrl,
+      type: a.file_type,
+      sizeKb: a.file_size_kb,
+      revision: Number(a.revision_no) || 1,
+      is_signed_copy:
+        Boolean(a.is_signed_copy) ||
+        /signed/i.test(a.file_name || '') ||
+        (releaseInfo?.remarks && releaseInfo.remarks.includes(a.file_name || '')),
+    };
+  });
 
-  // PB-26 / REQ-TRK-2: Calculate office arrival timestamp (officeSince) & waiting duration (timeWaitingMs)
+  // PB-26 / PB-30 / REQ-TRK-2: Office waiting duration, SLA deadline, and Overdue / Aging signaling
   let officeSince = raw.submitted_at || null;
   if (history.length > 0) {
     const latestAction = history[history.length - 1];
     officeSince = latestAction.action_timestamp || raw.submitted_at;
   }
-  const officeSinceDate = officeSince ? new Date(officeSince) : new Date();
-  const timeWaitingMs = Math.max(0, Date.now() - officeSinceDate.getTime());
-  const daysWaiting = Math.floor(timeWaitingMs / (1000 * 60 * 60 * 24));
+  const nowMs = Date.now();
+  const officeSinceDate = officeSince ? new Date(officeSince) : new Date(nowMs);
+  const submittedDate = raw.submitted_at ? new Date(raw.submitted_at) : officeSinceDate;
+  const timeWaitingMs = Math.max(0, nowMs - officeSinceDate.getTime());
+  const totalElapsedMs = Math.max(0, nowMs - submittedDate.getTime());
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const daysWaiting = Math.floor(timeWaitingMs / DAY_MS);
+  const totalDaysElapsed = Math.floor(totalElapsedMs / DAY_MS);
+  const standardProcessingDays = Number(raw.document_type?.standard_processing_days) || 3;
+  const slaMs = standardProcessingDays * DAY_MS;
+  const dueAt = new Date(submittedDate.getTime() + slaMs).toISOString();
+  const isTrackableActive =
+    !is_deleted &&
+    ['Submitted', 'Under_Review', 'With_External_Office', 'Ready_for_Release'].includes(current_status);
+  const effectiveElapsedMs = Math.max(timeWaitingMs, totalElapsedMs);
+  const isOverdue = isTrackableActive && effectiveElapsedMs > slaMs;
+  const overdueByDays = isOverdue ? Math.max(1, Math.ceil((effectiveElapsedMs - slaMs) / DAY_MS)) : 0;
+  const daysRemaining = isTrackableActive ? Math.max(0, Math.ceil((slaMs - effectiveElapsedMs) / DAY_MS)) : 0;
+  const isAging = isTrackableActive && !isOverdue && (daysWaiting >= 3 || effectiveElapsedMs >= slaMs * 0.75);
+  const slaStatus = !isTrackableActive
+    ? 'completed'
+    : isOverdue
+    ? 'overdue'
+    : isAging
+    ? 'aging'
+    : 'on_track';
+  const overdueSignal = {
+    isOverdue,
+    isAging,
+    slaStatus,
+    severity: isOverdue ? 'critical' : isAging ? 'warning' : 'normal',
+    label: isOverdue
+      ? `Overdue by ${overdueByDays} day${overdueByDays === 1 ? '' : 's'}`
+      : isAging
+      ? `Aging (${daysWaiting}d waiting)`
+      : isTrackableActive
+      ? 'On Track'
+      : 'Completed',
+    daysWaiting,
+    totalDaysElapsed,
+    standardProcessingDays,
+    overdueByDays,
+    daysRemaining,
+    dueAt,
+  };
 
   // PB-29 / SRS 3.9: Approved Exceptions and Priority Flagging
   let is_expedited = Boolean(raw.is_expedited);
@@ -411,7 +486,15 @@ function normalizeDoc(raw) {
     officeSince,
     timeWaitingMs,
     daysWaiting,
-    standardProcessingDays: raw.document_type?.standard_processing_days || null,
+    totalDaysElapsed,
+    standardProcessingDays,
+    dueAt,
+    isOverdue,
+    overdueByDays,
+    daysRemaining,
+    isAging,
+    slaStatus,
+    overdueSignal,
     priority,
     isExpedited: is_expedited,
     isArchived: archived,
@@ -439,6 +522,15 @@ function normalizeDoc(raw) {
     officeSince,
     timeWaitingMs,
     daysWaiting,
+    totalDaysElapsed,
+    standardProcessingDays,
+    dueAt,
+    isOverdue,
+    overdueByDays,
+    daysRemaining,
+    isAging,
+    slaStatus,
+    overdueSignal,
     is_expedited,
     priority,
     exception_info,
@@ -641,13 +733,30 @@ const DocumentModel = {
   },
 
   async addAttachment(attachmentEntry) {
-    const { data, error } = await supabase
+    let result = await supabase
       .from('document_attachment')
       .insert(attachmentEntry)
       .select()
       .single();
-    if (error) throw error;
-    return data;
+
+    if (result.error && attachmentEntry.storage_path && isMissingColumnError(result.error)) {
+      const { storage_path, ...coreEntry } = attachmentEntry;
+      result = await supabase
+        .from('document_attachment')
+        .insert(coreEntry)
+        .select()
+        .single();
+      if (!result.error && result.data?.attachment_id) {
+        attachmentStoragePaths.set(result.data.attachment_id, storage_path);
+        return { ...result.data, storage_path };
+      }
+    }
+
+    if (result.error) throw result.error;
+    if (result.data?.attachment_id && attachmentEntry.storage_path) {
+      attachmentStoragePaths.set(result.data.attachment_id, attachmentEntry.storage_path);
+    }
+    return result.data;
   },
 
   async addHistory(historyEntry) {
@@ -857,12 +966,12 @@ const DocumentModel = {
     const rejected = allDocs.filter((d) => d.current_status === 'Rejected');
     const released = allDocs.filter((d) => d.current_status === 'Released');
 
-    // Helper to calculate if document has exceeded standard turnaround time
-    const isOverdue = (d) => {
-      const stdDays = d.document_type?.standard_processing_days || 3;
-      const stdMs = stdDays * 24 * 60 * 60 * 1000;
-      return (d.timeWaitingMs || 0) > stdMs;
-    };
+    // Helper to calculate if document has exceeded standard turnaround time (SLA Overdue)
+    const isOverdue = (d) => Boolean(d.isOverdue);
+    const isAging = (d) => Boolean(d.isAging);
+    const ids_handoff = allDocs.filter((d) => d.origin === 'IDS' && !isArchivedDocument(d));
+    const overdueDocs = allDocs.filter(isOverdue);
+    const agingDocs = allDocs.filter(isAging);
 
     // 2. Compute counts by Office (Zero Double-Counting)
     const officeCounts = offices.map((off) => {
@@ -978,11 +1087,16 @@ const DocumentModel = {
     return {
       timestamp: new Date().toISOString(),
       summary: {
+        awaitingVerification: awaiting_verification.length,
         totalActive: awaiting_verification.length + in_review.length + with_external.length + ready_for_release.length,
         totalInReview: in_review.length + with_external.length,
+        readyForRelease: ready_for_release.length,
         totalReturned: returned.length,
         totalRejected: rejected.length,
         totalReleased: released.length,
+        idsHandoff: ids_handoff.length,
+        totalOverdue: overdueDocs.length,
+        totalAging: agingDocs.length,
         totalRecords: allDocs.length,
       },
       stages,

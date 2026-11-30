@@ -1,6 +1,7 @@
 const AccessControlService = require('../services/accessControlService');
 const DocumentTypeModel = require('../models/documentTypeModel');
 const DocumentModel = require('../models/documentModel');
+const FileStorageService = require('../services/fileStorageService');
 
 const DocumentController = {
   /**
@@ -25,11 +26,14 @@ const DocumentController = {
 
   /**
    * POST /api/documents/types or POST /api/document-types
-   * PB-44 / REQ-REQT-1: Admin (College Secretary) adds a new document type
+   * PB-44 / REQ-REQT-1: Admin (College Secretary) adds a new document type (supports multipart template file)
    */
   async createDocumentType(req, res, next) {
     try {
-      const created = await DocumentTypeModel.createDocumentType(req.body, { actor: req.user });
+      const created = await DocumentTypeModel.createDocumentType(req.body, {
+        actor: req.user,
+        uploadedFile: req.uploadedFile || req.file || null,
+      });
       res.status(201).json({
         message: 'Document type created successfully.',
         documentType: created,
@@ -80,19 +84,37 @@ const DocumentController = {
   },
 
   /**
-   * PUT /api/documents/types/:id/template or PUT /api/document-types/:id/template
-   * PB-44 / REQ-REQT-10: Admin replaces downloadable form template
+   * PUT/POST /api/documents/types/:id/template or /api/documents/folders/:id/template
+   * PB-44 / REQ-REQT-10: Admin replaces downloadable form template (URL, base64, or multipart file upload)
    */
   async replaceDocumentTypeTemplate(req, res, next) {
     try {
-      const templateUrl = req.body.template_url || req.body.templateUrl;
-      if (!templateUrl) {
-        return res.status(400).json({ error: 'template_url is required.' });
+      const templateUrl = req.body?.template_url || req.body?.templateUrl || null;
+      const uploadedFile = req.uploadedFile || req.file || null;
+      const hasBase64 = Boolean(
+        req.body?.templateBase64 ||
+        req.body?.templateDataUrl ||
+        req.body?.templateFile ||
+        req.body?.fileBase64 ||
+        req.body?.dataUrl
+      );
+      if (!templateUrl && !uploadedFile && !hasBase64) {
+        return res.status(400).json({ error: 'A template file or template_url is required.' });
       }
-      const updated = await DocumentTypeModel.replaceTemplate(req.params.id, templateUrl, req.body.formId);
+      const updated = await DocumentTypeModel.replaceTemplate(
+        req.params.id,
+        templateUrl,
+        req.body?.formId || null,
+        {
+          uploadedFile,
+          payload: req.body || {},
+          templateName: req.body?.templateName || req.body?.template_name || null,
+        }
+      );
       res.json({
         message: 'Document template updated successfully.',
         documentType: updated,
+        folder: DocumentTypeModel.toFolderRecord(updated, req.user),
       });
     } catch (err) {
       next(err);
@@ -101,7 +123,7 @@ const DocumentController = {
 
   /**
    * GET /api/documents/types/:id/template or GET /api/document-types/:id/template
-   * PB-44 / REQ-REQT-9: Retrieve or download active blank template
+   * PB-44 / REQ-REQT-9: Retrieve active blank template metadata & download/preview links
    */
   async getDocumentTypeTemplate(req, res, next) {
     try {
@@ -112,8 +134,49 @@ const DocumentController = {
       res.json({
         docTypeId: docType.doc_type_id,
         name: docType.name,
+        templateName: docType.templateName || null,
+        templateMimeType: docType.templateMimeType || null,
         templateUrl: docType.template_url,
         template_url: docType.template_url,
+        downloadUrl: docType.templateDownloadUrl,
+        previewUrl: docType.templatePreviewUrl,
+        hasStoredTemplate: Boolean(docType.hasStoredTemplate),
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * GET /api/document-types/:id/template/download (and /folders/:id/template/download)
+   * Streams actual uploaded blank template file for requesters and Secretary
+   */
+  async downloadDocumentTypeTemplate(req, res, next) {
+    try {
+      const file = await DocumentTypeModel.getTemplateBinary(req.params.id);
+      return FileStorageService.streamFileResponse(res, {
+        buffer: file.buffer,
+        mimeType: file.mimeType,
+        fileName: file.fileName,
+        disposition: 'attachment',
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * GET /api/document-types/:id/template/preview (and /folders/:id/template/preview)
+   * Streams inline preview of uploaded blank template file for requesters and Secretary
+   */
+  async previewDocumentTypeTemplate(req, res, next) {
+    try {
+      const file = await DocumentTypeModel.getTemplateBinary(req.params.id);
+      return FileStorageService.streamFileResponse(res, {
+        buffer: file.buffer,
+        mimeType: file.mimeType,
+        fileName: file.fileName,
+        disposition: 'inline',
       });
     } catch (err) {
       next(err);
@@ -247,11 +310,14 @@ const DocumentController = {
 
   /**
    * POST /api/documents/folders or POST /api/folders
-   * PB WANMILYON: College Secretary creates a folder that immediately appears in requester Document Type choices
+   * PB WANMILYON: College Secretary creates a folder (with optional uploaded template file & required forms)
+   * that immediately appears in requester Document Type choices
    */
   async createFolder(req, res, next) {
     try {
-      const { folder, documentType } = await DocumentTypeModel.createFolder(req.body, req.user);
+      const { folder, documentType } = await DocumentTypeModel.createFolder(req.body, req.user, {
+        uploadedFile: req.uploadedFile || req.file || null,
+      });
       res.status(201).json({
         message: 'Document folder created and added to available document types.',
         folder,
@@ -264,11 +330,13 @@ const DocumentController = {
 
   /**
    * PUT /api/documents/folders/:id or PUT /api/folders/:id
-   * PB WANMILYON: College Secretary updates/renames a folder and immediately syncs Document Type choices
+   * PB WANMILYON: College Secretary updates/renames a folder (and optional template file) and immediately syncs Document Type choices
    */
   async updateFolder(req, res, next) {
     try {
-      const result = await DocumentTypeModel.updateFolder(req.params.id, req.body, req.user);
+      const result = await DocumentTypeModel.updateFolder(req.params.id, req.body, req.user, {
+        uploadedFile: req.uploadedFile || req.file || null,
+      });
       if (!result) {
         return res.status(404).json({ error: 'Document folder not found.' });
       }
@@ -426,6 +494,45 @@ const DocumentController = {
   },
 
   /**
+   * GET /api/documents/overview
+   * Live Secretary Overview card counters, workflow map, and aging/overdue document monitor
+   */
+  async getSecretaryOverview(req, res, next) {
+    try {
+      const overview = await AccessControlService.getSecretaryOverview(req.user);
+      res.json({
+        viewer: {
+          id: req.user.id,
+          name: req.user.name,
+          role: req.user.role,
+          origin: req.user.origin,
+          roleLabel: req.user.roleLabel,
+        },
+        ...overview,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * GET /api/documents/overdue
+   * Live overdue & aging document detector and monitor
+   */
+  async getOverdueDocuments(req, res, next) {
+    try {
+      const result = await AccessControlService.getOverdueDocuments(req.user, {
+        origin: req.query.origin,
+        office: req.query.office,
+        includeAging: req.query.includeAging,
+      });
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
    * GET /api/documents/workflow-map
    * PB-28: Secretary Workflow Map & Live Office Counts (SRS 3.11)
    */
@@ -526,6 +633,7 @@ const DocumentController = {
         metadata: doc.metadata || null,
         attachments: doc.attachments || [],
         history: doc.history || [],
+        signatures: doc.signatures || [],
         permittedActions: doc.permittedActions || [],
         permittedOptions: doc.permittedOptions || [],
       });
@@ -572,7 +680,7 @@ const DocumentController = {
       const updated = await AccessControlService.checkRequirements(
         req.user,
         req.params.id,
-        req.body
+        { ...(req.body || {}), _uploadedSignature: req.uploadedFile || req.file || null }
       );
       res.json({
         document: updated,
@@ -612,11 +720,12 @@ const DocumentController = {
       const updated = await AccessControlService.reviewDocument(
         req.user,
         req.params.id,
-        req.body
+        { ...(req.body || {}), _uploadedSignature: req.uploadedFile || req.file || null }
       );
       res.json({
         document: updated,
         decision: updated?.recordedDecision || updated?.lastDecision || null,
+        signature: updated?.recordedSignature || null,
         notification: updated?.notification || null,
       });
     } catch (err) {
@@ -690,11 +799,12 @@ const DocumentController = {
       const updated = await AccessControlService.markReady(
         req.user,
         req.params.id,
-        req.body
+        { ...(req.body || {}), _uploadedSignature: req.uploadedFile || req.file || null }
       );
       res.json({
         message: 'Document successfully marked ready for release.',
         document: updated,
+        signature: updated?.recordedSignature || null,
         notification: updated?.notification || null,
       });
     } catch (err) {
@@ -711,7 +821,7 @@ const DocumentController = {
       const updated = await AccessControlService.recordRelease(
         req.user,
         req.params.id,
-        req.body
+        { ...(req.body || {}), _uploadedSignature: req.uploadedFile || req.file || null }
       );
       res.json({
         message: 'Document release successfully recorded.',
@@ -870,11 +980,84 @@ const DocumentController = {
   },
 
   /**
+   * GET /api/documents/:id/signatures
+   * List official e-signatures attached to a document
+   */
+  async getDocumentSignatures(req, res, next) {
+    try {
+      const data = await AccessControlService.getDocumentSignatures(req.user, req.params.id);
+      res.json(data);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * POST /api/documents/:id/signatures
+   * Apply or upload an official e-signature image onto a document
+   */
+  async addDocumentSignature(req, res, next) {
+    try {
+      const data = await AccessControlService.addDocumentSignature(
+        req.user,
+        req.params.id,
+        req.body || {},
+        req.uploadedFile || req.file || null
+      );
+      res.status(201).json(data);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * GET /api/documents/:id/signatures/:signatureId/preview
+   * Stream authorized e-signature image inline
+   */
+  async previewDocumentSignature(req, res, next) {
+    try {
+      const file = await AccessControlService.getSignatureBinary(
+        req.user,
+        req.params.id,
+        req.params.signatureId
+      );
+      return FileStorageService.streamFileResponse(res, {
+        buffer: file.buffer,
+        mimeType: file.mimeType,
+        fileName: file.fileName,
+        disposition: 'inline',
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
    * GET /api/documents/:id/attachments/:attachmentId/download
-   * PB-49 AC 2 / PB-37: Download attachment with authorization and private URL security
+   * PB-49 AC 2 / PB-37: Download attachment with authorization and private URL security.
+   * Streams binary file bytes when `?stream=true` or non-JSON `Accept`; returns signed URL metadata JSON otherwise.
    */
   async downloadAttachment(req, res, next) {
     try {
+      const wantStream =
+        req.query.stream === 'true' ||
+        req.query.raw === 'true' ||
+        req.query.download === '1';
+
+      if (wantStream) {
+        const file = await AccessControlService.getAttachmentBinary(
+          req.user,
+          req.params.id,
+          req.params.attachmentId
+        );
+        return FileStorageService.streamFileResponse(res, {
+          buffer: file.buffer,
+          mimeType: file.mimeType,
+          fileName: file.fileName,
+          disposition: 'attachment',
+        });
+      }
+
       const data = await AccessControlService.getAttachmentDownload(
         req.user,
         req.params.id,
@@ -887,15 +1070,38 @@ const DocumentController = {
   },
 
   /**
+   * GET /api/documents/:id/attachments/:attachmentId/preview
+   * Authorized inline preview of uploaded PDF/DOC/DOCX/image document attachments
+   */
+  async previewAttachment(req, res, next) {
+    try {
+      const file = await AccessControlService.getAttachmentBinary(
+        req.user,
+        req.params.id,
+        req.params.attachmentId
+      );
+      return FileStorageService.streamFileResponse(res, {
+        buffer: file.buffer,
+        mimeType: file.mimeType,
+        fileName: file.fileName,
+        disposition: 'inline',
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
    * POST /api/documents/:id/attachments
-   * PB-49 AC 2 & 3: Attach a file to an existing document with file validation (20 MB limit & format check)
+   * PB-49 AC 2 & 3: Attach a file to an existing document (multipart/form-data OR base64 JSON OR signed storagePath)
    */
   async addAttachment(req, res, next) {
     try {
       const added = await AccessControlService.addAttachment(
         req.user,
         req.params.id,
-        req.body
+        req.body || {},
+        req.uploadedFile || req.file || null
       );
       res.status(201).json({
         message: 'Attachment successfully added.',
