@@ -10,6 +10,7 @@ import {
   Clock,
   Copy,
   Download,
+  Eye,
   FileCheck2,
   FileText,
   Info,
@@ -26,7 +27,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { DocumentNumberField } from '../../components/DocumentNumberField'
-import { Checkbox, Field, InfoTooltip, Input, Select, Textarea } from '../../components/form'
+import { Checkbox, Field, InfoTooltip, Input, Select, Textarea, Tooltip } from '../../components/form'
 import { useToast } from '../../components/Toast'
 import { Badge, Button, ButtonLink, Card, CardHeader, PageHeader } from '../../components/ui'
 import { controlNumber, formatRoleTitle } from '../../content/language'
@@ -63,7 +64,12 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
   const derivedOrigin: Origin =
     user.origin ??
     (user.role === 'ids_principal' || user.department.includes('Integrated Developmental School') ? 'IDS' : 'CESS')
-  const types = useMemo(() => db.documentTypes.filter((t) => t.audience === userAudience && availableInUnit(t, derivedOrigin)), [db.documentTypes, userAudience, derivedOrigin])
+  const types = useMemo(() => {
+    const filtered = db.documentTypes.filter((t) => t.audience === userAudience && availableInUnit(t, derivedOrigin))
+    const standard = filtered.filter((t) => !isCustomDocumentType(t.id))
+    const custom = filtered.filter((t) => isCustomDocumentType(t.id))
+    return [...standard, ...custom]
+  }, [db.documentTypes, userAudience, derivedOrigin])
 
   useEffect(() => {
     void api.refreshDocumentCatalog()
@@ -108,7 +114,15 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
   const [isDraggingFiles, setIsDraggingFiles] = useState(false)
   const [openReqIds, setOpenReqIds] = useState<Record<string, boolean>>({})
   const [draggingReqId, setDraggingReqId] = useState<string | null>(null)
+  const [previewFile, setPreviewFile] = useState<{ name: string; url: string } | null>(null)
   const submitAlert = useRef<HTMLParagraphElement>(null)
+
+  const closePreview = () => {
+    setPreviewFile((prev) => {
+      if (prev?.url.startsWith('blob:')) URL.revokeObjectURL(prev.url)
+      return null
+    })
+  }
 
   const toggleRequirementAccordion = (reqId: string) => {
     setOpenReqIds((prev) => ({ ...prev, [reqId]: !prev[reqId] }))
@@ -840,23 +854,6 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                             <span>Where to get it: {req.source}</span>
                           </p>
                         )}
-                        {req.formUrl && (
-                          <div className="mt-2.5" onClick={(e) => e.stopPropagation()}>
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="sm"
-                              icon={Download}
-                              onClick={() =>
-                                downloadStoredFile(req.formUrl, req.formName || req.label).catch(() =>
-                                  toast.error('Form download failed', 'Could not download the attached form file.'),
-                                )
-                              }
-                            >
-                              {req.formName ? `Download (${req.formName})` : 'Download Attached Form'}
-                            </Button>
-                          </div>
-                        )}
                       </div>
 
                       {/* Right Accordion Cue — Plain Text + Chevron (Not a Button Pill) */}
@@ -927,7 +924,20 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                                 </p>
                               </div>
                             </div>
-                            <div className="flex shrink-0 items-center gap-2">
+                            <div className="flex shrink-0 flex-wrap items-center gap-2">
+                              {attached.fileObj && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const url = URL.createObjectURL(attached.fileObj!)
+                                    setPreviewFile({ name: attached.name, url })
+                                  }}
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-ink-200 bg-white px-3 py-1.5 text-xs font-semibold text-ink-700 shadow-2xs transition-colors hover:bg-ink-50"
+                                >
+                                  <Eye className="size-3.5" aria-hidden />
+                                  <span>Preview</span>
+                                </button>
+                              )}
                               <label className="relative inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-brand-200 bg-white px-3 py-1.5 text-xs font-semibold text-brand-800 shadow-2xs transition-colors hover:bg-brand-50">
                                 <RefreshCw className="size-3.5" aria-hidden />
                                 <span>Replace</span>
@@ -1029,6 +1039,47 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                             <span>This required form must be attached before submitting.</span>
                           </div>
                         )}
+
+                        {/* Bottom-right Blank Form Download Action */}
+                        <div className="flex justify-end pt-1">
+                          {req.formUrl ? (
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              icon={Download}
+                              onClick={() =>
+                                downloadStoredFile(req.formUrl, req.formName || req.label).catch(() =>
+                                  toast.error('Form download failed', 'Could not download the blank form copy.'),
+                                )
+                              }
+                            >
+                              {req.formName ? `Download Blank Form (${req.formName})` : 'Download Blank Form'}
+                            </Button>
+                          ) : (
+                            <Tooltip
+                              content={
+                                req.source
+                                  ? `No blank form available — see "Where to get it" (${req.source})`
+                                  : 'No blank form available for this requirement'
+                              }
+                              delayMs={0}
+                            >
+                              <button
+                                type="button"
+                                aria-disabled="true"
+                                onClick={(e) => {
+                                  e.preventDefault()
+                                  e.currentTarget.focus()
+                                }}
+                                className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-full border border-ink-200 bg-ink-50 px-3.5 py-1.5 text-xs font-semibold text-ink-400 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                              >
+                                <Download className="size-3.5" aria-hidden />
+                                <span>Download Blank Form</span>
+                              </button>
+                            </Tooltip>
+                          )}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1336,6 +1387,29 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
           </div>
         </div>
       </form>
+
+      {/* Quick File Preview Dialog */}
+      {previewFile && (
+        <Dialog
+          open={!!previewFile}
+          onClose={closePreview}
+          size="lg"
+          title={`Attached File Preview: ${previewFile.name}`}
+          footer={
+            <div className="flex justify-end w-full">
+              <Button variant="secondary" onClick={closePreview}>Close Preview</Button>
+            </div>
+          }
+        >
+          <div className="flex flex-col items-center p-2">
+            {previewFile.name.toLowerCase().endsWith('.pdf') ? (
+              <iframe src={previewFile.url} className="h-[520px] w-full rounded-lg border border-ink-200" title={previewFile.name} />
+            ) : (
+              <img src={previewFile.url} alt={previewFile.name} className="max-h-[520px] w-auto rounded-lg object-contain shadow-xs" />
+            )}
+          </div>
+        </Dialog>
+      )}
 
       {/* Submission Confirmation Modal (REQ-SUB-5, REQ-SUB-6, REQ-REC-1, REQ-REC-2) */}
       {submittedDoc && (
