@@ -555,7 +555,7 @@ export function CreateDocumentFolderDialog({
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-brand-200 bg-white px-3 py-1.5 text-xs font-semibold text-brand-800 shadow-2xs transition-colors hover:bg-brand-50">
+                  <label className="relative inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-brand-200 bg-white px-3 py-1.5 text-xs font-semibold text-brand-800 shadow-2xs transition-colors hover:bg-brand-50">
                     <RefreshCw className="size-3.5" aria-hidden />
                     <span>Replace</span>
                     <input
@@ -582,7 +582,7 @@ export function CreateDocumentFolderDialog({
             ) : (
               <label
                 className={cn(
-                  'group flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-6 text-center transition-all duration-150',
+                  'group relative flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-6 text-center transition-all duration-150',
                   errors.template
                     ? 'border-danger-300 bg-danger-50/30 hover:border-danger-400'
                     : 'border-ink-200 bg-ink-50/40 hover:border-brand-400 hover:bg-brand-50/30',
@@ -704,7 +704,7 @@ export function CreateDocumentFolderDialog({
                               </div>
                             </div>
                             <div className="flex shrink-0 items-center gap-1.5">
-                              <label className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-brand-200 bg-white px-2.5 py-1 text-xs font-semibold text-brand-800 transition-colors hover:bg-brand-50">
+                              <label className="relative inline-flex cursor-pointer items-center gap-1 rounded-md border border-brand-200 bg-white px-2.5 py-1 text-xs font-semibold text-brand-800 transition-colors hover:bg-brand-50">
                                 <RefreshCw className="size-3" aria-hidden />
                                 <span>Replace</span>
                                 <input
@@ -731,7 +731,7 @@ export function CreateDocumentFolderDialog({
                         ) : (
                           <label
                             className={cn(
-                              'flex cursor-pointer flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed px-3.5 py-2.5 text-xs transition-colors',
+                              'relative flex cursor-pointer flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed px-3.5 py-2.5 text-xs transition-colors',
                               fileErr
                                 ? 'border-danger-300 bg-danger-50/30 hover:border-danger-400'
                                 : 'border-ink-300 bg-ink-50/50 hover:border-brand-400 hover:bg-brand-50/30',

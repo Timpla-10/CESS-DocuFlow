@@ -87,7 +87,7 @@ export function Dialog({
         aria-describedby={description ? descId : undefined}
         tabIndex={-1}
         className={cn(
-          'relative flex max-h-[92vh] w-full animate-scale-in flex-col overflow-hidden rounded-t-2xl bg-white shadow-raised ring-1 ring-ink-100 sm:rounded-2xl',
+          'relative flex max-h-[92vh] w-full animate-scale-in flex-col overflow-clip rounded-t-2xl bg-white shadow-raised ring-1 ring-ink-100 sm:rounded-2xl',
           size === 'sm'
             ? 'sm:max-w-md'
             : size === 'md'
