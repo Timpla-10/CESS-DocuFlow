@@ -1,9 +1,11 @@
 import { downloadStoredFile, uploadDocumentTypeFile } from '../../lib/storedFiles'
 import {
   AlertTriangle,
+  Archive,
   ArrowLeft,
   ArrowRight,
   Building2,
+  CheckSquare,
   Download,
   Edit3,
   FilePlus2,
@@ -16,9 +18,11 @@ import {
   Info,
   MapPin,
   School,
+  Square,
   Trash2,
   UploadCloud,
   Users,
+  X,
 } from 'lucide-react'
 import { useEffect, useState, useRef, type ChangeEvent, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
@@ -43,6 +47,7 @@ import {
   docAcademicYear,
   revisionLabel,
 } from '../../content/language'
+import { isCustomDocumentType } from '../../data/customDocumentTypes'
 import { availableInUnit } from '../../data/documentTypeUnit'
 import { MAX_FILE_MB } from '../../data/engine'
 import { isDelayed, userById, visibleDocuments } from '../../data/selectors'
@@ -133,6 +138,86 @@ export function AllDocumentsPage() {
   // Delete folder state
   const [deletingFolder, setDeletingFolder] = useState<DocumentFolder | null>(null)
   const [deleteFolderBusy, setDeleteFolderBusy] = useState(false)
+
+  // Multi-select folder management state (Archive or Remove selected folders)
+  const [isFolderSelectMode, setIsFolderSelectMode] = useState(false)
+  const [selectedFolderIds, setSelectedFolderIds] = useState<string[]>([])
+  const [confirmFolderAction, setConfirmFolderAction] = useState<'archive' | 'remove' | null>(null)
+  const [folderActionBusy, setFolderActionBusy] = useState(false)
+
+  const activeFolderIds =
+    folderSubTab === 'categories'
+      ? displayedTypes.map((t) => t.id)
+      : customFolders.map((f) => f.id)
+
+  const allVisibleFoldersSelected =
+    activeFolderIds.length > 0 && activeFolderIds.every((id) => selectedFolderIds.includes(id))
+
+  const toggleFolderSelection = (id: string) => {
+    setSelectedFolderIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    )
+  }
+
+  const toggleSelectAllFolders = () => {
+    if (allVisibleFoldersSelected) {
+      setSelectedFolderIds([])
+    } else {
+      setSelectedFolderIds(activeFolderIds)
+    }
+  }
+
+  const handleConfirmFolderAction = async () => {
+    if (!confirmFolderAction || selectedFolderIds.length === 0) return
+    setFolderActionBusy(true)
+    try {
+      if (confirmFolderAction === 'archive') {
+        const count = api.archiveFolderDocuments(
+          user,
+          folderSubTab === 'categories'
+            ? { typeIds: selectedFolderIds, origin: unitTab }
+            : { folderIds: selectedFolderIds },
+        )
+        toast.success(
+          'Folders Archived',
+          count > 0
+            ? `Archived ${count} active record(s) from ${selectedFolderIds.length} selected folder(s) into the College Document Archive.`
+            : `No active records were found in the ${selectedFolderIds.length} selected folder(s).`,
+        )
+      } else {
+        if (folderSubTab === 'categories') {
+          const protectedCount = selectedFolderIds.filter((id) => isCustomDocumentType(id)).length
+          const removed = api.removeDocumentTypeFolders(user, selectedFolderIds)
+          if (removed > 0) {
+            toast.success(
+              'Folders Removed',
+              `Removed ${removed} folder(s)${protectedCount > 0 ? ' (the system "Others" folder was kept)' : ''}.`,
+            )
+          } else {
+            toast.info('Protected Folder', 'The system "Others" folder cannot be removed.')
+          }
+        } else {
+          let removed = 0
+          for (const id of selectedFolderIds) {
+            const folder = customFolders.find((f) => f.id === id)
+            if (folder && !folder.isSystem) {
+              await api.deleteDocumentFolder(user, id)
+              removed++
+            }
+          }
+          toast.success('Folders Removed', `Removed ${removed} custom repository folder(s).`)
+        }
+      }
+      setConfirmFolderAction(null)
+      setIsFolderSelectMode(false)
+      setSelectedFolderIds([])
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Folder action failed.'
+      toast.error('Action Failed', msg)
+    } finally {
+      setFolderActionBusy(false)
+    }
+  }
 
   // Assign document to folder state
   const [isAssignDocOpen, setIsAssignDocOpen] = useState(false)
@@ -325,6 +410,8 @@ export function AllDocumentsPage() {
             setFilters({ ...filters, type: '' })
             setSelectedFolderTypeId(null) // reset folder drill-down when switching unit
             setSelectedCustomFolderId(null)
+            setIsFolderSelectMode(false)
+            setSelectedFolderIds([])
           }}
           options={[
             {
@@ -995,13 +1082,65 @@ export function AllDocumentsPage() {
                 {user.role !== 'student' && (
                   <Button
                     size="sm"
-                    icon={FolderPlus}
-                    onClick={() => setIsCreateDocFolderOpen(true)}
+                    variant={isFolderSelectMode ? 'secondary' : 'primary'}
+                    icon={isFolderSelectMode ? X : CheckSquare}
+                    onClick={() => {
+                      if (isFolderSelectMode) {
+                        setIsFolderSelectMode(false)
+                        setSelectedFolderIds([])
+                      } else {
+                        setIsFolderSelectMode(true)
+                        setSelectedFolderIds([])
+                      }
+                    }}
                   >
-                    + Create Folder
+                    {isFolderSelectMode ? 'Cancel Selection' : 'Select Folders'}
                   </Button>
                 )}
               </div>
+
+              {isFolderSelectMode && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-200 bg-brand-50/70 px-4 py-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={toggleSelectAllFolders}
+                      className="inline-flex items-center gap-2 rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-brand-800 shadow-2xs ring-1 ring-brand-200 hover:bg-brand-50"
+                    >
+                      {allVisibleFoldersSelected ? (
+                        <CheckSquare className="size-4 text-brand-700" />
+                      ) : (
+                        <Square className="size-4 text-ink-400" />
+                      )}
+                      <span>{allVisibleFoldersSelected ? 'Deselect All' : `Select All (${activeFolderIds.length})`}</span>
+                    </button>
+                    <span className="text-xs font-semibold text-brand-900">
+                      {selectedFolderIds.length} {selectedFolderIds.length === 1 ? 'folder' : 'folders'} selected
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      icon={Archive}
+                      disabled={selectedFolderIds.length === 0}
+                      onClick={() => setConfirmFolderAction('archive')}
+                    >
+                      Archive Selected ({selectedFolderIds.length})
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger-soft"
+                      icon={Trash2}
+                      disabled={selectedFolderIds.length === 0}
+                      onClick={() => setConfirmFolderAction('remove')}
+                    >
+                      Remove Selected ({selectedFolderIds.length})
+                    </Button>
+                  </div>
+                </div>
+              )}
 
               {folderSubTab === 'categories' ? (
                 displayedTypes.length === 0 ? (
@@ -1032,19 +1171,42 @@ export function AllDocumentsPage() {
                       const readyCount = typeDocs.filter((d) => d.status === 'ready').length
                       const returnedCount = typeDocs.filter((d) => d.status === 'returned').length
                       const rejectedCount = typeDocs.filter((d) => d.status === 'rejected').length
+                      const isSelected = selectedFolderIds.includes(t.id)
 
                       return (
                         <Card
                           key={t.id}
-                          className="group flex flex-col justify-between overflow-hidden border-ink-200 transition-all duration-200 hover:-translate-y-0.5 hover:border-brand-400 hover:shadow-md"
+                          onClick={isFolderSelectMode ? () => toggleFolderSelection(t.id) : undefined}
+                          className={cn(
+                            'group flex flex-col justify-between overflow-hidden transition-all duration-200',
+                            isFolderSelectMode && 'cursor-pointer',
+                            isSelected
+                              ? 'border-brand-600 bg-brand-50/30 ring-2 ring-brand-600 shadow-md'
+                              : 'border-ink-200 hover:-translate-y-0.5 hover:border-brand-400 hover:shadow-md',
+                          )}
                         >
                           <div className="p-5 sm:p-6">
                             <div className="flex items-start justify-between gap-3">
-                              <div
-                                onClick={() => setSelectedFolderTypeId(t.id)}
-                                className="flex size-12 shrink-0 cursor-pointer items-center justify-center rounded-2xl bg-brand-50 text-brand-700 ring-1 ring-brand-200/60 transition-transform group-hover:scale-105 group-hover:bg-brand-600 group-hover:text-white"
-                              >
-                                <Folder className="size-6" />
+                              <div className="flex items-center gap-3">
+                                {isFolderSelectMode && (
+                                  <span className="shrink-0 text-brand-700">
+                                    {isSelected ? (
+                                      <CheckSquare className="size-5 text-brand-700" />
+                                    ) : (
+                                      <Square className="size-5 text-ink-400" />
+                                    )}
+                                  </span>
+                                )}
+                                <div
+                                  onClick={(e) => {
+                                    if (isFolderSelectMode) return
+                                    e.stopPropagation()
+                                    setSelectedFolderTypeId(t.id)
+                                  }}
+                                  className="flex size-12 shrink-0 cursor-pointer items-center justify-center rounded-2xl bg-brand-50 text-brand-700 ring-1 ring-brand-200/60 transition-transform group-hover:scale-105 group-hover:bg-brand-600 group-hover:text-white"
+                                >
+                                  <Folder className="size-6" />
+                                </div>
                               </div>
 
                               <div className="flex flex-wrap items-center justify-end gap-1.5">
@@ -1141,18 +1303,41 @@ export function AllDocumentsPage() {
                       {customFolders.map((f) => {
                         const folderDocs = unitDocs.filter((d) => d.folderId === f.id)
                         const catInfo = FOLDER_CATEGORY_LABELS[f.category] || { label: f.category, tone: 'brand' as const }
+                        const isSelected = selectedFolderIds.includes(f.id)
                         return (
                           <Card
                             key={f.id}
-                            className="group flex flex-col justify-between overflow-hidden border-ink-200 transition-all duration-200 hover:-translate-y-0.5 hover:border-brand-400 hover:shadow-md"
+                            onClick={isFolderSelectMode ? () => toggleFolderSelection(f.id) : undefined}
+                            className={cn(
+                              'group flex flex-col justify-between overflow-hidden transition-all duration-200',
+                              isFolderSelectMode && 'cursor-pointer',
+                              isSelected
+                                ? 'border-brand-600 bg-brand-50/30 ring-2 ring-brand-600 shadow-md'
+                                : 'border-ink-200 hover:-translate-y-0.5 hover:border-brand-400 hover:shadow-md',
+                            )}
                           >
                             <div className="p-5 sm:p-6">
                               <div className="flex items-start justify-between gap-3">
-                                <div
-                                  onClick={() => setSelectedCustomFolderId(f.id)}
-                                  className="flex size-12 shrink-0 cursor-pointer items-center justify-center rounded-2xl bg-brand-50 text-brand-700 ring-1 ring-brand-200/60 transition-transform group-hover:scale-105 group-hover:bg-brand-600 group-hover:text-white"
-                                >
-                                  <FolderOpen className="size-6" />
+                                <div className="flex items-center gap-3">
+                                  {isFolderSelectMode && (
+                                    <span className="shrink-0 text-brand-700">
+                                      {isSelected ? (
+                                        <CheckSquare className="size-5 text-brand-700" />
+                                      ) : (
+                                        <Square className="size-5 text-ink-400" />
+                                      )}
+                                    </span>
+                                  )}
+                                  <div
+                                    onClick={(e) => {
+                                      if (isFolderSelectMode) return
+                                      e.stopPropagation()
+                                      setSelectedCustomFolderId(f.id)
+                                    }}
+                                    className="flex size-12 shrink-0 cursor-pointer items-center justify-center rounded-2xl bg-brand-50 text-brand-700 ring-1 ring-brand-200/60 transition-transform group-hover:scale-105 group-hover:bg-brand-600 group-hover:text-white"
+                                  >
+                                    <FolderOpen className="size-6" />
+                                  </div>
                                 </div>
 
                                 <div className="flex flex-wrap items-center justify-end gap-1.5">
@@ -1540,6 +1725,49 @@ export function AllDocumentsPage() {
             </Select>
           </Field>
         </form>
+      </Dialog>
+
+      {/* Confirm Archive or Remove Selected Folders Dialog */}
+      <Dialog
+        open={!!confirmFolderAction}
+        onClose={() => !folderActionBusy && setConfirmFolderAction(null)}
+        size="sm"
+        title={
+          confirmFolderAction === 'archive'
+            ? 'Archive Selected Folders?'
+            : 'Remove Selected Folders?'
+        }
+        description={
+          confirmFolderAction === 'archive'
+            ? `Move all active documents in the ${selectedFolderIds.length} selected folder(s) into the College Document Archive?`
+            : `Permanently remove the ${selectedFolderIds.length} selected folder(s) from the active folders list?`
+        }
+        busy={folderActionBusy}
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => setConfirmFolderAction(null)}
+              disabled={folderActionBusy}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant={confirmFolderAction === 'remove' ? 'danger' : 'primary'}
+              onClick={handleConfirmFolderAction}
+              loading={folderActionBusy}
+              icon={confirmFolderAction === 'archive' ? Archive : Trash2}
+            >
+              {confirmFolderAction === 'archive' ? 'Archive Selected' : 'Remove Selected'}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-xs leading-relaxed text-ink-600">
+          {confirmFolderAction === 'archive'
+            ? 'All active documents inside the selected folder(s) will be marked as archived and moved to the College Document Archive.'
+            : 'Selected folders will be removed from the repository. System-protected folders (such as "Others") will remain intact.'}
+        </p>
       </Dialog>
     </div>
   )

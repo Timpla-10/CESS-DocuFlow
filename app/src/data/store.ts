@@ -642,6 +642,47 @@ export const api = {
     }, true)
   },
 
+  /** Archive all active documents inside one or more category folders or custom folders. */
+  archiveFolderDocuments: (
+    actor: User,
+    payload: { typeIds?: string[]; folderIds?: string[]; origin?: Origin },
+  ) => {
+    let archivedCount = 0
+    mutate((d, at) => {
+      if (actor.role !== 'secretary' && actor.role !== 'dean') {
+        throw new FriendlyError('Only the College Secretary or Dean can archive folder records.')
+      }
+      const typeSet = new Set(payload.typeIds ?? [])
+      const folderSet = new Set(payload.folderIds ?? [])
+      for (const doc of d.documents) {
+        if (doc.archived) continue
+        const matchesType = typeSet.size > 0 && typeSet.has(doc.typeId) && (!payload.origin || (doc.origin ?? 'CESS') === payload.origin)
+        const matchesFolder = folderSet.size > 0 && !!doc.folderId && folderSet.has(doc.folderId)
+        if (matchesType || matchesFolder) {
+          doc.archived = true
+          doc.updatedAt = at
+          archivedCount++
+        }
+      }
+    }, true)
+    return archivedCount
+  },
+
+  /** Remove one or more document category folders (DocumentTypes). */
+  removeDocumentTypeFolders: (actor: User, typeIds: string[]) => {
+    let removedCount = 0
+    mutate((d) => {
+      if (actor.role !== 'secretary') {
+        throw new FriendlyError('Only the College Secretary (System Admin) can remove document folders.')
+      }
+      const removeSet = new Set(typeIds.filter((id) => !isCustomDocumentType(id)))
+      const before = d.documentTypes.length
+      d.documentTypes = d.documentTypes.filter((t) => !removeSet.has(t.id))
+      removedCount = before - d.documentTypes.length
+    }, true)
+    return removedCount
+  },
+
   /** REQ-EXT-1: Add, edit, or remove external offices. */
   saveExternalOffice: (actor: User, item: ExternalOfficeItem) =>
     mutate((d) => {
