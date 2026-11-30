@@ -2,6 +2,12 @@ const supabase = require('../config/database');
 const { fromDbRoleName } = require('../utils/roles');
 
 /**
+ * In-memory fallback store for user ID numbers when "User".id_number
+ * has not yet been migrated in Supabase.
+ */
+const USER_ID_NUMBERS = new Map();
+
+/**
  * Formats a raw `"User"` row + `user_role` + `user_office` into the unified profile object
  */
 function normalizeUserRow(row) {
@@ -16,10 +22,15 @@ function normalizeUserRow(row) {
   const officeNames = userOffices.map((uo) => uo.office?.office_name).filter(Boolean);
 
   const fullName = `${row.first_name || ''} ${row.last_name || ''}`.trim();
+  const resolvedIdNumber = String(
+    row.id_number ?? row.idNumber ?? USER_ID_NUMBERS.get(row.user_id) ?? ''
+  ).trim();
 
   return {
     id: row.user_id,
     user_id: row.user_id,
+    idNumber: resolvedIdNumber,
+    id_number: resolvedIdNumber,
     name: fullName || row.university_email,
     first_name: row.first_name,
     last_name: row.last_name,
@@ -59,6 +70,20 @@ const USER_SELECT = `
 `;
 
 const UserModel = {
+  setCachedIdNumber(userId, idNumber) {
+    if (!userId) return;
+    const clean = String(idNumber || '').trim().slice(0, 50);
+    if (clean) {
+      USER_ID_NUMBERS.set(userId, clean);
+    } else {
+      USER_ID_NUMBERS.delete(userId);
+    }
+  },
+
+  _resetIdNumberCache() {
+    USER_ID_NUMBERS.clear();
+  },
+
   async findById(id) {
     const { data, error } = await supabase
       .from('User')

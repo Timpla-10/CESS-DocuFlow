@@ -534,23 +534,24 @@ async function runTests() {
       }
       console.log('PASS 17: Inactive accounts are always excluded for all roles.');
 
-      // 18. Response contains ONLY the exact eight approved fields
-      const expectedKeys = ['active', 'department', 'email', 'id', 'name', 'origin', 'position', 'role'];
+      // 18. Response contains ONLY the exact nine approved fields (including idNumber)
+      const expectedKeys = ['active', 'department', 'email', 'id', 'idNumber', 'name', 'origin', 'position', 'role'];
       for (const body of [facDirBody, secDirBody]) {
         assert.deepStrictEqual(Object.keys(body), ['users'], 'Top-level response must contain only { users }');
         for (const u of body.users) {
           assert.deepStrictEqual(
             Object.keys(u).sort(),
             expectedKeys,
-            'Directory user object must contain strictly the 8 approved fields'
+            'Directory user object must contain strictly the 9 approved fields'
           );
+          assert.strictEqual(typeof u.idNumber, 'string', 'idNumber must always be serialized as a string');
           assert.strictEqual(u.password_hash, undefined);
           assert.strictEqual(u.session_token, undefined);
           assert.strictEqual(u.is_whitelisted, undefined);
           assert.strictEqual(u.account_status, undefined);
         }
       }
-      console.log('PASS 18: Response contains strictly the 8 approved fields with no internal fields exposed.');
+      console.log('PASS 18: Response contains strictly the 9 approved fields (including idNumber) with no internal fields exposed.');
 
       // 19. Database errors are forwarded via next(err) to the global error handler
       UserModel.findAll = async () => {

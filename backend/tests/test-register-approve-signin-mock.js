@@ -262,11 +262,21 @@ async function runTests() {
   });
 
   // Mock DB tables (`User`, `role`, `office`, `user_role`, `user_office`)
+  let simulateMissingUserIdNumberColumn = null; // null | 'PGRST204' | '42703'
   supabase.from = (table) => {
     const state = { op: 'select', payload: null, eqs: [], ilikes: [] };
     const exec = async (singleMode = null) => {
       if (table === 'User') {
         if (state.op === 'upsert') {
+          if (simulateMissingUserIdNumberColumn && Object.prototype.hasOwnProperty.call(state.payload, 'id_number')) {
+            return {
+              data: null,
+              error:
+                simulateMissingUserIdNumberColumn === 'PGRST204'
+                  ? { code: 'PGRST204', message: "Could not find the 'id_number' column of 'User' in the schema cache" }
+                  : { code: '42703', message: 'column "id_number" of relation "User" does not exist' },
+            };
+          }
           const row = { created_at: new Date().toISOString(), ...dbUsers.get(state.payload.user_id), ...state.payload };
           dbUsers.set(row.user_id, row);
           return { data: row, error: null };
@@ -408,22 +418,26 @@ async function runTests() {
     }
     console.log('PASS 1: Registration rejects missing, whitespace, and <8-character passwords (400).');
 
-    // 2. Self-register with user-chosen password
+    // 2. Self-register with user-chosen password and institutional ID number
     const userEmail = 'hazel_tester@msunaawan.edu.ph';
     const userChosenPassword = 'HazelMyRealPassword#2026!';
+    const userIdNumber = '2026-0142';
     const regRes = await request('POST', '/api/auth/register', {
       name: 'Hazel Tester',
       email: userEmail,
       password: userChosenPassword,
+      idNumber: userIdNumber,
       requestedRole: 'student',
       origin: 'CESS',
       department: 'BSEd English',
     });
     assert.strictEqual(regRes.status, 202, `Expected 202 pending registration, got ${regRes.status}: ${JSON.stringify(regRes.body)}`);
     assert.strictEqual(regRes.body.status, 'pending');
+    assert.strictEqual(regRes.body.pending.idNumber, userIdNumber, 'Pending registration must persist idNumber');
     const pendingUserId = regRes.body.pending.id;
     assert.strictEqual(authUsers.get(pendingUserId).password, userChosenPassword);
-    console.log('PASS 2: Self-registration queues pending account with user-chosen password.');
+    assert.strictEqual(authUsers.get(pendingUserId).user_metadata.idNumber, userIdNumber);
+    console.log('PASS 2: Self-registration queues pending account with user-chosen password and idNumber.');
 
     // 3. Attempting to sign in while pending returns clear 403 pending message
     const pendingLogin = await request('POST', '/api/auth/login', {
@@ -449,6 +463,17 @@ async function runTests() {
     assert.strictEqual(approveRes.body.user.account_status, 'Active');
     assert.strictEqual(approveRes.body.user.is_whitelisted, true);
     assert.strictEqual(approveRes.body.user.active, true);
+    assert.strictEqual(approveRes.body.user.idNumber, userIdNumber, 'Approval must preserve registered idNumber');
+
+    // Verify idNumber is exposed on GET /api/auth/users, /api/auth/directory, and searchable on /api/auth/whitelist
+    const dirRes = await request('GET', '/api/auth/directory', null, secAuthHeader);
+    assert.strictEqual(dirRes.status, 200);
+    const dirHazel = dirRes.body.users.find((u) => u.id === pendingUserId);
+    assert(dirHazel && dirHazel.idNumber === userIdNumber, 'GET /api/auth/directory must include idNumber');
+
+    const wlSearch = await request('GET', `/api/auth/whitelist?search=${encodeURIComponent(userIdNumber)}`, null, secAuthHeader);
+    assert.strictEqual(wlSearch.status, 200);
+    assert(wlSearch.body.whitelist.some((u) => u.id === pendingUserId && u.idNumber === userIdNumber), 'Whitelist search must match idNumber');
 
     assert.strictEqual(updateCalls.length, 1, 'updateUserById must be invoked once during approval');
     assert.strictEqual(
@@ -582,8 +607,38 @@ async function runTests() {
     assert.strictEqual(lastIlikeArg, 'hazel\\_tester@msunaawan.edu.ph', 'Underscore wildcard must be escaped in ILIKE query');
     console.log('PASS 9: UserModel.findByEmail escapes SQL ILIKE wildcards without email collisions.');
 
-    console.log('\n✅ ALL 9 REGISTER -> APPROVE -> SIGN-IN REGRESSION TESTS PASSED!');
+    // 10. Pre-migration fallback (PGRST204 / 42703) + Whitelist import with idNumber
+    for (const errCode of ['PGRST204', '42703']) {
+      simulateMissingUserIdNumberColumn = errCode;
+      const wlEmail = `wl.${errCode.toLowerCase()}@msunaawan.edu.ph`;
+      const wlIdNum = `FAC-${errCode}`;
+      const importRes = await request(
+        'POST',
+        '/api/auth/whitelist/import',
+        {
+          entries: [
+            {
+              idNumber: wlIdNum,
+              name: `Fallback User ${errCode}`,
+              email: wlEmail,
+              role: 'faculty',
+              origin: 'CESS',
+              department: 'Secondary Education',
+            },
+          ],
+          term: 'AY 2026-2027',
+        },
+        secAuthHeader
+      );
+      assert.strictEqual(importRes.status, 201, `Whitelist import must succeed under ${errCode} fallback: ${JSON.stringify(importRes.body)}`);
+      assert.strictEqual(importRes.body.entries[0].idNumber, wlIdNum, `Imported user must preserve idNumber under ${errCode} fallback`);
+    }
+    simulateMissingUserIdNumberColumn = null;
+    console.log('PASS 10: Whitelist import & idNumber fallback succeed cleanly under PGRST204 and 42703.');
+
+    console.log('\n✅ ALL 10 REGISTER -> APPROVE -> SIGN-IN & ID NUMBER REGRESSION TESTS PASSED!');
   } finally {
+    UserModel._resetIdNumberCache();
     if (server) await new Promise((resolve) => server.close(resolve));
     SessionModel._resetClient();
     supabase.from = origFrom;

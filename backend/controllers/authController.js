@@ -64,8 +64,9 @@ const AuthController = {
       const people = await UserModel.findAll();
       const users = people
         .filter((person) => person.active && (req.user.role === 'secretary' || person.role !== 'student'))
-        .map(({ id, name, email, role, origin, department, position, active }) => ({
+        .map(({ id, idNumber, name, email, role, origin, department, position, active }) => ({
           id,
+          idNumber: idNumber || '',
           name,
           email,
           role,
@@ -103,6 +104,7 @@ const AuthController = {
           (u) =>
             String(u.name || '').toLowerCase().includes(q) ||
             String(u.email || '').toLowerCase().includes(q) ||
+            String(u.idNumber || '').toLowerCase().includes(q) ||
             String(u.department || '').toLowerCase().includes(q)
         );
       }
@@ -215,6 +217,7 @@ const AuthController = {
           (u) =>
             String(u.name || '').toLowerCase().includes(q) ||
             String(u.email || '').toLowerCase().includes(q) ||
+            String(u.idNumber || '').toLowerCase().includes(q) ||
             String(u.department || '').toLowerCase().includes(q) ||
             String(u.roleLabel || '').toLowerCase().includes(q)
         );

@@ -297,6 +297,23 @@ async function findSupabaseAuthUser({ existingUserId = null, email }) {
   return null;
 }
 
+function normalizeIdNumber(value) {
+  if (value === undefined || value === null) return '';
+  return String(value).trim().slice(0, 50);
+}
+
+function isMissingColumnError(error) {
+  if (!error) return false;
+  const code = String(error.code || '').toUpperCase();
+  const msg = String(error.message || '');
+  return (
+    code === '42703' ||
+    code === 'PGRST204' ||
+    /column .* does not exist/i.test(msg) ||
+    /could not find the .* column/i.test(msg)
+  );
+}
+
 /**
  * Provisions a user in Supabase Auth + `"User"` + `user_role` + `user_office`
  * matching `supabase/supabase_schema.sql`.
@@ -307,6 +324,8 @@ async function provisionVerifiedUser({
   email,
   password,
   name,
+  idNumber,
+  id_number,
   role,
   origin = 'CESS',
   department = 'CESS',
@@ -319,11 +338,16 @@ async function provisionVerifiedUser({
   const dbRoleName = toDbRoleName(safeRole, safeOrigin);
   const { primary: rolePassword, validSet } = getPasswordsForRole(safeRole, safeOrigin, cleanEmail);
   const hasExplicitPassword = typeof password === 'string' && password.length > 0;
+  const hasExplicitIdNumber = idNumber !== undefined || id_number !== undefined;
+  const explicitIdNumber = hasExplicitIdNumber ? normalizeIdNumber(idNumber ?? id_number) : undefined;
   const { firstName, lastName } = splitFullName(name);
 
   // 1. Check or create in Supabase Auth
   const existingAuthUser = await findSupabaseAuthUser({ existingUserId, email: cleanEmail });
   let authUserId = existingAuthUser?.id;
+  const resolvedIdNumber = hasExplicitIdNumber
+    ? explicitIdNumber
+    : normalizeIdNumber(existingAuthUser?.user_metadata?.idNumber ?? existingAuthUser?.user_metadata?.id_number);
 
   if (!authUserId) {
     const initialPassword = hasExplicitPassword ? password : rolePassword;
@@ -335,6 +359,7 @@ async function provisionVerifiedUser({
         name,
         role: safeRole,
         department,
+        ...(resolvedIdNumber ? { idNumber: resolvedIdNumber } : {}),
       },
     });
     if (authErr) throw new Error(`Auth creation failed: ${authErr.message}`);
@@ -346,14 +371,21 @@ async function provisionVerifiedUser({
       customPasswordHashes.set(cleanEmail, sha256(initialPassword));
     }
   } else {
+    const nextMetadata = {
+      ...(existingAuthUser.user_metadata || {}),
+      name,
+      role: safeRole,
+      department,
+    };
+    if (hasExplicitIdNumber) {
+      nextMetadata.idNumber = resolvedIdNumber;
+    } else if (resolvedIdNumber && !nextMetadata.idNumber) {
+      nextMetadata.idNumber = resolvedIdNumber;
+    }
+
     const authUpdatePayload = {
       email_confirm: true,
-      user_metadata: {
-        ...(existingAuthUser.user_metadata || {}),
-        name,
-        role: safeRole,
-        department,
-      },
+      user_metadata: nextMetadata,
     };
 
     if (existingAuthUser.email && existingAuthUser.email.toLowerCase() !== cleanEmail) {
@@ -386,20 +418,34 @@ async function provisionVerifiedUser({
     }
   }
 
-  // 2. Upsert into `"User"` table
-  const { error: userErr } = await supabase.from('User').upsert(
-    {
-      user_id: authUserId,
-      university_email: cleanEmail,
-      first_name: firstName,
-      last_name: lastName,
-      department_or_office: department,
-      account_status: accountStatus,
-      is_whitelisted: isWhitelisted,
-    },
-    { onConflict: 'user_id' }
-  );
+  // 2. Upsert into `"User"` table (with graceful fallback if id_number column is not yet migrated)
+  const coreUserRecord = {
+    user_id: authUserId,
+    university_email: cleanEmail,
+    first_name: firstName,
+    last_name: lastName,
+    department_or_office: department,
+    account_status: accountStatus,
+    is_whitelisted: isWhitelisted,
+  };
+  const shouldWriteIdNumber = hasExplicitIdNumber || Boolean(resolvedIdNumber);
+  const extendedUserRecord = shouldWriteIdNumber
+    ? { ...coreUserRecord, id_number: resolvedIdNumber || null }
+    : coreUserRecord;
+
+  let { error: userErr } = await supabase
+    .from('User')
+    .upsert(extendedUserRecord, { onConflict: 'user_id' });
+  if (userErr && shouldWriteIdNumber && isMissingColumnError(userErr)) {
+    ({ error: userErr } = await supabase
+      .from('User')
+      .upsert(coreUserRecord, { onConflict: 'user_id' }));
+  }
   if (userErr) throw new Error(`"User" upsert failed: ${userErr.message}`);
+
+  if (shouldWriteIdNumber) {
+    UserModel.setCachedIdNumber(authUserId, resolvedIdNumber);
+  }
 
   // 3. Assign role in `user_role` junction table
   const roleId = await UserModel.getRoleIdByName(dbRoleName);
@@ -1352,6 +1398,8 @@ const AuthService = {
       throw err;
     }
 
+    const cleanIdNumber = normalizeIdNumber(input.idNumber ?? input.id_number);
+
     // 1. If already pre-registered in "User" with is_whitelisted = true -> Auto-Verify & Activate!
     if (existingUser && existingUser.is_whitelisted && existingUser.account_status !== 'Inactive') {
       const activated = await provisionVerifiedUser({
@@ -1359,6 +1407,7 @@ const AuthService = {
         email: cleanEmail,
         password: rawPassword,
         name: existingUser.name || cleanName,
+        idNumber: existingUser.idNumber || cleanIdNumber || undefined,
         role: existingUser.role,
         origin: existingUser.origin || input.origin || 'CESS',
         department: existingUser.department || input.department || 'CESS',
@@ -1431,6 +1480,7 @@ const AuthService = {
       email: cleanEmail,
       password: rawPassword,
       name: cleanName,
+      idNumber: cleanIdNumber || undefined,
       role: safePendingRole,
       origin: input.origin === 'IDS' ? 'IDS' : 'CESS',
       department: (input.department || 'General').trim(),
@@ -1504,11 +1554,17 @@ const AuthService = {
     const verifiedDepartment = overrides.department || reg.department;
     const verifiedOrigin = overrides.origin ? (String(overrides.origin).toUpperCase() === 'IDS' ? 'IDS' : 'CESS') : (reg.origin || 'CESS');
 
+    const verifiedIdNumber =
+      overrides.idNumber !== undefined || overrides.id_number !== undefined
+        ? normalizeIdNumber(overrides.idNumber ?? overrides.id_number)
+        : (reg.idNumber || undefined);
+
     const verifiedUser = await provisionVerifiedUser({
       existingUserId: reg.id,
       email: reg.email,
       password: overrides.password,
       name: reg.name,
+      idNumber: verifiedIdNumber,
       role: verifiedRole,
       origin: verifiedOrigin,
       department: verifiedDepartment,
@@ -1644,10 +1700,12 @@ const AuthService = {
       }
 
       const existing = await UserModel.findByEmail(cleanEmail);
+      const entryIdNumber = normalizeIdNumber(item.idNumber ?? item.id_number);
       const saved = await provisionVerifiedUser({
         existingUserId: existing?.id || null,
         email: cleanEmail,
         name: (item.name || existing?.name || '').trim(),
+        idNumber: entryIdNumber || existing?.idNumber || undefined,
         role: candidateRole,
         origin: item.origin === 'IDS' ? 'IDS' : 'CESS',
         department: (item.department || existing?.department || 'CESS').trim(),
@@ -1720,10 +1778,12 @@ const AuthService = {
       throw err;
     }
 
+    const entryIdNumber = normalizeIdNumber(input.idNumber ?? input.id_number);
     const saved = await provisionVerifiedUser({
       existingUserId: existing?.id || null,
       email: cleanEmail,
       name: (input.name || existing?.name || 'University User').trim(),
+      idNumber: entryIdNumber || existing?.idNumber || undefined,
       role: safeRole,
       origin: input.origin === 'IDS' ? 'IDS' : 'CESS',
       department: (input.department || existing?.department || 'CESS').trim(),
@@ -1839,11 +1899,17 @@ const AuthService = {
       throw err;
     }
 
+    const nextIdNumber =
+      input.idNumber !== undefined || input.id_number !== undefined
+        ? normalizeIdNumber(input.idNumber ?? input.id_number)
+        : (before?.idNumber || undefined);
+
     const saved = await provisionVerifiedUser({
       existingUserId: before?.id || null,
       email: cleanEmail,
       password: input.password,
       name: input.name || before?.name || 'University User',
+      idNumber: nextIdNumber,
       role: verifiedRole,
       origin: safeOrigin,
       department: input.department || before?.department || 'CESS',
@@ -1920,11 +1986,17 @@ const AuthService = {
       throw err;
     }
 
+    const nextIdNumber =
+      input.idNumber !== undefined || input.id_number !== undefined
+        ? normalizeIdNumber(input.idNumber ?? input.id_number)
+        : (existing.idNumber || undefined);
+
     const updated = await provisionVerifiedUser({
       existingUserId: existing.id,
       email: targetEmail,
       password: input.password,
       name: nextName,
+      idNumber: nextIdNumber,
       role: nextRole,
       origin: nextOrigin,
       department: nextDepartment,
