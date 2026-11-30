@@ -130,8 +130,49 @@ interface CatalogType {
   origin?: Origin | 'ALL'
   summary: string
   standard_processing_days: number
-  template_url?: string
-  requirements?: { id: string | number; label: string; required: boolean; source?: string; template_url?: string }[]
+  template_url?: string | null
+  template_name?: string | null
+  requirements?: {
+    id: string | number
+    label: string
+    required: boolean
+    source?: string
+    source_office?: string
+    template_url?: string | null
+    form_file_name?: string | null
+    formName?: string | null
+  }[]
+}
+
+function mapCatalogType(type: CatalogType, existing?: DocumentType): DocumentType {
+  const id = String(type.id)
+  const rawDays = Number(type.standard_processing_days) || 3
+  return {
+    ...existing,
+    id,
+    name: type.name,
+    audience: type.audience,
+    summary: type.summary,
+    unit: type.origin === 'ALL' ? undefined : type.origin ?? existing?.unit,
+    templateUrl: type.template_url ?? existing?.templateUrl,
+    templateName: type.template_name ?? existing?.templateName,
+    processingDays: existing?.processingDays ?? [rawDays, Math.max(rawDays, rawDays + 2)],
+    higherApproval: existing?.higherApproval ?? [],
+    requirements: (type.requirements ?? []).map((item) => {
+      const existingReq = existing?.requirements.find((r) => r.id === String(item.id) || r.label === item.label)
+      const rawSource = item.source ?? item.source_office ?? existingReq?.source
+      const cleanSource = rawSource && rawSource !== 'Not specified' ? rawSource : undefined
+      return {
+        id: String(item.id),
+        label: item.label,
+        required: item.required,
+        source: cleanSource,
+        why: existingReq?.why,
+        formUrl: item.template_url ?? existingReq?.formUrl,
+        formName: item.form_file_name ?? item.formName ?? existingReq?.formName,
+      }
+    }),
+  }
 }
 
 async function syncDocumentCatalog() {
@@ -141,14 +182,7 @@ async function syncDocumentCatalog() {
       const id = String(type.id)
       const index = draft.documentTypes.findIndex((item) => item.id === id)
       const existing = draft.documentTypes[index]
-      const mapped: DocumentType = {
-        ...existing, id, name: type.name, audience: type.audience, summary: type.summary,
-        unit: type.origin === 'ALL' ? undefined : type.origin ?? existing?.unit,
-        templateUrl: type.template_url || existing?.templateUrl,
-        processingDays: [type.standard_processing_days, type.standard_processing_days],
-        higherApproval: existing?.higherApproval ?? [],
-        requirements: (type.requirements ?? []).map((item) => ({ ...item, id: String(item.id), formUrl: item.template_url })),
-      }
+      const mapped = mapCatalogType(type, existing)
       if (existing) draft.documentTypes[index] = mapped
       else draft.documentTypes.push(mapped)
     }
@@ -480,28 +514,116 @@ export const api = {
       if (t) t.processingDays = days
     }),
 
+  /** Sync latest document folders/types from backend API (silently falls back to cached store if offline). */
+  refreshDocumentCatalog: async () => {
+    try {
+      await syncDocumentCatalog()
+    } catch {
+      // Offline/local mode — keep using cached browser store
+    }
+  },
+
   /** REQ-REQT-1, REQ-REQT-10, REQ-ROUTE-1: Save document type checklist, template, and CESS/IDS routes. */
-  saveDocumentType: (actor: User, docType: DocumentType) =>
-    mutate((d) => {
-      if (actor.role !== 'secretary') throw new FriendlyError('Only the College Secretary (System Admin) can edit document types.')
-      if (!docType.name.trim()) throw new FriendlyError('Please enter a name for the document type.')
-      if (docType.requirements.length === 0 && !isCustomDocumentType(docType.id))
-        throw new FriendlyError('Please include at least one required form or attachment in the checklist.')
-      const idx = d.documentTypes.findIndex((t) => t.id === docType.id)
-      const cleaned: DocumentType = {
-        ...docType,
-        id: docType.id || engine.nextId(d, 'dt-'),
-        name: docType.name.trim(),
-        summary: docType.summary.trim(),
-        templateName: docType.templateName?.trim() || undefined,
+  saveDocumentType: async (actor: User, docType: DocumentType) => {
+    if (actor.role !== 'secretary') throw new FriendlyError('Only the College Secretary (System Admin) can edit document types.')
+    if (!docType.name.trim()) throw new FriendlyError('Please enter a name for the document type.')
+    if (docType.requirements.length === 0 && !isCustomDocumentType(docType.id))
+      throw new FriendlyError('Please include at least one required form or attachment in the checklist.')
+
+    const normalizedInput: DocumentType = {
+      ...docType,
+      name: docType.name.trim(),
+      summary: docType.summary.trim(),
+      templateName: docType.templateName?.trim() || undefined,
+      requirements: docType.requirements.map((r) => ({
+        ...r,
+        label: r.label.trim(),
+        source: r.source?.trim() || undefined,
+        why: r.why?.trim() || undefined,
+        formName: r.formName?.trim() || undefined,
+      })),
+    }
+
+    // Attempt backend persistence so authorized requesters across sessions see the folder and downloads
+    let syncedFromServer: DocumentType | null = null
+    const isExistingBackendId = /^\d+$/.test(normalizedInput.id)
+    try {
+      if (isExistingBackendId) {
+        const res = await requestJson<{ documentType?: CatalogType }>(
+          `/api/document-types/${encodeURIComponent(normalizedInput.id)}`,
+          {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: normalizedInput.name,
+              origin: normalizedInput.unit || 'CESS',
+              audience: normalizedInput.audience,
+              summary: normalizedInput.summary,
+              standard_processing_days: normalizedInput.processingDays[0] || 3,
+              template_url: normalizedInput.templateUrl || null,
+              template_name: normalizedInput.templateName || null,
+            }),
+          },
+        )
+        if (res?.documentType) {
+          syncedFromServer = {
+            ...normalizedInput,
+            ...mapCatalogType(res.documentType, normalizedInput),
+            requirements: normalizedInput.requirements,
+            cessRoute: normalizedInput.cessRoute,
+            idsRoute: normalizedInput.idsRoute,
+            higherApproval: normalizedInput.higherApproval,
+            processingDays: normalizedInput.processingDays,
+            documentNumberRequired: normalizedInput.documentNumberRequired,
+          }
+        }
+      } else if (!isCustomDocumentType(normalizedInput.id)) {
+        const res = await postJson<{ documentType?: CatalogType }>('/api/document-types', {
+          name: normalizedInput.name,
+          origin: normalizedInput.unit || 'CESS',
+          audience: normalizedInput.audience,
+          summary: normalizedInput.summary,
+          standard_processing_days: normalizedInput.processingDays[0] || 3,
+          template_url: normalizedInput.templateUrl || null,
+          template_name: normalizedInput.templateName || null,
+          requirements: normalizedInput.requirements.map((r) => ({
+            form_name: r.label,
+            is_required: r.required,
+            source_office: r.source || 'Not specified',
+            template_url: r.formUrl || null,
+            form_file_name: r.formName || null,
+          })),
+        })
+        if (res?.documentType) {
+          syncedFromServer = {
+            ...normalizedInput,
+            ...mapCatalogType(res.documentType, normalizedInput),
+            cessRoute: normalizedInput.cessRoute,
+            idsRoute: normalizedInput.idsRoute,
+            higherApproval: normalizedInput.higherApproval,
+            processingDays: normalizedInput.processingDays,
+            documentNumberRequired: normalizedInput.documentNumberRequired,
+          }
+        }
       }
+    } catch {
+      // Offline/local fallback: continue saving to browser store
+    }
+
+    return mutate((d) => {
+      const finalRecord: DocumentType = syncedFromServer ?? {
+        ...normalizedInput,
+        id: normalizedInput.id || engine.nextId(d, 'dt-'),
+      }
+      const idx = d.documentTypes.findIndex((t) => t.id === finalRecord.id || (docType.id && t.id === docType.id))
       if (idx >= 0) {
-        d.documentTypes[idx] = cleaned
+        d.documentTypes[idx] = finalRecord
       } else {
-        d.documentTypes.push(cleaned)
+        d.documentTypes.push(finalRecord)
       }
-      return cleaned
-    }, true),
+      return finalRecord
+    }, true)
+  },
 
   /** REQ-EXT-1: Add, edit, or remove external offices. */
   saveExternalOffice: (actor: User, item: ExternalOfficeItem) =>

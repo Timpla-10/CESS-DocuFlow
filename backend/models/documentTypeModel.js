@@ -1,5 +1,6 @@
 const supabase = require('../config/database');
 const { ROLES } = require('../utils/roles');
+const { loadDocTypeMetadata, saveDocTypeMetadata } = require('../services/folderFileService');
 
 /**
  * Standard description / summary metadata for document types
@@ -14,10 +15,45 @@ const TYPE_DESCRIPTIONS = {
 };
 
 /**
- * In-memory runtime stores for custom audiences and template URLs
+ * Persistent + in-memory metadata store for audiences, template names/URLs, and form file names
  */
+const persistedMeta = loadDocTypeMetadata();
 const TYPE_AUDIENCES = {};
 const TYPE_TEMPLATES = {};
+const TYPE_TEMPLATE_NAMES = {};
+const TYPE_EXPLICIT_TEMPLATE = {};
+const FORM_FILE_NAMES = {};
+
+for (const [id, meta] of Object.entries(persistedMeta.types || {})) {
+  if (meta.audience) TYPE_AUDIENCES[id] = meta.audience;
+  if (meta.summary) TYPE_DESCRIPTIONS[id] = meta.summary;
+  if ('template_url' in meta) {
+    TYPE_TEMPLATES[id] = meta.template_url;
+    TYPE_EXPLICIT_TEMPLATE[id] = true;
+  }
+  if (meta.template_name) TYPE_TEMPLATE_NAMES[id] = meta.template_name;
+}
+for (const [formId, fileName] of Object.entries(persistedMeta.forms || {})) {
+  if (fileName) FORM_FILE_NAMES[formId] = fileName;
+}
+
+function persistTypeMeta(docTypeId, patch) {
+  const key = String(docTypeId);
+  persistedMeta.types[key] = { ...(persistedMeta.types[key] || {}), ...patch };
+  saveDocTypeMetadata(persistedMeta);
+}
+
+function persistFormFileName(formId, fileName) {
+  const key = String(formId);
+  if (fileName) {
+    FORM_FILE_NAMES[key] = fileName;
+    persistedMeta.forms[key] = fileName;
+  } else {
+    delete FORM_FILE_NAMES[key];
+    delete persistedMeta.forms[key];
+  }
+  saveDocTypeMetadata(persistedMeta);
+}
 
 const SLUG_MAP = {
   'inc': 1,
@@ -45,9 +81,11 @@ function getAudienceForType(typeName = '') {
 function normalizeRequirement(f, defaultDocTypeId = null) {
   if (!f) return null;
   const isReq = f.is_required !== undefined ? Boolean(f.is_required) : Boolean(f.required);
+  const fid = f.form_id || f.id || null;
+  const formFileName = f.form_file_name || f.formName || (fid ? FORM_FILE_NAMES[String(fid)] : null) || null;
   return {
-    form_id: f.form_id || f.id || null,
-    id: f.form_id || f.id || null,
+    form_id: fid,
+    id: fid,
     doc_type_id: f.doc_type_id || defaultDocTypeId,
     form_name: f.form_name || f.label || 'Document Attachment',
     label: f.form_name || f.label || 'Document Attachment',
@@ -57,21 +95,28 @@ function normalizeRequirement(f, defaultDocTypeId = null) {
     source: f.source_office || f.source || 'Not specified',
     template_url: f.template_url || f.templateUrl || null,
     templateUrl: f.template_url || f.templateUrl || null,
+    form_file_name: formFileName,
+    formName: formFileName,
   };
 }
 
 function normalizeDocType(raw) {
   if (!raw) return null;
   const docTypeId = raw.doc_type_id;
-  const customAudience = TYPE_AUDIENCES[docTypeId];
+  const key = String(docTypeId);
+  const customAudience = TYPE_AUDIENCES[key] || TYPE_AUDIENCES[docTypeId];
   const audience = raw.audience || customAudience || getAudienceForType(raw.type_name);
-  const summary = raw.summary || raw.description || TYPE_DESCRIPTIONS[docTypeId] || `${raw.type_name} document processing.`;
+  const summary = raw.summary || raw.description || TYPE_DESCRIPTIONS[key] || TYPE_DESCRIPTIONS[docTypeId] || `${raw.type_name} document processing.`;
 
   const dbForms = Array.isArray(raw.required_form) && raw.required_form.length > 0 ? raw.required_form : [];
   const requirements = dbForms.map((f) => normalizeRequirement(f, docTypeId));
 
-  const customTemplate = TYPE_TEMPLATES[docTypeId];
-  const primaryTemplate = customTemplate || raw.template_url || (requirements.find((r) => r.template_url)?.template_url) || null;
+  const hasExplicitTemplate = Boolean(TYPE_EXPLICIT_TEMPLATE[key] || TYPE_EXPLICIT_TEMPLATE[docTypeId]);
+  const customTemplate = TYPE_TEMPLATES[key] !== undefined ? TYPE_TEMPLATES[key] : TYPE_TEMPLATES[docTypeId];
+  const primaryTemplate = hasExplicitTemplate
+    ? (customTemplate || null)
+    : (customTemplate || raw.template_url || (requirements.find((r) => r.template_url)?.template_url) || null);
+  const templateName = raw.template_name || TYPE_TEMPLATE_NAMES[key] || TYPE_TEMPLATE_NAMES[docTypeId] || null;
 
   return {
     id: docTypeId,
@@ -86,6 +131,8 @@ function normalizeDocType(raw) {
     description: summary,
     template_url: primaryTemplate,
     templateUrl: primaryTemplate,
+    template_name: templateName,
+    templateName,
     is_active: raw.is_active ?? true,
     requirements,
     required_forms: requirements,
@@ -292,6 +339,10 @@ const DocumentTypeModel = {
       .single();
 
     if (error) throw error;
+    const formFileName = payload.form_file_name || payload.formName || null;
+    if (formFileName && data?.form_id) {
+      persistFormFileName(data.form_id, formFileName);
+    }
     return normalizeRequirement(data, numericId);
   },
 
@@ -329,6 +380,9 @@ const DocumentTypeModel = {
 
     if (error) throw error;
     if (!data) return null;
+    if (payload.form_file_name !== undefined || payload.formName !== undefined) {
+      persistFormFileName(numericFormId, payload.form_file_name || payload.formName || null);
+    }
     return normalizeRequirement(data, data.doc_type_id);
   },
 
@@ -378,15 +432,30 @@ const DocumentTypeModel = {
 
     if (error) throw error;
     const newId = data.doc_type_id;
+    const metaPatch = {};
 
     if (payload.audience) {
-      TYPE_AUDIENCES[newId] = payload.audience;
+      TYPE_AUDIENCES[String(newId)] = payload.audience;
+      metaPatch.audience = payload.audience;
     }
     if (payload.description || payload.summary) {
-      TYPE_DESCRIPTIONS[newId] = payload.description || payload.summary;
+      const desc = payload.description || payload.summary;
+      TYPE_DESCRIPTIONS[String(newId)] = desc;
+      metaPatch.summary = desc;
     }
-    if (payload.template_url || payload.templateUrl) {
-      TYPE_TEMPLATES[newId] = payload.template_url || payload.templateUrl;
+    if ('template_url' in payload || 'templateUrl' in payload) {
+      const tUrl = payload.template_url || payload.templateUrl || null;
+      TYPE_TEMPLATES[String(newId)] = tUrl;
+      TYPE_EXPLICIT_TEMPLATE[String(newId)] = true;
+      metaPatch.template_url = tUrl;
+    }
+    if (payload.template_name || payload.templateName) {
+      const tName = payload.template_name || payload.templateName;
+      TYPE_TEMPLATE_NAMES[String(newId)] = tName;
+      metaPatch.template_name = tName;
+    }
+    if (Object.keys(metaPatch).length > 0) {
+      persistTypeMeta(newId, metaPatch);
     }
 
     const rawReqs = payload.requirements || payload.required_forms || [];
@@ -397,7 +466,8 @@ const DocumentTypeModel = {
             form_name: r.form_name || r.label,
             is_required: r.is_required !== undefined ? Boolean(r.is_required) : Boolean(r.required ?? true),
             source_office: r.source_office || r.source || 'Not specified',
-            template_url: r.template_url || r.templateUrl || null,
+            template_url: r.template_url || r.templateUrl || r.formUrl || null,
+            form_file_name: r.form_file_name || r.formName || null,
           });
         }
       }
@@ -438,14 +508,29 @@ const DocumentTypeModel = {
       if (error) throw error;
     }
 
+    const metaPatch = {};
     if (payload.audience !== undefined) {
-      TYPE_AUDIENCES[numericId] = payload.audience;
+      TYPE_AUDIENCES[String(numericId)] = payload.audience;
+      metaPatch.audience = payload.audience;
     }
     if (payload.description !== undefined || payload.summary !== undefined) {
-      TYPE_DESCRIPTIONS[numericId] = payload.description || payload.summary;
+      const desc = payload.description || payload.summary;
+      TYPE_DESCRIPTIONS[String(numericId)] = desc;
+      metaPatch.summary = desc;
     }
     if (payload.template_url !== undefined || payload.templateUrl !== undefined) {
-      TYPE_TEMPLATES[numericId] = payload.template_url || payload.templateUrl;
+      const tUrl = payload.template_url || payload.templateUrl || null;
+      TYPE_TEMPLATES[String(numericId)] = tUrl;
+      TYPE_EXPLICIT_TEMPLATE[String(numericId)] = true;
+      metaPatch.template_url = tUrl;
+    }
+    if (payload.template_name !== undefined || payload.templateName !== undefined) {
+      const tName = payload.template_name || payload.templateName || null;
+      TYPE_TEMPLATE_NAMES[String(numericId)] = tName;
+      metaPatch.template_name = tName;
+    }
+    if (Object.keys(metaPatch).length > 0) {
+      persistTypeMeta(numericId, metaPatch);
     }
 
     return await this.findById(numericId);
@@ -480,16 +565,23 @@ const DocumentTypeModel = {
   /**
    * PB-44 / REQ-REQT-9,10: Secretary / Admin replaces document blank template
    */
-  async replaceTemplate(docTypeIdOrSlug, templateUrl, formId = null) {
+  async replaceTemplate(docTypeIdOrSlug, templateUrl, formId = null, templateName = null) {
     const numericId = await this.resolveNumericId(docTypeIdOrSlug);
     if (!numericId) {
       throw new Error('Document type not found.');
     }
 
-    TYPE_TEMPLATES[numericId] = templateUrl;
+    TYPE_TEMPLATES[String(numericId)] = templateUrl;
+    TYPE_EXPLICIT_TEMPLATE[String(numericId)] = true;
+    const patch = { template_url: templateUrl };
+    if (templateName) {
+      TYPE_TEMPLATE_NAMES[String(numericId)] = templateName;
+      patch.template_name = templateName;
+    }
+    persistTypeMeta(numericId, patch);
 
     if (formId) {
-      await this.updateRequirement(formId, { template_url: templateUrl });
+      await this.updateRequirement(formId, { template_url: templateUrl, form_file_name: templateName || undefined });
     } else {
       const forms = await this.getRequirementsByDocTypeId(numericId);
       if (forms && forms.length > 0) {

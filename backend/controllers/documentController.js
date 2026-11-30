@@ -1,6 +1,8 @@
 const AccessControlService = require('../services/accessControlService');
 const DocumentTypeModel = require('../models/documentTypeModel');
 const DocumentModel = require('../models/documentModel');
+const { saveFolderFile, getFolderFile } = require('../services/folderFileService');
+const { ROLES } = require('../utils/roles');
 
 const DocumentController = {
   /**
@@ -79,16 +81,93 @@ const DocumentController = {
   },
 
   /**
+   * POST /api/document-types/files or POST /api/documents/types/files
+   * Upload a document template (.doc/.docx) or required form attachment (.pdf/.doc/.docx)
+   */
+  async uploadDocumentTypeFile(req, res, next) {
+    try {
+      const { fileName, contentBase64, kind } = req.body || {};
+      const saved = saveFolderFile({
+        fileName,
+        contentBase64,
+        kind: kind === 'template' ? 'template' : 'requirement',
+        uploadedBy: req.user?.id || null,
+      });
+      res.status(201).json(saved);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * GET /api/document-types/files/:fileId/download
+   * Authenticated & role-checked download for document folder templates and required form attachments
+   */
+  async downloadDocumentTypeFile(req, res, next) {
+    try {
+      const record = getFolderFile(req.params.fileId);
+      if (!record) {
+        return res.status(404).json({ error: 'Requested attachment was not found.' });
+      }
+
+      const fileUrl = `/api/document-types/files/${record.meta.fileId}/download`;
+
+      // Enforce audience/origin access for student and faculty requesters
+      if (req.user.role === ROLES.STUDENT || req.user.role === ROLES.FACULTY) {
+        try {
+          const allTypes = await DocumentTypeModel.findAll({ includeInactive: true });
+          const owningType = allTypes.find(
+            (t) =>
+              t.template_url === fileUrl ||
+              (t.requirements || []).some((r) => r.template_url === fileUrl),
+          );
+          if (owningType) {
+            const expectedAudience = req.user.role === ROLES.STUDENT ? 'student' : 'faculty';
+            if (owningType.audience && owningType.audience !== expectedAudience) {
+              return res.status(403).json({
+                error: 'Forbidden: You do not have permission to download attachments for this document audience.',
+              });
+            }
+            if (
+              req.user.origin &&
+              owningType.origin &&
+              owningType.origin !== 'ALL' &&
+              req.user.origin !== 'ALL' &&
+              owningType.origin !== req.user.origin
+            ) {
+              return res.status(403).json({
+                error: 'Forbidden: This attachment belongs to a different academic unit.',
+              });
+            }
+          }
+        } catch {
+          // If metadata lookup fails, fall back to authenticated user check
+        }
+      }
+
+      res.setHeader('Content-Type', record.meta.mimeType);
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${record.meta.fileName.replace(/"/g, '')}"`,
+      );
+      return res.sendFile(record.filePath);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
    * PUT /api/documents/types/:id/template or PUT /api/document-types/:id/template
    * PB-44 / REQ-REQT-10: Admin replaces downloadable form template
    */
   async replaceDocumentTypeTemplate(req, res, next) {
     try {
       const templateUrl = req.body.template_url || req.body.templateUrl;
+      const templateName = req.body.template_name || req.body.templateName || null;
       if (!templateUrl) {
         return res.status(400).json({ error: 'template_url is required.' });
       }
-      const updated = await DocumentTypeModel.replaceTemplate(req.params.id, templateUrl, req.body.formId);
+      const updated = await DocumentTypeModel.replaceTemplate(req.params.id, templateUrl, req.body.formId, templateName);
       res.json({
         message: 'Document template updated successfully.',
         documentType: updated,

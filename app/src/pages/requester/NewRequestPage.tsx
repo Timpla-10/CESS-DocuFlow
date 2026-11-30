@@ -14,6 +14,7 @@ import {
   FileCheck2,
   FileText,
   Info,
+  MapPin,
   Paperclip,
   Route,
   Send,
@@ -65,6 +66,10 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
     user.origin ??
     (user.role === 'ids_principal' || user.department.includes('Integrated Developmental School') ? 'IDS' : 'CESS')
   const types = useMemo(() => db.documentTypes.filter((t) => t.audience === userAudience && availableInUnit(t, derivedOrigin)), [db.documentTypes, userAudience, derivedOrigin])
+
+  useEffect(() => {
+    void api.refreshDocumentCatalog()
+  }, [])
 
   // Automatic timestamp preview per acceptance criteria
   const [submissionTimePreview, setSubmissionTimePreview] = useState<string>(() => new Date().toISOString())
@@ -408,10 +413,31 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
               </Field>
             )}
             {selectedType && (selectedType.templateUrl || selectedType.unit) && (
-              <div className="flex items-center gap-2">
-                <Button type="button" variant="secondary" size="sm" icon={Download}
-                  onClick={() => handleDownloadTemplate(selectedType)}>Download Form Template</Button>
-                <InfoTooltip content={`${selectedType.templateName || selectedType.name}. Standard processing time is ${selectedType.processingDays.join('–')} working days. Request origin is ${derivedOrigin}.`} />
+              <div className="rounded-xl border border-brand-200/80 bg-brand-50/60 p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-bold text-brand-950">{selectedType.name}</span>
+                      <Badge tone={(selectedType.unit ?? derivedOrigin) === 'IDS' ? 'warning' : 'brand'} dot={false}>
+                        {selectedType.unit ?? derivedOrigin}
+                      </Badge>
+                    </div>
+                    <p className="mt-1 text-xs text-ink-600">
+                      {selectedType.templateName
+                        ? `Template: ${selectedType.templateName}`
+                        : `Standard processing time: ${selectedType.processingDays.join('–')} working days`}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    icon={Download}
+                    onClick={() => handleDownloadTemplate(selectedType)}
+                  >
+                    Download Template
+                  </Button>
+                </div>
               </div>
             )}
             {selectedType && numberField}
@@ -425,25 +451,58 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
           {!!selectedType?.requirements.length && (
             <Card className="space-y-4 p-5 sm:p-6">
               <div className="flex items-center gap-2">
-                <h2 className="font-bold text-ink-950">Form attachments</h2>
-                <InfoTooltip content="Attach a PDF, JPG, or PNG up to 20 MB for each form." />
+                <h2 className="font-bold text-ink-950">Required Forms &amp; Attachments</h2>
+                <InfoTooltip content="Download any provided forms below, prepare your files, and attach a PDF, JPG, or PNG up to 20 MB for each required form." />
               </div>
               {selectedType.requirements.map((req) => {
                 const attachment = attachedFiles.find((file) => file.requirementId === req.id)
-                const hint = [req.why, req.source && `Available from ${req.source}.`].filter(Boolean).join(' ')
                 return (
-                  <div key={req.id} className="space-y-1">
-                    {(req.formUrl || selectedType.unit) && <Button type="button" variant="secondary" size="sm" icon={Download}
-                      onClick={() => downloadFolderForm(selectedType, derivedOrigin, req).catch(() => toast.error('Form download failed'))}>Download {req.label} (.docx)</Button>}
-                    <Field label={req.label} required={req.required} optional={!req.required} hint={hint}
-                      error={fileErrors[req.id] || (errors.attachments && req.required && !attachment ? 'Please attach this form.' : undefined)}>
+                  <div key={req.id} className="space-y-2.5 rounded-xl border border-ink-200 bg-ink-50/30 p-3.5">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-ink-950">{req.label}</span>
+                          <Badge tone={req.required ? 'brand' : 'neutral'} dot={false}>
+                            {req.required ? 'Required' : 'Optional'}
+                          </Badge>
+                        </div>
+                        {req.why && <p className="text-xs text-ink-600">{req.why}</p>}
+                        {req.source && (
+                          <p className="flex items-start gap-1.5 text-xs font-medium text-brand-800">
+                            <MapPin className="mt-0.5 size-3.5 shrink-0 text-brand-700" aria-hidden />
+                            <span>Where to get it: {req.source}</span>
+                          </p>
+                        )}
+                      </div>
+                      {req.formUrl && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          icon={Download}
+                          onClick={() =>
+                            downloadStoredFile(req.formUrl, req.formName || req.label).catch(() =>
+                              toast.error('Form download failed', 'Could not download the attached form file.'),
+                            )
+                          }
+                        >
+                          {req.formName ? `Download (${req.formName})` : `Download ${req.label}`}
+                        </Button>
+                      )}
+                    </div>
+                    <Field
+                      label={`Upload completed ${req.label}`}
+                      required={req.required}
+                      optional={!req.required}
+                      error={fileErrors[req.id] || (errors.attachments && req.required && !attachment ? 'Please attach this form.' : undefined)}
+                    >
                       <Input type="file" accept=".pdf,.jpg,.jpeg,.png" data-missing-required={req.required && !attachment ? '' : undefined}
                         onChange={(e) => handleFileChosen(e, req)} />
                     </Field>
                     {attachment && (
                       <div className="flex items-center gap-2 text-xs">
-                        <span className="break-all">{attachment.name}</span>
-                        <button type="button" className="text-brand-700 hover:underline" onClick={() => setAttachedFiles((files) => files.filter((file) => file.requirementId !== req.id))}>Remove</button>
+                        <span className="break-all font-medium text-success-800">{attachment.name}</span>
+                        <button type="button" className="font-semibold text-brand-700 hover:underline" onClick={() => setAttachedFiles((files) => files.filter((file) => file.requirementId !== req.id))}>Remove</button>
                       </div>
                     )}
                   </div>
@@ -590,7 +649,12 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
               <div className="rounded-xl bg-brand-50/70 p-4 ring-1 ring-inset ring-brand-100">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold text-brand-900">{selectedType.name}</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-bold text-brand-900">{selectedType.name}</p>
+                      <Badge tone={(selectedType.unit ?? derivedOrigin) === 'IDS' ? 'warning' : 'brand'} dot={false}>
+                        {selectedType.unit ?? derivedOrigin}
+                      </Badge>
+                    </div>
                     <p className="mt-1 text-sm text-ink-600">{selectedType.summary}</p>
                     <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium text-brand-700">
                       <span className="inline-flex items-center gap-1.5">
@@ -598,7 +662,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                         Standard processing time: {selectedType.processingDays[0]} to {selectedType.processingDays[1]} working days
                       </span>
                       <span className="text-ink-500">·</span>
-                      <span>Derived Origin: {derivedOrigin}</span>
+                      <span>Document Unit: {selectedType.unit ?? derivedOrigin}</span>
                     </div>
                   </div>
 
@@ -897,10 +961,8 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0 max-w-xl">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <p className="text-sm font-bold text-ink-900">{req.label}</p>
-                          {(req.formUrl || selectedType.unit) && <Button type="button" variant="secondary" size="sm" icon={Download}
-                            onClick={() => downloadFolderForm(selectedType, derivedOrigin, req).catch(() => toast.error('Form download failed'))}>Download form (.docx)</Button>}
                           <Badge tone={req.required ? 'brand' : 'neutral'} dot={false}>
                             {req.required ? 'Required' : 'Optional'}
                           </Badge>
@@ -912,10 +974,27 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                         </div>
                         {req.why && <p className="mt-1 text-xs text-ink-600">{req.why}</p>}
                         {req.source && (
-                          <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-brand-700">
-                            <Info className="size-3.5 shrink-0" aria-hidden />
-                            Where to get it: {req.source}
+                          <p className="mt-1 flex items-start gap-1.5 text-xs font-medium text-brand-700">
+                            <MapPin className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                            <span>Where to get it: {req.source}</span>
                           </p>
+                        )}
+                        {req.formUrl && (
+                          <div className="mt-2">
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              icon={Download}
+                              onClick={() =>
+                                downloadStoredFile(req.formUrl, req.formName || req.label).catch(() =>
+                                  toast.error('Form download failed', 'Could not download the attached form file.'),
+                                )
+                              }
+                            >
+                              {req.formName ? `Download (${req.formName})` : 'Download Attached Form'}
+                            </Button>
+                          </div>
                         )}
                       </div>
 

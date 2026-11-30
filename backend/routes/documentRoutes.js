@@ -9,6 +9,8 @@ router.use(verifyUser);
 // PB-10 & PB-44: Browse and manage document types (Role-filtered / Admin-managed)
 router.get('/types', DocumentController.listDocumentTypes);
 router.post('/types', requireAction('manage_requirements'), DocumentController.createDocumentType);
+router.post('/types/files', requireAction('manage_requirements'), DocumentController.uploadDocumentTypeFile);
+router.get('/types/files/:fileId/download', DocumentController.downloadDocumentTypeFile);
 router.get('/types/:id', DocumentController.getDocumentType);
 router.put('/types/:id', requireAction('manage_requirements'), DocumentController.updateDocumentType);
 router.delete('/types/:id', requireAction('manage_requirements'), DocumentController.deleteDocumentType);

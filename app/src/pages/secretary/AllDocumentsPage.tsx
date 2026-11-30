@@ -1,4 +1,4 @@
-import { downloadStoredFile, saveUploadedFile } from '../../lib/storedFiles'
+import { downloadStoredFile, uploadDocumentTypeFile } from '../../lib/storedFiles'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -7,18 +7,20 @@ import {
   Download,
   Edit3,
   FilePlus2,
+  FileText,
   Files,
   Folder,
   FolderOpen,
   FolderPlus,
   GraduationCap,
   Info,
+  MapPin,
   School,
   Trash2,
   UploadCloud,
   Users,
 } from 'lucide-react'
-import { useState, useRef, type ChangeEvent, type FormEvent } from 'react'
+import { useEffect, useState, useRef, type ChangeEvent, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
@@ -48,7 +50,7 @@ import { api, useDb } from '../../data/store'
 import type { DocumentFolder, DocumentType, FolderCategory } from '../../data/types'
 import { formatDate } from '../../lib/time'
 
-import { downloadFolderForm, isWordForm } from '../../lib/folderForms'
+import { downloadFolderForm } from '../../lib/folderForms'
 import { CreateDocumentFolderDialog } from './CreateDocumentFolderDialog'
 
 const FOLDER_CATEGORY_LABELS: Record<FolderCategory, { label: string; tone: 'brand' | 'success' | 'warning' | 'neutral' | 'danger' }> = {
@@ -63,6 +65,10 @@ export function AllDocumentsPage() {
   const user = useUser()
   const db = useDb()
   const toast = useToast()
+
+  useEffect(() => {
+    void api.refreshDocumentCatalog()
+  }, [])
 
   // Base list of unarchived documents
   const allActiveDocs = visibleDocuments(db, user).filter((d) => !d.archived)
@@ -254,15 +260,16 @@ export function AllDocumentsPage() {
     const file = e.target.files?.[0]
     if (!file) return
     const sizeKb = Math.round(file.size / 1024)
-    if (!/\.docx$/i.test(file.name) || !file.size || sizeKb > MAX_FILE_MB * 1024) {
-      toast.error('Choose a Word document', `Please upload a non-empty .docx file smaller than ${MAX_FILE_MB} MB.`)
+    if (!/\.docx?$/i.test(file.name) || !file.size || sizeKb > MAX_FILE_MB * 1024) {
+      toast.error('Choose a Word document', `Please upload a non-empty .doc or .docx file smaller than ${MAX_FILE_MB} MB.`)
       return
     }
     try {
+      const uploaded = await uploadDocumentTypeFile(file, 'template')
       await api.saveDocumentType(user, {
         ...docType,
-        templateName: file.name,
-        templateUrl: await saveUploadedFile(file),
+        templateName: uploaded.fileName,
+        templateUrl: uploaded.fileUrl,
       })
       toast.success(
         'Template Updated',
@@ -696,31 +703,87 @@ export function AllDocumentsPage() {
                 {selectedFolderType.summary}
               </p>
 
-              <div className="mt-4 space-y-2">
-                <h3 className="text-sm font-semibold">Required forms</h3>
-                {selectedFolderType.requirements.filter((item) => item.required).map((item) => (
-                  <div key={item.id} className="flex flex-wrap gap-2">
-                    <Button type="button" size="sm" variant="secondary" icon={Download}
-                      onClick={() => downloadFolderForm(selectedFolderType, unitTab, item).catch(() => toast.error('Form download failed'))}>
-                      {item.label} (.docx)
-                    </Button>
-                    {item.formUrl && !isWordForm(item.formName ?? item.formUrl) && <Button type="button" size="sm" variant="ghost" icon={Download}
-                      onClick={() => downloadStoredFile(item.formUrl, item.formName).catch(() => toast.error('Form download failed'))}>Download original {item.label}</Button>}
+              <div className="mt-4 space-y-2.5">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-ink-600">Required Forms</h3>
+                {selectedFolderType.requirements.filter((item) => item.required).length > 0 ? (
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    {selectedFolderType.requirements.filter((item) => item.required).map((item, idx) => (
+                      <div
+                        key={item.id}
+                        className="flex flex-col justify-between gap-2 rounded-xl border border-ink-200/80 bg-white p-3.5 shadow-2xs"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="text-sm font-bold text-ink-950">
+                              {idx + 1}. {item.label}
+                            </p>
+                            <Badge tone="brand" dot={false}>Required</Badge>
+                          </div>
+                          {item.source && (
+                            <p className="flex items-start gap-1.5 text-xs text-ink-600">
+                              <MapPin className="mt-0.5 size-3.5 shrink-0 text-brand-700" aria-hidden />
+                              <span>
+                                <strong className="font-semibold text-ink-800">Where to get it:</strong> {item.source}
+                              </span>
+                            </p>
+                          )}
+                        </div>
+                        <div className="pt-1">
+                          {item.formUrl ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              icon={Download}
+                              onClick={() =>
+                                downloadStoredFile(item.formUrl, item.formName || item.label).catch(() =>
+                                  toast.error('Form download failed', 'Could not download the attached form file.'),
+                                )
+                              }
+                            >
+                              {item.formName || `Download ${item.label}`}
+                            </Button>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 text-xs text-ink-500">
+                              <FileText className="size-3.5 text-ink-400" aria-hidden />
+                              No file attached
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                ))}
-                {!selectedFolderType.requirements.some((item) => item.required) && <p className="text-sm text-ink-600">No required forms.</p>}
+                ) : (
+                  <p className="text-sm text-ink-600">No required forms configured.</p>
+                )}
               </div>
 
               <div className="mt-5 flex flex-wrap items-center gap-2.5 border-t border-brand-100/60 pt-4">
-                <Button
-                  variant="secondary"
-                  icon={Download}
-                  onClick={() => downloadFolderForm(selectedFolderType, unitTab).catch(() => toast.error('Template download failed'))}
-                >
-                  Download template (.docx)
-                </Button>
-                {selectedFolderType.templateUrl && !isWordForm(selectedFolderType.templateName ?? selectedFolderType.templateUrl) && (
-                  <Button variant="secondary" icon={Download} onClick={() => downloadStoredFile(selectedFolderType.templateUrl, selectedFolderType.templateName).catch(() => toast.error('Template download failed'))}>Download original template</Button>
+                {selectedFolderType.templateUrl ? (
+                  <Button
+                    variant="secondary"
+                    icon={Download}
+                    onClick={() =>
+                      downloadStoredFile(
+                        selectedFolderType.templateUrl,
+                        selectedFolderType.templateName || `${selectedFolderType.name}.docx`,
+                      ).catch(() => toast.error('Template download failed'))
+                    }
+                  >
+                    Download Template{selectedFolderType.templateName ? ` (${selectedFolderType.templateName})` : ''}
+                  </Button>
+                ) : (
+                  <Button
+                    variant="secondary"
+                    icon={Download}
+                    onClick={() =>
+                      downloadFolderForm(selectedFolderType, unitTab).catch(() =>
+                        toast.error('Template download failed'),
+                      )
+                    }
+                  >
+                    Download Blank Template (.docx)
+                  </Button>
                 )}
                 <Button
                   variant="secondary"
@@ -733,7 +796,7 @@ export function AllDocumentsPage() {
                   type="file"
                   ref={templateInputRef}
                   className="hidden"
-                  accept=".docx"
+                  accept=".doc,.docx"
                   onChange={(e) => handleUploadTemplate(e, selectedFolderType)}
                 />
               </div>
@@ -1416,7 +1479,9 @@ export function AllDocumentsPage() {
         </div>
       </Dialog>
 
-      {isCreateDocFolderOpen && <CreateDocumentFolderDialog onClose={() => setIsCreateDocFolderOpen(false)}
+      {isCreateDocFolderOpen && <CreateDocumentFolderDialog
+        defaultUnit={unitTab}
+        onClose={() => setIsCreateDocFolderOpen(false)}
         onCreated={(type, unit) => {
           setUnitTab(unit)
           setViewMode('folders')

@@ -13,15 +13,15 @@ function paragraph(text: string, style = 'Normal') {
 }
 
 export function isWordForm(nameOrUrl: string) {
-  return /\.docx(?:$|[?#])/i.test(nameOrUrl)
+  return /\.docx?(?:$|[?#])/i.test(nameOrUrl)
 }
 
 export async function downloadFolderForm(type: DocumentType, unit: Origin, requirement?: Requirement) {
-  if (requirement?.formUrl && isWordForm(requirement.formName ?? requirement.formUrl)) {
+  if (requirement?.formUrl) {
     return downloadStoredFile(requirement.formUrl, requirement.formName || `${requirement.label}.docx`)
   }
-  if (!requirement && type.templateUrl && isWordForm(type.templateName ?? type.templateUrl)) {
-    return downloadStoredFile(type.templateUrl, type.templateName)
+  if (!requirement && type.templateUrl) {
+    return downloadStoredFile(type.templateUrl, type.templateName || `${type.name}.docx`)
   }
   const audience = type.audience === 'faculty' ? 'Faculty' : 'Student'
   const fields = [
