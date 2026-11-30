@@ -1,3 +1,4 @@
+import { saveUploadedFile } from '../../lib/storedFiles'
 import {
   Bell,
   Building2,
@@ -13,7 +14,6 @@ import {
   RotateCcw,
   Save,
   Settings2,
-  ShieldAlert,
   Trash2,
   UploadCloud,
   Users,
@@ -28,6 +28,7 @@ import { useToast } from '../../components/Toast'
 import { Badge, Button, Card, CardHeader, PageHeader, cn } from '../../components/ui'
 import { OFFICE_LABEL, SHORT_OFFICE_LABEL } from '../../content/language'
 import { api, useDb } from '../../data/store'
+import { documentTypeUnit } from '../../data/documentTypeUnit'
 import type { DocumentType, ExternalOfficeItem, OfficeId, Requirement } from '../../data/types'
 
 const REVIEW_OFFICE_CHOICES: OfficeId[] = ['chairperson', 'ids_principal', 'dean', 'ovcaa', 'vcaf', 'chancellor']
@@ -64,9 +65,6 @@ export function SettingsPage() {
   const [deleteExtTarget, setDeleteExtTarget] = useState<ExternalOfficeItem | null>(null)
   const [deleteExtBusy, setDeleteExtBusy] = useState(false)
 
-  const [isResetDemoModalOpen, setIsResetDemoModalOpen] = useState(false)
-  const [resetDemoBusy, setResetDemoBusy] = useState(false)
-
 
 
   // --- Handlers ---
@@ -97,6 +95,7 @@ export function SettingsPage() {
   const openEditDocType = (t: DocumentType) => {
     setDtDraft({
       ...structuredClone(t),
+      unit: documentTypeUnit(t),
       cessRoute: t.cessRoute && t.cessRoute.length > 0 ? [...t.cessRoute] : ['chairperson', 'dean'],
       idsRoute: t.idsRoute && t.idsRoute.length > 0 ? [...t.idsRoute] : ['chairperson', 'ids_principal', 'dean'],
     })
@@ -119,11 +118,20 @@ export function SettingsPage() {
     setIsDocTypeModalOpen(true)
   }
 
-  const handleTemplateUpload = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
+  const handleTemplateUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const input = e.currentTarget
+    const file = input.files?.[0]
     if (!file || !dtDraft) return
-    setDtDraft({ ...dtDraft, templateName: file.name })
-    e.target.value = ''
+    setDtBusy(true)
+    try {
+      const templateUrl = await saveUploadedFile(file)
+      setDtDraft((draft) => draft ? { ...draft, templateName: file.name, templateUrl } : draft)
+    } catch {
+      toast.error('Upload failed', 'The template could not be saved.')
+    } finally {
+      setDtBusy(false)
+      input.value = ''
+    }
   }
 
   const handleSaveDocType = async (e: FormEvent) => {
@@ -147,7 +155,7 @@ export function SettingsPage() {
       setEditingTypeDays((prev) => ({ ...prev, [saved.id]: [...saved.processingDays] }))
       toast.success(
         'Document Type Saved',
-        `Updated checklist, template, and routing rules for ${saved.name}.`,
+        `Updated request requirements and routing rules for ${saved.name}.`,
       )
       setIsDocTypeModalOpen(false)
     } catch (err: unknown) {
@@ -224,24 +232,6 @@ export function SettingsPage() {
     }
   }
 
-  const handleOpenResetDemo = () => {
-    setIsResetDemoModalOpen(true)
-  }
-
-  const handleConfirmResetDemo = async () => {
-    setResetDemoBusy(true)
-    try {
-      await api.resetDemo()
-      toast.info('Demo Reset', 'All sample documents, accounts, and notices have been restored to initial state.')
-      setIsResetDemoModalOpen(false)
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Unable to reset demo.'
-      toast.error('Reset Failed', msg)
-    } finally {
-      setResetDemoBusy(false)
-    }
-  }
-
   return (
     <div className="space-y-8">
       <PageHeader
@@ -291,13 +281,13 @@ export function SettingsPage() {
                       <p className="font-semibold text-ink-900">{t.name}</p>
                       <p className="mt-1 flex items-center gap-1.5 text-xs text-ink-500">
                         <FileText className="size-3.5 text-brand-600" />
-                        {t.templateName || 'Default template'}
+                        {t.templateName || 'No template uploaded'}
                       </p>
                     </td>
                     <td className="px-5 py-4 capitalize text-ink-600 font-medium">{t.audience}</td>
                     <td className="max-w-[340px] px-5 py-4 text-xs text-ink-600">
                       <div className="space-y-2">
-                        {/* Summary Badges for Checklist */}
+                        {/* Summary Badges for Checklist & Document Number Requirement */}
                         <div
                           className="flex flex-wrap items-center gap-1.5"
                           title={`Checklist Requirements (${t.requirements.length}):\n• ${allReqsSummary}`}
@@ -311,6 +301,16 @@ export function SettingsPage() {
                               {optCount} Optional
                             </span>
                           )}
+                          <span
+                            className={cn(
+                              'inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] font-semibold',
+                              t.documentNumberRequired
+                                ? 'bg-warning-50 text-warning-800 ring-1 ring-inset ring-warning-200/80'
+                                : 'bg-ink-100/70 text-ink-600',
+                            )}
+                          >
+                            {t.documentNumberRequired ? 'Doc # Required' : 'Doc # Optional'}
+                          </span>
                           <span className="text-2xs text-ink-400 cursor-help" title={`Checklist Requirements (${t.requirements.length}):\n• ${allReqsSummary}`}>
                             ({t.requirements.length} file{t.requirements.length === 1 ? '' : 's'})
                           </span>
@@ -539,25 +539,6 @@ export function SettingsPage() {
         </div>
       </Card>
 
-      {/* 5. Prototype Demo Reset */}
-      <Card className="border-danger-200 bg-danger-50/20">
-        <CardHeader
-          icon={ShieldAlert}
-          title="Prototype Reset"
-          description="Reset database back to the initial sample seed."
-        />
-        <div className="p-6">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <p className="max-w-md text-xs text-ink-600">
-              This will reload all fictional users, documents, notification logs, and test workflows.
-            </p>
-            <Button variant="danger-soft" onClick={handleOpenResetDemo} icon={RotateCcw}>
-              Reset Sample Data
-            </Button>
-          </div>
-        </div>
-      </Card>
-
       {/* ========================================================================= */}
       {/* DIALOG 1: Document Type, Checklist, Route & Template Editor               */}
       {/* ========================================================================= */}
@@ -566,7 +547,7 @@ export function SettingsPage() {
         onClose={() => setIsDocTypeModalOpen(false)}
         size="xl"
         title={dtDraft?.id ? `Configure ${dtDraft.name}` : 'Add New Document Type'}
-        description="Edit required forms and attachments, upload or replace the blank template, and configure the CESS and IDS approval routes."
+        description="Configure document numbers, required forms, templates, and CESS and IDS approval routes."
         busy={dtBusy}
         footer={
           <>
@@ -608,6 +589,16 @@ export function SettingsPage() {
                 onChange={(e) => setDtDraft({ ...dtDraft, summary: e.target.value })}
                 placeholder="Explain when a student or faculty member uses this document..."
               />
+            </Field>
+
+            <Field label="Document number requirement">
+              <Select
+                value={dtDraft.documentNumberRequired ? 'required' : 'optional'}
+                onChange={(event) => setDtDraft({ ...dtDraft, documentNumberRequired: event.target.value === 'required' })}
+              >
+                <option value="optional">Optional</option>
+                <option value="required">Required before submission</option>
+              </Select>
             </Field>
 
             {/* Template Upload / Replacement */}
@@ -1046,42 +1037,6 @@ export function SettingsPage() {
             </p>
           </div>
         )}
-      </Dialog>
-
-      {/* ========================================================================= */}
-      {/* DIALOG 3: CONFIRM PROTOTYPE DEMO RESET                                    */}
-      {/* ========================================================================= */}
-      <Dialog
-        open={isResetDemoModalOpen}
-        onClose={() => setIsResetDemoModalOpen(false)}
-        size="md"
-        title="Reset Prototype Data"
-        description="Reset all sample data back to the default institutional initial state?"
-        busy={resetDemoBusy}
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setIsResetDemoModalOpen(false)} disabled={resetDemoBusy}>
-              Cancel
-            </Button>
-            <Button
-              variant="danger"
-              onClick={handleConfirmResetDemo}
-              loading={resetDemoBusy}
-              icon={RotateCcw}
-            >
-              Reset Sample Data
-            </Button>
-          </>
-        }
-      >
-        <div className="space-y-3">
-          <p className="text-xs text-ink-600 leading-relaxed">
-            This will reload all fictional users, documents, notification logs, semester masterlists, and test workflows back to the initial sample seed.
-          </p>
-          <div className="rounded-lg border border-danger-200 bg-danger-50/60 p-3 text-xs text-danger-800">
-            <strong>Warning:</strong> Any new documents, accounts, or custom templates created during this session will be permanently cleared.
-          </div>
-        </div>
       </Dialog>
 
     </div>

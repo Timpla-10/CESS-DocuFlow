@@ -1,3 +1,6 @@
+import { downloadStoredFile, saveUploadedFile } from '../../lib/storedFiles'
+import { downloadFolderForm } from '../../lib/folderForms'
+import { availableInUnit } from '../../data/documentTypeUnit'
 import {
   AlertCircle,
   ArrowLeft,
@@ -6,25 +9,30 @@ import {
   Clock,
   Copy,
   Download,
+  Edit3,
+  Eye,
   FileCheck2,
   FileText,
   Info,
   Paperclip,
   Route,
   Send,
+  ShieldCheck,
   UploadCloud,
   X,
 } from 'lucide-react'
-import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
-import { sessionFiles } from '../../components/documents'
-import { Field, Input, Select, Textarea } from '../../components/form'
+import { DocumentNumberField } from '../../components/DocumentNumberField'
+import { Checkbox, Field, InfoTooltip, Input, Select, Textarea } from '../../components/form'
 import { useToast } from '../../components/Toast'
 import { Badge, Button, ButtonLink, Card, CardHeader, PageHeader } from '../../components/ui'
-import { controlNumber, downloadGeneratedPdf, formatRoleTitle } from '../../content/language'
+import { controlNumber, formatRoleTitle } from '../../content/language'
 import { formatDateTime } from '../../lib/time'
+import { CUSTOM_DOCUMENT_TYPE_LIMIT, customDocumentTypeError, isCustomDocumentType } from '../../data/customDocumentTypes'
+import { documentNumberError } from '../../data/documentNumbers'
 import { ACCEPTED_EXT, MAX_FILE_MB, type NewFile } from '../../data/engine'
 import { api, useDb } from '../../data/store'
 import type { DocRecord, DocumentType, Origin, Requirement } from '../../data/types'
@@ -37,20 +45,26 @@ interface SelectedFileItem {
 }
 
 export function NewRequestPage() {
+  const [searchParams] = useSearchParams()
+  const initialType = searchParams.get('type')
+  return <NewRequestForm key={initialType} initialType={initialType} />
+}
+
+function NewRequestForm({ initialType }: { initialType: string | null }) {
   const user = useUser()
+  const isStudent = user.role === 'student'
   const db = useDb()
   const toast = useToast()
   const navigate = useNavigate()
-  const [searchParams] = useSearchParams()
 
   // Allowed document types for this user's role (REQ-SUB-1)
   const userAudience = user.role === 'student' ? 'student' : 'faculty'
-  const types = db.documentTypes.filter((t) => t.audience === userAudience)
 
   // Origin is strictly derived from account and affiliation (REQ-SUB-6)
   const derivedOrigin: Origin =
     user.origin ??
     (user.role === 'ids_principal' || user.department.includes('Integrated Developmental School') ? 'IDS' : 'CESS')
+  const types = useMemo(() => db.documentTypes.filter((t) => t.audience === userAudience && availableInUnit(t, derivedOrigin)), [db.documentTypes, userAudience, derivedOrigin])
 
   // Automatic timestamp preview per acceptance criteria
   const [submissionTimePreview, setSubmissionTimePreview] = useState<string>(() => new Date().toISOString())
@@ -62,32 +76,53 @@ export function NewRequestPage() {
     return () => clearInterval(timer)
   }, [])
 
-  const initialTypeFromUrl = searchParams.get('type')
-  const defaultTypeId = types.find((t) => t.id === initialTypeFromUrl)?.id ?? types[0]?.id ?? ''
+  const defaultTypeId = types.find((t) => t.id === initialType)?.id ?? types[0]?.id ?? ''
 
   const [selectedTypeId, setSelectedTypeId] = useState<string>(defaultTypeId)
+  const repositoryPath = user.role !== 'student' && user.role !== 'faculty' && selectedTypeId
+    ? `/app/my-documents?folder=${selectedTypeId}`
+    : '/app/my-documents'
   const selectedType: DocumentType | undefined = types.find((t) => t.id === selectedTypeId)
-
-  useEffect(() => {
-    const typeFromUrl = searchParams.get('type')
-    if (typeFromUrl && types.some((t) => t.id === typeFromUrl)) {
-      setSelectedTypeId(typeFromUrl)
-    }
-  }, [searchParams, types])
+  const isCustom = isCustomDocumentType(selectedTypeId)
 
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
+  const [customTypeName, setCustomTypeName] = useState('')
+  const [documentNumber, setDocumentNumber] = useState('')
   const [attachedFiles, setAttachedFiles] = useState<SelectedFileItem[]>([])
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [fileErrors, setFileErrors] = useState<Record<string, string>>({})
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [submissionError, setSubmissionError] = useState('')
   const [submittedDoc, setSubmittedDoc] = useState<DocRecord | null>(null)
   const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false)
+
+  const [submissionStep, setSubmissionStep] = useState<'fill' | 'review'>('fill')
+  const [isCertified, setIsCertified] = useState(false)
+  const [previewFile, setPreviewFile] = useState<{ name: string; url: string } | null>(null)
+  const stepHeading = useRef<HTMLDivElement>(null)
+  const submitAlert = useRef<HTMLParagraphElement>(null)
+
+  const editDetails = () => {
+    setSubmissionStep('fill')
+    setIsCertified(false)
+    setSubmissionError('')
+    requestAnimationFrame(() => stepHeading.current?.querySelector('h1')?.focus())
+  }
+
+  const clearError = (field: string) => {
+    setErrors((previous) => {
+      const next = { ...previous }
+      delete next[field]
+      return next
+    })
+  }
 
   // Handle switching document type
   const handleTypeChange = (newTypeId: string) => {
     setSelectedTypeId(newTypeId)
+    setDocumentNumber('')
     setAttachedFiles([])
     setErrors({})
     setFileErrors({})
@@ -96,23 +131,10 @@ export function NewRequestPage() {
 
   // REQ-REQT-9: Download blank official form template for the chosen document type
   const handleDownloadTemplate = (type: DocumentType) => {
-    const fileName = type.templateName || `${type.name.replace(/\s+/g, '_')}_Template.pdf`
-    downloadGeneratedPdf(fileName, `OFFICIAL FORM TEMPLATE: ${type.name}`, [
-      `Document Service: ${type.name}`,
-      `Eligible Audience: ${type.audience === 'student' ? 'Students' : 'CESS & IDS Faculty'}`,
-      `Standard Processing Time: ${type.processingDays[0]} to ${type.processingDays[1]} working days`,
-      '',
-      'REQUIRED CHECKLIST ITEMS:',
-      ...type.requirements.map(
-        (r, i) => `${i + 1}. [${r.required ? 'REQUIRED' : 'OPTIONAL'}] ${r.label}${r.source ? ` (${r.source})` : ''}`,
-      ),
-      '',
-      'INSTRUCTIONS FOR REQUESTER:',
-      '1. Fill in all required fields on this official college form accurately.',
-      '2. Obtain any preliminary departmental or instructor signatures if applicable.',
-      '3. Save or scan the completed form as PDF, JPG, or PNG (max 20 MB) and upload it in CESS DocuFlow.',
-    ])
-    toast.info('Template Downloaded', `Downloaded ${fileName}. Fill it in and attach it below.`)
+    const download = type.templateUrl ? downloadStoredFile(type.templateUrl, type.templateName) : downloadFolderForm(type, derivedOrigin)
+    download.catch(() =>
+      toast.error('Download unavailable', 'No original template file is available for this request type.'),
+    )
   }
 
   // REQ-SUB-3, REQ-SUB-4: File selection with multiple upload support, 20 MB size limit, inline error messages
@@ -231,7 +253,7 @@ export function NewRequestPage() {
 
   const requiredList = selectedType ? selectedType.requirements.filter((r) => r.required) : []
   const attachedRequiredCount = requiredList.filter((r) => attachedFiles.some((f) => f.requirementId === r.id)).length
-  const allRequiredAttached = requiredList.length > 0 && attachedRequiredCount === requiredList.length
+  const allRequiredAttached = attachedRequiredCount === requiredList.length
 
   const mandatoryMissing = selectedType
     ? selectedType.requirements.filter((r) => r.required && !attachedFiles.some((f) => f.requirementId === r.id))
@@ -239,9 +261,25 @@ export function NewRequestPage() {
 
   const isTitleValid = title.trim().length >= 3
   const isDescriptionValid = description.trim().length > 0
-  const isFormComplete = isTitleValid && isDescriptionValid && allRequiredAttached
+  const customTypeError = isCustom ? customDocumentTypeError(customTypeName) : undefined
+  const numberError = documentNumberError(documentNumber, selectedType?.documentNumberRequired)
+  const isFormComplete = !!selectedType && isTitleValid && isDescriptionValid && !customTypeError && !numberError && allRequiredAttached
+  const numberField = (
+    <DocumentNumberField
+      value={documentNumber}
+      required={selectedType?.documentNumberRequired}
+      disabled={isSubmitting}
+      error={errors.documentNumber}
+      onChange={(value) => {
+        setDocumentNumber(value)
+        if (errors.documentNumber) clearError('documentNumber')
+      }}
+    />
+  )
 
   const missingItemsSummary: string[] = []
+  if (customTypeError) missingItemsSummary.push('Custom document type (required, up to 100 characters)')
+  if (numberError) missingItemsSummary.push('Document number')
   if (!title.trim()) {
     missingItemsSummary.push('Title or Subject (required, min 3 characters)')
   } else if (title.trim().length < 3) {
@@ -254,16 +292,13 @@ export function NewRequestPage() {
     missingItemsSummary.push(`Required form: ${m.label}`)
   })
 
-  const handleSubmit = async (e: FormEvent) => {
+  const handleFormSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     setHasAttemptedSubmit(true)
-    if (!selectedTypeId || !selectedType) {
-      setErrors({ typeId: 'Please select a document type.' })
-      toast.error('Submission Incomplete', 'Please select a document type.')
-      return
-    }
-
     const newErrors: Record<string, string> = {}
+    if (!selectedType) newErrors.typeId = 'Please select a document type.'
+    if (customTypeError) newErrors.customTypeName = customTypeError
+    if (numberError) newErrors.documentNumber = numberError
 
     if (!title.trim()) {
       newErrors.title = 'Please enter a title or subject for this request.'
@@ -277,41 +312,70 @@ export function NewRequestPage() {
 
     // Automatic completeness check before submission reaches the College Secretary (REQ-REQT-3)
     if (mandatoryMissing.length > 0) {
-      newErrors.attachments = `Automatic completeness check failed: ${mandatoryMissing.length} required form(s) missing (${mandatoryMissing.map((m) => m.label).join(', ')}). Incomplete requests cannot advance.`
+      newErrors.attachments = `Please attach the required forms: ${mandatoryMissing.map((m) => m.label).join(', ')}.`
     }
 
     setErrors(newErrors)
     if (Object.keys(newErrors).length > 0) {
-      toast.error(
-        'Submission Incomplete — Cannot Advance',
-        `Missing ${missingItemsSummary.length} required item(s). Please attach all required forms and fill in required fields.`,
-      )
+      const form = e.currentTarget
+      const field = newErrors.attachments && Object.keys(newErrors).length === 1
+        ? 'input[data-missing-required]'
+        : `[name="${Object.keys(newErrors)[0]}"]`
+      requestAnimationFrame(() => form.querySelector<HTMLElement>(field)?.focus())
       return
     }
 
+    if (isStudent) {
+      void handleConfirmedSubmit()
+      return
+    }
+    setSubmissionStep('review')
+    requestAnimationFrame(() => stepHeading.current?.querySelector('h1')?.focus())
+    toast.info('Review Your Request', 'Please verify all request information and check the certification box before confirming submission.')
+  }
+
+  const handleConfirmedSubmit = async () => {
+    if (!selectedType || isSubmitting || submittedDoc) return
+    if (!isCertified) {
+      toast.error('Institutional Certification Required', 'Please check the certification box to confirm your request details before submitting.')
+      return
+    }
+    if (!isTitleValid || !isDescriptionValid || numberError) {
+      const reviewErrors = {
+        ...(numberError && { documentNumber: numberError }),
+        ...(!isTitleValid && { title: 'Enter a title or subject with at least 3 characters.' }),
+        ...(!isDescriptionValid && { description: 'Enter a description or purpose for your request.' }),
+      }
+      setErrors(reviewErrors)
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(`[name="${Object.keys(reviewErrors)[0]}"]`)?.focus())
+      return
+    }
+
+    setSubmissionError('')
     setIsSubmitting(true)
     try {
-      const payloadFiles: NewFile[] = attachedFiles.map((f) => ({
+      const payloadFiles: NewFile[] = await Promise.all(attachedFiles.map(async (f) => ({
         requirementId: f.requirementId,
         name: f.name,
         sizeKb: f.sizeKb,
-      }))
+        fileUrl: f.fileObj ? await saveUploadedFile(f.fileObj) : undefined,
+      })))
 
       const doc = await api.submitRequest(user, {
         typeId: selectedType.id,
         title: title.trim(),
         description: description.trim(),
+        customTypeName: isCustom ? customTypeName : undefined,
+        documentNumber,
         files: payloadFiles,
       })
 
-      // Store local object URLs for preview in session
-      attachedFiles.forEach((f, idx) => {
-        if (f.fileObj && doc.attachments[idx]) {
-          sessionFiles.set(doc.attachments[idx].id, URL.createObjectURL(f.fileObj))
-        }
-      })
-
       setSubmittedDoc(doc)
+      if (isStudent) {
+        toast.success('Request submitted', controlNumber(doc))
+        navigate(`/app/documents/${doc.id}`, { replace: true })
+        return
+      }
       setIsConfirmModalOpen(true)
       toast.success(
         'Request Submitted Successfully',
@@ -319,39 +383,164 @@ export function NewRequestPage() {
       )
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'We could not submit your request. Please try again.'
-      toast.error('Submission Unsuccessful', msg)
+      setSubmissionError(msg)
+      requestAnimationFrame(() => submitAlert.current?.focus())
     } finally {
       setIsSubmitting(false)
     }
   }
 
+  if (isStudent) {
+    return (
+      <div className="mx-auto max-w-3xl space-y-6">
+        <PageHeader title="Submit Document Request" eyebrow="Student Workspace" />
+        <form onSubmit={handleFormSubmit} noValidate className="space-y-5">
+          <Card className="space-y-5 p-5 sm:p-6">
+            <Field label="Document type" required error={errors.typeId} hint={selectedType?.summary}>
+              <Select name="typeId" value={selectedTypeId} onChange={(e) => handleTypeChange(e.target.value)}>
+                {types.map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}
+              </Select>
+            </Field>
+            {isCustom && (
+              <Field label="Custom document type" required error={errors.customTypeName}>
+                <Input name="customTypeName" value={customTypeName} maxLength={CUSTOM_DOCUMENT_TYPE_LIMIT}
+                  onChange={(e) => { setCustomTypeName(e.target.value); clearError('customTypeName') }} />
+              </Field>
+            )}
+            {selectedType && (selectedType.templateUrl || selectedType.unit) && (
+              <div className="flex items-center gap-2">
+                <Button type="button" variant="secondary" size="sm" icon={Download}
+                  onClick={() => handleDownloadTemplate(selectedType)}>Download Form Template</Button>
+                <InfoTooltip content={`${selectedType.templateName || selectedType.name}. Standard processing time is ${selectedType.processingDays.join('–')} working days. Request origin is ${derivedOrigin}.`} />
+              </div>
+            )}
+            {selectedType && numberField}
+            <Field label="Title or Subject" required error={errors.title} hint="Give your request a short, descriptive title.">
+              <Input name="title" value={title} onChange={(e) => { setTitle(e.target.value); clearError('title') }} />
+            </Field>
+            <Field label="Description / Purpose of Request" required error={errors.description} hint="Explain why you need this document and include any details the College Secretary should know.">
+              <Textarea name="description" rows={3} value={description} onChange={(e) => { setDescription(e.target.value); clearError('description') }} />
+            </Field>
+          </Card>
+          {!!selectedType?.requirements.length && (
+            <Card className="space-y-4 p-5 sm:p-6">
+              <div className="flex items-center gap-2">
+                <h2 className="font-bold text-ink-950">Form attachments</h2>
+                <InfoTooltip content="Attach a PDF, JPG, or PNG up to 20 MB for each form." />
+              </div>
+              {selectedType.requirements.map((req) => {
+                const attachment = attachedFiles.find((file) => file.requirementId === req.id)
+                const hint = [req.why, req.source && `Available from ${req.source}.`].filter(Boolean).join(' ')
+                return (
+                  <div key={req.id} className="space-y-1">
+                    {(req.formUrl || selectedType.unit) && <Button type="button" variant="secondary" size="sm" icon={Download}
+                      onClick={() => downloadFolderForm(selectedType, derivedOrigin, req).catch(() => toast.error('Form download failed'))}>Download {req.label} (.docx)</Button>}
+                    <Field label={req.label} required={req.required} optional={!req.required} hint={hint}
+                      error={fileErrors[req.id] || (errors.attachments && req.required && !attachment ? 'Please attach this form.' : undefined)}>
+                      <Input type="file" accept=".pdf,.jpg,.jpeg,.png" data-missing-required={req.required && !attachment ? '' : undefined}
+                        onChange={(e) => handleFileChosen(e, req)} />
+                    </Field>
+                    {attachment && (
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="break-all">{attachment.name}</span>
+                        <button type="button" className="text-brand-700 hover:underline" onClick={() => setAttachedFiles((files) => files.filter((file) => file.requirementId !== req.id))}>Remove</button>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </Card>
+          )}
+          <Checkbox checked={isCertified} onChange={(e) => setIsCertified(e.target.checked)}
+            label="I certify that my request details and attachments are accurate and complete." />
+          {submissionError && <p role="alert" tabIndex={-1} ref={submitAlert} className="text-sm text-danger-700">{submissionError}</p>}
+          <div className="flex flex-wrap justify-end gap-3">
+            <ButtonLink to="/app/my-documents" variant="secondary">Cancel</ButtonLink>
+            <Button type="submit" icon={Send} disabled={!isCertified || !!submittedDoc} loading={isSubmitting} loadingText="Submitting…">Submit request</Button>
+          </div>
+        </form>
+      </div>
+    )
+  }
+
   return (
     <div className="w-full space-y-6">
       <Link
-        to={
-          selectedTypeId
-            ? `/app/my-documents?folder=${selectedTypeId}`
-            : '/app/my-documents'
-        }
+        to={repositoryPath}
         className="inline-flex items-center gap-1.5 text-sm font-semibold text-brand-700 hover:underline"
       >
         <ArrowLeft className="size-4" aria-hidden /> Back to Document Repository
       </Link>
 
+      <div ref={stepHeading} className="scroll-mt-20 [&_h1]:scroll-mt-20">
       <PageHeader
         eyebrow="New Submission"
-        title="Submit Document Request"
-        description="Choose your document type, attach your files, and submit your request."
+        title={submissionStep === 'fill' ? 'Submit Document Request' : 'Pre-Submission Review & Confirmation'}
+        description={
+          submissionStep === 'fill'
+            ? 'Choose your document type, attach your files, and prepare your request.'
+            : 'Carefully verify your document information, preview attachments, and confirm official submission.'
+        }
       />
+      </div>
 
-      <form onSubmit={handleSubmit} noValidate className="space-y-6">
+      {/* 2-Step Stepper */}
+      <div className="rounded-xl border border-ink-200 bg-white p-4 shadow-2xs">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs">
+          <button
+            type="button"
+            onClick={editDetails}
+            disabled={isSubmitting}
+            className={`flex items-center gap-2.5 text-left transition-colors ${
+              submissionStep === 'fill' ? 'text-brand-900 font-bold' : 'text-ink-600 hover:text-brand-700'
+            }`}
+          >
+            <span
+              className={`flex size-7 items-center justify-center rounded-full font-bold text-xs ${
+                submissionStep === 'fill'
+                  ? 'bg-brand-600 text-white'
+                  : 'bg-emerald-600 text-white'
+              }`}
+            >
+              {submissionStep === 'review' ? <CheckCircle2 className="size-4" /> : '1'}
+            </span>
+            <div>
+              <span className="block font-bold">Step 1: Request Details & Form Attachments</span>
+              <span className="text-2xs text-ink-500">Document type, purpose, and required file uploads</span>
+            </div>
+          </button>
+          <div className="hidden sm:block h-px flex-1 bg-ink-200 mx-4" />
+          <div
+            className={`flex items-center gap-2.5 text-left ${
+              submissionStep === 'review' ? 'text-brand-900 font-bold' : 'text-ink-500'
+            }`}
+          >
+            <span
+              className={`flex size-7 items-center justify-center rounded-full font-bold text-xs ${
+                submissionStep === 'review'
+                  ? 'bg-brand-600 text-white ring-4 ring-brand-100'
+                  : 'bg-ink-100 text-ink-600'
+              }`}
+            >
+              2
+            </span>
+            <div>
+              <span className="block font-bold">Step 2: Pre-Submission Review & Confirmation</span>
+              <span className="text-2xs text-ink-500">Verify details, preview attachments, and certify</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {submissionStep === 'fill' ? (
+        <form onSubmit={handleFormSubmit} noValidate className="space-y-6">
         <div className="grid items-start gap-6 lg:grid-cols-12">
           {/* Main 8-Column Form Stream */}
           <div className="min-w-0 space-y-6 lg:col-span-7 xl:col-span-8">
             {/* Step 1: Document Type Choice & Template Download (REQ-SUB-1, REQ-REQT-9) */}
             <Card className="p-5 sm:p-6">
               <CardHeader
-                title="1. Select Document Type & Download Template"
+                title="1. Select Document Type"
                 description="Choose the document you are requesting."
               />
           <div className="mt-4 space-y-4">
@@ -362,6 +551,8 @@ export function NewRequestPage() {
               hint="Showing document types available for your role."
             >
               <Select
+                name="typeId"
+                required
                 value={selectedTypeId}
                 onChange={(e) => handleTypeChange(e.target.value)}
                 className="w-full"
@@ -374,7 +565,28 @@ export function NewRequestPage() {
               </Select>
             </Field>
 
-            {selectedType && (
+            {isCustom && (
+              <>
+                <p className="text-sm text-ink-600">{selectedType?.summary}</p>
+                <Field label="Custom document type" required error={errors.customTypeName}>
+                  <Input
+                    name="customTypeName"
+                    required
+                    maxLength={CUSTOM_DOCUMENT_TYPE_LIMIT}
+                    value={customTypeName}
+                    onChange={(event) => {
+                      setCustomTypeName(event.target.value)
+                      if (errors.customTypeName) clearError('customTypeName')
+                    }}
+                    placeholder="e.g. Certification of project participation"
+                  />
+                </Field>
+              </>
+            )}
+
+            {selectedType && numberField}
+
+            {selectedType && (selectedType.templateUrl || selectedType.unit) && (
               <div className="rounded-xl bg-brand-50/70 p-4 ring-1 ring-inset ring-brand-100">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="min-w-0 flex-1">
@@ -402,7 +614,7 @@ export function NewRequestPage() {
                       Download Form Template
                     </Button>
                     <p className="mt-1 text-right text-[11px] text-ink-500">
-                      {selectedType.templateName || `${selectedType.id}_template.pdf`}
+                      {selectedType.templateName || 'Word document (.docx)'}
                     </p>
                   </div>
                 </div>
@@ -546,10 +758,12 @@ export function NewRequestPage() {
             >
               <Input
                 type="text"
+                name="title"
+                required
                 value={title}
                 onChange={(e) => {
                   setTitle(e.target.value)
-                  if (errors.title) setErrors((prev) => { const n = { ...prev }; delete n.title; return n })
+                  if (errors.title) clearError('title')
                 }}
                 placeholder="Briefly state the document purpose"
               />
@@ -563,12 +777,14 @@ export function NewRequestPage() {
             >
               <Textarea
                 rows={3}
+                name="description"
+                required
                 value={description}
                 onChange={(e) => {
                   setDescription(e.target.value)
-                  if (errors.description) setErrors((prev) => { const n = { ...prev }; delete n.description; return n })
+                  if (errors.description) clearError('description')
                 }}
-                placeholder="Provide any additional context or remarks (optional)..."
+                placeholder="Explain why you need this document and include any details useful to the College Secretary."
               />
             </Field>
           </div>
@@ -578,12 +794,12 @@ export function NewRequestPage() {
         {selectedType && (
           <Card className="p-5 sm:p-6">
             <CardHeader
-              title="3. Required Forms & Automatic Completeness Check"
-              description="The system automatically verifies that all required forms are uploaded before your request is sent to the College Secretary. Accepted formats: PDF, JPG, PNG (max 20 MB per file)."
+              title={requiredList.length === 0 ? '3. Supporting Files' : '3. Required Forms & Automatic Completeness Check'}
+              description={requiredList.length === 0 ? 'Add supporting files if you have them. PDF, JPG and PNG files up to 20 MB are accepted.' : 'The system automatically verifies that all required forms are uploaded before your request is sent to the College Secretary. Accepted formats: PDF, JPG, PNG (max 20 MB per file).'}
             />
 
             {/* Live Automatic Completeness Indicator (REQ-REQT-3) */}
-            <div
+            {requiredList.length > 0 && <div
               className={`mt-4 rounded-xl p-4 text-xs ring-1 ring-inset transition-all ${
                 allRequiredAttached
                   ? 'bg-success-50 text-success-800 ring-success-200'
@@ -633,10 +849,10 @@ export function NewRequestPage() {
                   </ul>
                 </div>
               )}
-            </div>
+            </div>}
 
             {/* Missing items listed explicitly when attempted or missing (Acceptance Criteria: missing items are listed) */}
-            {(hasAttemptedSubmit || mandatoryMissing.length > 0) && missingItemsSummary.length > 0 && (
+            {!isCustom && (hasAttemptedSubmit || mandatoryMissing.length > 0) && missingItemsSummary.length > 0 && (
               <div className="mt-4 rounded-xl bg-danger-50 p-4 text-xs font-medium text-danger-900 ring-1 ring-inset ring-danger-200" role="alert">
                 <div className="flex items-start gap-2.5">
                   <AlertCircle className="mt-0.5 size-4 shrink-0 text-danger-600" aria-hidden />
@@ -683,6 +899,8 @@ export function NewRequestPage() {
                       <div className="min-w-0 max-w-xl">
                         <div className="flex items-center gap-2">
                           <p className="text-sm font-bold text-ink-900">{req.label}</p>
+                          {(req.formUrl || selectedType.unit) && <Button type="button" variant="secondary" size="sm" icon={Download}
+                            onClick={() => downloadFolderForm(selectedType, derivedOrigin, req).catch(() => toast.error('Form download failed'))}>Download form (.docx)</Button>}
                           <Badge tone={req.required ? 'brand' : 'neutral'} dot={false}>
                             {req.required ? 'Required' : 'Optional'}
                           </Badge>
@@ -726,11 +944,14 @@ export function NewRequestPage() {
                             </button>
                           </div>
                         ) : (
-                          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-brand-50 px-3 py-1.5 text-xs font-semibold text-brand-700 ring-1 ring-inset ring-brand-200 transition-colors hover:bg-brand-100">
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-brand-50 px-3 py-1.5 text-xs font-semibold text-brand-700 ring-1 ring-inset ring-brand-200 transition-colors hover:bg-brand-100 focus-within:ring-2 focus-within:ring-brand-500">
                             <UploadCloud className="size-3.5" aria-hidden />
                             Attach File (Max 20 MB)
                             <input
                               type="file"
+                              aria-label={`Attach ${req.label}`}
+                              aria-invalid={Boolean(hasError)}
+                              data-missing-required={req.required ? '' : undefined}
                               accept=".pdf,.jpg,.jpeg,.png"
                               className="sr-only"
                               onChange={(e) => handleFileChosen(e, req)}
@@ -761,7 +982,7 @@ export function NewRequestPage() {
               {/* REQ-SUB-3: Multiple supporting documents upload */}
               <div className="pt-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-semibold text-brand-700 hover:underline">
+                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-md text-sm font-semibold text-brand-700 hover:underline focus-within:ring-2 focus-within:ring-brand-500">
                     <Paperclip className="size-4" aria-hidden />
                     Attach supporting documents (multiple files allowed, max 20 MB each)
                     <input
@@ -802,8 +1023,8 @@ export function NewRequestPage() {
                       .filter(({ f }) => !f.requirementId)
                       .map(({ f, i }) => (
                         <li key={i} className="flex items-center justify-between bg-white px-3 py-2 text-xs">
-                          <span className="flex items-center gap-2 font-medium text-ink-800">
-                            <FileText className="size-3.5 text-brand-600" aria-hidden />
+                          <span className="flex min-w-0 items-center gap-2 wrap-anywhere font-medium text-ink-800">
+                            <FileText className="size-3.5 shrink-0 text-brand-600" aria-hidden />
                             {f.name} ({f.sizeKb} KB)
                           </span>
                           <button
@@ -827,9 +1048,7 @@ export function NewRequestPage() {
         <div className="rounded-2xl bg-brand-50/70 p-5 ring-1 ring-inset ring-brand-100">
           <p className="text-sm font-bold text-brand-900">What happens after you submit?</p>
           <p className="mt-1 text-sm leading-relaxed text-ink-600">
-            Because the system automatically checks that all required files are present, the College Secretary focuses on verifying that the
-            content inside your attachments is accurate and complete. Once verified, your document is routed automatically along the{' '}
-            <strong>{user.origin ?? 'CESS'}</strong> approval path.
+            The College Secretary will review {isCustom ? 'the custom document type, purpose, and any supporting files' : 'your details and required files'}. After verification, you can track the request along the <strong>{derivedOrigin}</strong> approval path.
           </p>
         </div>
 
@@ -859,11 +1078,10 @@ export function NewRequestPage() {
             <Button
               type="submit"
               size="lg"
-              loading={isSubmitting}
-              loadingText="Submitting Request…"
-              iconRight={Send}
+              iconRight={ArrowRight}
+              className="lg:hidden"
             >
-              Submit Document Request
+              Proceed to Pre-Submission Review
             </Button>
           </div>
         </div>
@@ -997,12 +1215,10 @@ export function NewRequestPage() {
                   <Button
                     type="submit"
                     size="lg"
-                    loading={isSubmitting}
-                    loadingText="Submitting Request…"
-                    iconRight={Send}
+                    iconRight={ArrowRight}
                     className="w-full justify-center shadow-md"
                   >
-                    Submit Document Request
+                    Proceed to Review
                   </Button>
                   <ButtonLink
                     to={user.role === 'ids_principal' ? '/app/for-review' : '/app/my-documents'}
@@ -1019,12 +1235,388 @@ export function NewRequestPage() {
             <div className="rounded-2xl bg-brand-50/70 p-4 ring-1 ring-inset ring-brand-100 text-xs">
               <p className="font-bold text-brand-900">What happens next?</p>
               <p className="mt-1 leading-relaxed text-ink-600 text-2xs">
-                The College Secretary verifies the content of all required files. Once confirmed, your document routes automatically along the official collegiate path with real-time tracking.
+                {isCustom ? 'The College Secretary reviews your purpose and any supporting files before routing your request.' : 'The College Secretary verifies your required files before routing your request.'}
               </p>
             </div>
           </div>
         </div>
       </form>
+      ) : (
+        /* PB-16: Step 2 Pre-Submission Review Screen with Editing and Confirmation */
+        selectedType && (
+          <div className="space-y-6">
+            {/* Review Notice Banner */}
+            <div className="rounded-2xl border-2 border-brand-200 bg-brand-50/70 p-5 shadow-2xs">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="flex items-start gap-3.5">
+                  <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-white shadow-xs">
+                    <ShieldCheck className="size-6" />
+                  </div>
+                  <div className="space-y-1">
+                    <h3 className="text-base font-extrabold text-brand-950">
+                      Pre-Submission Review & Verification
+                    </h3>
+                    <p className="text-xs text-ink-700 leading-relaxed">
+                      Please review all details, route parameters, and attached files before confirming official submission.
+                      You can edit fields directly or return to Step 1 to modify attachments.
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  icon={ArrowLeft}
+                  onClick={editDetails}
+                  disabled={isSubmitting}
+                >
+                  Back to Edit Details
+                </Button>
+              </div>
+            </div>
+
+            <div className="grid items-start gap-6 lg:grid-cols-12">
+              {/* Main Review Column */}
+              <div className="min-w-0 space-y-6 lg:col-span-7 xl:col-span-8">
+                {/* Request Overview & In-Place Editing */}
+                <Card className="p-5 sm:p-6">
+                  <div className="flex items-center justify-between border-b border-ink-100 pb-3">
+                    <div className="flex items-center gap-2">
+                      <FileText className="size-4.5 text-brand-600" />
+                      <h4 className="font-bold text-ink-950">Document Details Review & In-Place Edit</h4>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      icon={Edit3}
+                      onClick={editDetails}
+                      disabled={isSubmitting}
+                    >
+                      Return to Form
+                    </Button>
+                  </div>
+
+                  <div className="mt-4 space-y-4">
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="rounded-xl bg-ink-50/70 p-3.5 border border-ink-100">
+                        <span className="block text-2xs font-bold uppercase tracking-wider text-ink-500">Document Type</span>
+                        <span className="mt-0.5 block wrap-anywhere text-sm font-bold text-brand-950">{isCustom ? customTypeName.trim() : selectedType.name}</span>
+                        <span className="text-2xs text-ink-600">{isCustom ? 'Others' : selectedType.summary}</span>
+                      </div>
+                      <div className="rounded-xl bg-ink-50/70 p-3.5 border border-ink-100">
+                        <span className="block text-2xs font-bold uppercase tracking-wider text-ink-500">Routing Origin & SLA</span>
+                        <div className="mt-0.5 flex items-center gap-2">
+                          <Badge tone={derivedOrigin === 'IDS' ? 'warning' : 'brand'} dot={false}>
+                            {derivedOrigin} Affiliation
+                          </Badge>
+                          <span className="text-2xs text-ink-600">({user.department})</span>
+                        </div>
+                        <span className="mt-1 block text-2xs text-brand-700 font-medium">
+                          Standard Processing: {selectedType.processingDays[0]}–{selectedType.processingDays[1]} working days
+                        </span>
+                      </div>
+                    </div>
+
+                    {numberField}
+                    <Field label="Request Title / Subject" required error={errors.title}>
+                      <Input
+                        type="text"
+                        name="title"
+                        required
+                        disabled={isSubmitting}
+                        value={title}
+                        onChange={(e) => {
+                          setTitle(e.target.value)
+                          if (errors.title) clearError('title')
+                        }}
+                        placeholder="Document title or subject"
+                      />
+                    </Field>
+
+                    <Field label="Purpose / Description of Request" required error={errors.description}>
+                      <Textarea
+                        rows={3}
+                        name="description"
+                        required
+                        disabled={isSubmitting}
+                        value={description}
+                        onChange={(e) => {
+                          setDescription(e.target.value)
+                          if (errors.description) clearError('description')
+                        }}
+                        placeholder="Purpose and context of request"
+                      />
+                    </Field>
+                  </div>
+                </Card>
+
+                {/* Attached Files Review Checklist */}
+                <Card className="p-5 sm:p-6">
+                  <div className="flex items-center justify-between border-b border-ink-100 pb-3">
+                    <div className="flex items-center gap-2">
+                      <FileCheck2 className="size-4.5 text-emerald-600" />
+                      <h4 className="font-bold text-ink-950">
+                        Verified Attached Files ({attachedFiles.length} {attachedFiles.length === 1 ? 'file' : 'files'})
+                      </h4>
+                    </div>
+                    {requiredList.length > 0 && <Badge tone="success" dot={false}>Completeness Passed</Badge>}
+                  </div>
+
+                  <div className="mt-4 space-y-3">
+                    {attachedFiles.length === 0 && <p className="text-sm text-ink-600">No supporting files attached.</p>}
+                    {attachedFiles.map((f, i) => {
+                      const reqObj = selectedType.requirements.find((r) => r.id === f.requirementId)
+                      return (
+                        <div
+                          key={i}
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ink-200 bg-white p-3.5 shadow-2xs hover:border-brand-300"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700">
+                              <FileText className="size-4.5" />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="truncate text-xs font-bold text-ink-950" title={f.name}>
+                                  {f.name}
+                                </span>
+                                <Badge tone="brand" dot={false} className="text-2xs">
+                                  {f.sizeKb >= 1024 ? `${(f.sizeKb / 1024).toFixed(1)} MB` : `${f.sizeKb} KB`}
+                                </Badge>
+                              </div>
+                              <p className="text-2xs text-ink-500 mt-0.5">
+                                {reqObj ? `Attached for: ${reqObj.label}` : 'Supporting document'}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            {f.fileObj && (
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                icon={Eye}
+                                onClick={() => {
+                                  const url = URL.createObjectURL(f.fileObj!)
+                                  setPreviewFile({ name: f.name, url })
+                                }}
+                              >
+                                Inspect File
+                              </Button>
+                            )}
+                            <span className="text-2xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-1 rounded border border-emerald-200">
+                              ✓ Ready
+                            </span>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </Card>
+
+                {/* Institutional Certification & Submission Card */}
+                <Card className="p-5 sm:p-6 ring-2 ring-brand-300 bg-brand-50/20">
+                  <div className="flex items-center gap-2 border-b border-brand-100 pb-3">
+                    <ShieldCheck className="size-5 text-brand-700" />
+                    <h4 className="font-bold text-brand-950">Official Confirmation & Institutional Certification</h4>
+                  </div>
+
+                  <div className="mt-4 space-y-4">
+                    <div className="rounded-xl bg-white p-4 text-xs text-ink-700 ring-1 ring-brand-100 leading-relaxed">
+                      <p className="font-semibold text-ink-900 mb-1.5">Official Submission Declarations:</p>
+                      <ul className="list-disc list-inside space-y-1 text-ink-600">
+                        <li>I confirm that all statements made in this request are authentic and complete.</li>
+                        {attachedFiles.length > 0 && <li>I verify that the uploaded forms contain valid signatures and meet CESS institutional policies.</li>}
+                        <li>I understand that once submitted, this request cannot be edited unless returned for revisions by a reviewing authority.</li>
+                      </ul>
+                    </div>
+
+                    <div className="rounded-xl border border-brand-200 bg-white p-4 shadow-2xs">
+                      <Checkbox
+                        checked={isCertified}
+                        disabled={isSubmitting}
+                        onChange={(e) => setIsCertified(e.target.checked)}
+                        label={
+                          <span className="font-bold text-ink-950 text-sm">
+                            I certify that all details and attachments are authentic, complete, and ready for official administrative routing.
+                          </span>
+                        }
+                        hint="Check this box to confirm and enable the submission button."
+                      />
+                    </div>
+
+                    {submissionError && (
+                      <p ref={submitAlert} role="alert" tabIndex={-1} className="scroll-mt-20 rounded-lg bg-danger-50 p-3 text-sm font-medium text-danger-800">
+                        {submissionError}
+                      </p>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="lg"
+                        icon={ArrowLeft}
+                        onClick={editDetails}
+                        disabled={isSubmitting}
+                      >
+                        Back to Edit Details
+                      </Button>
+                      <Button
+                        type="button"
+                        size="lg"
+                        iconRight={Send}
+                        disabled={!isCertified || !!submittedDoc}
+                        loading={isSubmitting}
+                        loadingText="Submitting Request…"
+                        onClick={handleConfirmedSubmit}
+                        className="shadow-md"
+                      >
+                        Confirm & Officially Submit Request
+                      </Button>
+                    </div>
+                  </div>
+                </Card>
+              </div>
+
+              {/* Right Sticky Sidebar for Review Screen */}
+              <div className="hidden min-w-0 space-y-6 lg:sticky lg:top-20 lg:col-span-5 xl:col-span-4 lg:block">
+                <Card className="p-5">
+                  <div className="flex items-center justify-between border-b border-ink-100 pb-3">
+                    <span className="font-bold text-ink-950 text-sm">Requester Credentials</span>
+                    <Badge tone={derivedOrigin === 'IDS' ? 'warning' : 'brand'} dot={false}>
+                      {derivedOrigin}
+                    </Badge>
+                  </div>
+                  <div className="mt-3 space-y-2.5 text-xs">
+                    <div>
+                      <span className="block text-2xs font-semibold uppercase tracking-wider text-ink-500">Requester</span>
+                      <span className="font-bold text-ink-900 text-sm">{user.name}</span>
+                    </div>
+                    <div>
+                      <span className="block text-2xs font-semibold uppercase tracking-wider text-ink-500">Email</span>
+                      <span className="font-medium text-ink-800 break-all">{user.email}</span>
+                    </div>
+                    <div>
+                      <span className="block text-2xs font-semibold uppercase tracking-wider text-ink-500">Department</span>
+                      <span className="font-medium text-ink-800">{user.department}</span>
+                    </div>
+                    <div className="pt-2 border-t border-ink-100 flex items-center justify-between text-2xs text-ink-500">
+                      <span>Sealed Timestamp Preview</span>
+                      <span className="font-semibold text-brand-800 font-mono">{formatDateTime(submissionTimePreview)}</span>
+                    </div>
+                  </div>
+                </Card>
+
+                {/* Routing Flow Preview */}
+                <Card className="p-5">
+                  <div className="flex items-center justify-between border-b border-ink-100 pb-3">
+                    <div className="flex items-center gap-1.5">
+                      <Route className="size-4 text-brand-600" aria-hidden="true" />
+                      <span className="font-bold text-ink-950 text-sm">Official Routing</span>
+                    </div>
+                    <span className="text-2xs font-semibold text-brand-700 bg-brand-50 px-2 py-0.5 rounded border border-brand-200">
+                      {selectedType.processingDays[0]}–{selectedType.processingDays[1]} days
+                    </span>
+                  </div>
+                  <div className="mt-3 text-xs">
+                    <ol className="relative ml-2.5 space-y-3 border-l-2 border-brand-200 pl-4 text-xs">
+                      <li className="relative">
+                        <span className="absolute -left-[23px] top-0.5 size-3 rounded-full bg-brand-600 ring-4 ring-white" />
+                        <span className="font-bold text-ink-900">1. College Secretary</span>
+                        <p className="text-2xs text-ink-500">Completeness & content verification</p>
+                      </li>
+                      <li className="relative">
+                        <span className="absolute -left-[23px] top-0.5 size-3 rounded-full bg-brand-400 ring-4 ring-white" />
+                        <span className="font-bold text-ink-900">2. Department Chairperson</span>
+                        <p className="text-2xs text-ink-500">Academic & curricular recommendation</p>
+                      </li>
+                      {derivedOrigin === 'IDS' && user.role !== 'ids_principal' && (
+                        <li className="relative">
+                          <span className="absolute -left-[23px] top-0.5 size-3 rounded-full bg-warning-500 ring-4 ring-white" />
+                          <span className="font-bold text-warning-900">3. IDS Principal Review</span>
+                          <p className="text-2xs text-warning-700">Developmental school review & sign-off</p>
+                        </li>
+                      )}
+                      <li className="relative">
+                        <span className="absolute -left-[23px] top-0.5 size-3 rounded-full bg-brand-300 ring-4 ring-white" />
+                        <span className="font-bold text-ink-900">
+                          {derivedOrigin === 'IDS' && user.role !== 'ids_principal' ? '4. College Dean' : '3. College Dean'}
+                        </span>
+                        <p className="text-2xs text-ink-500">Final collegiate endorsement & seal</p>
+                      </li>
+                      <li className="relative">
+                        <span className="absolute -left-[23px] top-0.5 size-3 rounded-full bg-success-500 ring-4 ring-white" />
+                        <span className="font-bold text-ink-900">
+                          {derivedOrigin === 'IDS' && user.role !== 'ids_principal' ? '5. Document Release' : '4. Document Release'}
+                        </span>
+                        <p className="text-2xs text-ink-500">Signed document collection & record</p>
+                      </li>
+                    </ol>
+                  </div>
+                </Card>
+
+                <Card className="p-5 ring-1 ring-brand-200">
+                  <div className="flex items-center justify-between border-b border-ink-100 pb-3">
+                    <span className="font-bold text-ink-950 text-sm">Submission Status</span>
+                    <Badge tone={isCertified ? 'success' : 'warning'} dot={false}>
+                      {isCertified ? 'Certified' : 'Awaiting Check'}
+                    </Badge>
+                  </div>
+                  <div className="mt-4 space-y-3">
+                    <Button
+                      type="button"
+                      size="lg"
+                      iconRight={Send}
+                      disabled={!isCertified || !!submittedDoc}
+                      loading={isSubmitting}
+                      loadingText="Submitting Request…"
+                      onClick={handleConfirmedSubmit}
+                      className="w-full justify-center shadow-md"
+                    >
+                      Confirm & Officially Submit
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={editDetails}
+                      disabled={isSubmitting}
+                      className="w-full justify-center"
+                    >
+                      Back to Edit Details
+                    </Button>
+                  </div>
+                </Card>
+              </div>
+            </div>
+          </div>
+        )
+      )}
+
+      {/* File Quick Preview Dialog for Requester Review */}
+      {previewFile && (
+        <Dialog
+          open={!!previewFile}
+          onClose={() => setPreviewFile(null)}
+          size="lg"
+          title={`Attached Document Preview: ${previewFile.name}`}
+          footer={
+            <div className="flex justify-end w-full">
+              <Button variant="secondary" onClick={() => setPreviewFile(null)}>Close Preview</Button>
+            </div>
+          }
+        >
+          <div className="p-4 flex flex-col items-center">
+            {previewFile.name.toLowerCase().endsWith('.pdf') ? (
+              <iframe src={previewFile.url} className="w-full h-[500px] rounded-lg border border-ink-200" title={previewFile.name} />
+            ) : (
+              <img src={previewFile.url} alt={previewFile.name} className="max-h-[500px] w-auto rounded-lg object-contain shadow-xs" />
+            )}
+          </div>
+        </Dialog>
+      )}
       {/* Submission Confirmation Modal (REQ-SUB-5, REQ-SUB-6, REQ-REC-1, REQ-REC-2) */}
       {submittedDoc && (
         <Dialog
@@ -1051,23 +1643,26 @@ export function NewRequestPage() {
                 variant="secondary"
                 onClick={() => {
                   setIsConfirmModalOpen(false)
-                  navigate(`/app/my-documents?folder=${selectedTypeId}`)
+                  navigate(repositoryPath)
                 }}
               >
                 Go to Document Repository
               </Button>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
                   variant="ghost"
                   onClick={() => {
                     setIsConfirmModalOpen(false)
                     setTitle('')
                     setDescription('')
+                    setCustomTypeName('')
+                    setDocumentNumber('')
                     setAttachedFiles([])
                     setErrors({})
                     setFileErrors({})
                     setHasAttemptedSubmit(false)
                     setSubmittedDoc(null)
+                    editDetails()
                   }}
                 >
                   Submit Another Request

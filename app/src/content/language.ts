@@ -118,6 +118,18 @@ export function revisionLabel(rev: number): string {
   return `Revision ${String(rev).padStart(2, '0')}`
 }
 
+export function docAcademicYear(doc: { academicYear?: string; submittedAt?: string }): string {
+  if (doc.academicYear && doc.academicYear.trim()) {
+    return doc.academicYear.trim().replace(/^AY\s*/i, '')
+  }
+  if (!doc.submittedAt) return '2026-2027'
+  const date = new Date(doc.submittedAt)
+  if (isNaN(date.getTime())) return '2026-2027'
+  const year = date.getFullYear()
+  const month = date.getMonth() + 1
+  return month >= 8 ? `${year}-${year + 1}` : `${year - 1}-${year}`
+}
+
 /* ---------------------------------------------------------------------------
  * Status language
  * ------------------------------------------------------------------------- */
@@ -177,6 +189,8 @@ export const STATUS_FILTER_LABEL: Record<Status, string> = {
 /** Where the document is right now, in plain words. */
 export function locationLabel(doc: DocRecord, db?: Pick<Database, 'externalOffices'>): string {
   if (doc.status === 'returned') return 'With you (the requester)'
+  if (doc.status === 'ready') return 'College Secretary (Ready for Release)'
+  if (doc.status === 'submitted') return 'College Secretary (Completeness Check)'
   if (doc.status === 'rejected') return `Disapproved by ${doc.rejectionInfo?.office ?? 'Office'}`
   if (doc.status === 'with_external' && doc.externalOffice) return externalOfficeLabel(doc.externalOffice, db)
   if (doc.status === 'released') return 'Released to requester'
@@ -264,6 +278,8 @@ export function historyTitle(e: HistoryEntry): string {
   switch (e.action) {
     case 'submitted':
       return 'Request submitted (automatic completeness check passed)'
+    case 'signed':
+      return 'Electronic signature applied'
     case 'resubmitted':
       return `Corrected document resubmitted (${revisionLabel(e.revision)})`
     case 'checked_complete':
@@ -300,6 +316,7 @@ export function historyTone(e: HistoryEntry): Tone {
     case 'approved':
     case 'marked_ready':
     case 'released':
+    case 'signed':
       return 'success'
     case 'endorsed':
     case 'checked_complete':

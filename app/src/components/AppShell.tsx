@@ -8,7 +8,8 @@ import { myNotifications, unreadCount } from '../data/selectors'
 import { api, useDb } from '../data/store'
 import { timeAgo } from '../lib/time'
 import { Logo, LogoMark } from './Logo'
-import { Avatar, cn } from './ui'
+import { useToast } from './Toast'
+import { Avatar, Tooltip, cn } from './ui'
 
 export function AppShell() {
   const [drawer, setDrawer] = useState(false)
@@ -20,7 +21,6 @@ export function AppShell() {
       return true
     }
   })
-  const [isHovered, setIsHovered] = useState(false)
   const location = useLocation()
   useEffect(() => setDrawer(false), [location.pathname])
 
@@ -36,7 +36,7 @@ export function AppShell() {
     })
   }
 
-  const isExpanded = isLocked || isHovered
+  const isExpanded = isLocked
 
   return (
     <div className="min-h-dvh bg-canvas">
@@ -44,19 +44,12 @@ export function AppShell() {
         Skip to main content
       </a>
 
-      {/* Desktop sidebar: mini-rail (72px) when unlocked, full (264px) when locked or hovered */}
+      {/* Desktop sidebar: mini-rail (72px) when collapsed, full (264px) when expanded */}
       <aside
         className={cn(
-          'fixed inset-y-0 left-0 hidden transition-all duration-300 ease-in-out lg:block',
+          'fixed inset-y-0 left-0 hidden transition-all duration-300 ease-in-out lg:block z-30',
           isExpanded ? 'w-[264px]' : 'w-[72px]',
-          !isLocked && isHovered ? 'z-40 shadow-2xl ring-1 ring-black/15' : 'z-30'
         )}
-        onMouseEnter={() => {
-          if (!isLocked) setIsHovered(true)
-        }}
-        onMouseLeave={() => {
-          setIsHovered(false)
-        }}
       >
         <Sidebar
           isExpanded={isExpanded}
@@ -114,10 +107,10 @@ function Sidebar({
 
   return (
     <nav aria-label="Main navigation" className="surface-brand-gradient relative flex h-full flex-col overflow-hidden text-white">
-      {/* Living Aurora ambient moving glow orbs in official CESS department colors (IDS Pink, DSEE Lavender, DSSH Purple) */}
-      <div className="pointer-events-none absolute -bottom-16 -right-16 size-80 rounded-full bg-ids-400/50 blur-2xl animate-aurora-pink" aria-hidden />
-      <div className="pointer-events-none absolute -top-16 -left-16 size-72 rounded-full bg-dsee-300/45 blur-2xl animate-aurora-lavender" aria-hidden />
-      <div className="pointer-events-none absolute top-1/2 -right-12 size-64 -translate-y-1/2 rounded-full bg-dssh-500/40 blur-2xl animate-aurora-violet" aria-hidden />
+      {/* Subtle atmospheric ambient glow matching #191970 */}
+      <div className="pointer-events-none absolute -bottom-16 -right-16 size-80 rounded-full bg-[#191970]/50 blur-2xl" aria-hidden />
+      <div className="pointer-events-none absolute -top-16 -left-16 size-72 rounded-full bg-[#191970]/40 blur-2xl" aria-hidden />
+      <div className="pointer-events-none absolute top-1/2 -right-12 size-64 -translate-y-1/2 rounded-full bg-[#191970]/30 blur-2xl" aria-hidden />
 
       <div className="relative z-10 flex h-full min-h-0 flex-col">
         {/* Header */}
@@ -154,9 +147,11 @@ function Sidebar({
               </div>
             </>
           ) : (
-            <Link to="/app" aria-label="CESS DocuFlow" title="CESS DocuFlow">
-              <LogoMark size="sm" />
-            </Link>
+            <Tooltip content="CESS DocuFlow" placement="right">
+              <Link to="/app" aria-label="CESS DocuFlow" className="flex items-center justify-center">
+                <LogoMark size="sm" />
+              </Link>
+            </Tooltip>
           )}
         </div>
 
@@ -167,52 +162,62 @@ function Sidebar({
             <p className="mt-0.5 truncate text-sm font-bold">{formatRoleTitle(user)}</p>
           </div>
         ) : (
-          <div
-            className="mx-2 mb-2 mt-2 flex items-center justify-center rounded-xl bg-white/[0.09] py-2 px-1 ring-1 ring-inset ring-white/15"
-            title={`Signed in as ${user.name} (${ROLE_LABEL[user.role]})`}
-          >
-            <Avatar name={user.name} size="sm" />
-          </div>
+          <Tooltip content={`Signed in as ${user.name} (${ROLE_LABEL[user.role]})`} placement="right">
+            <div
+              className="mx-2 mb-2 mt-2 flex items-center justify-center rounded-xl bg-white/[0.09] py-2 px-1 ring-1 ring-inset ring-white/15 cursor-help"
+            >
+              <Avatar name={user.name} size="sm" />
+            </div>
+          </Tooltip>
         )}
 
         {/* Navigation items */}
-        <div className={cn('flex-1 space-y-4 overflow-y-auto py-3', isExpanded ? 'px-3' : 'px-2')}>
+        <div className={cn('flex-1 space-y-4 overflow-y-auto sidebar-scrollbar py-3', isExpanded ? 'px-3' : 'px-2')}>
           {sections.map((s, i) => (
             <div key={i}>
               {s.heading && isExpanded && (
-                <p className="mb-1.5 px-3 text-[11px] font-bold uppercase tracking-[0.08em] text-brand-300">
-                  {s.heading}
-                </p>
+                <Tooltip content={`Section: ${s.heading}`} placement="right">
+                  <p className="mb-1.5 inline-block cursor-help px-3 text-[11px] font-bold uppercase tracking-[0.08em] text-brand-300 transition-colors hover:text-white">
+                    {s.heading}
+                  </p>
+                </Tooltip>
+              )}
+              {s.heading && !isExpanded && i > 0 && (
+                <Tooltip content={`Section: ${s.heading}`} placement="right">
+                  <div className="mx-auto my-2.5 h-0.5 w-6 rounded-full bg-white/20 transition-colors hover:bg-white/60 cursor-help" />
+                </Tooltip>
               )}
               <ul className="space-y-1">
                 {s.items.map((it) => (
                   <li key={it.to}>
-                    <NavLink
-                      to={it.to}
-                      end={it.to === '/app/documents'}
-                      title={it.label}
-                      className={({ isActive }) =>
-                        cn(
-                          'group relative flex items-center rounded-xl text-sm font-semibold transition-all',
-                          isExpanded ? 'gap-3 px-3 py-2' : 'justify-center p-2.5',
-                          isActive
-                            ? 'bg-white text-brand-900 shadow-[0_4px_16px_-4px_rgba(0,0,0,0.25)] font-bold'
-                            : 'text-brand-100/90 hover:bg-white/10 hover:text-white',
-                        )
-                      }
-                    >
-                      {({ isActive }) => (
-                        <>
-                          <it.icon
-                            className={cn(
-                              'size-[18px] shrink-0',
-                              isActive ? 'text-brand-700' : 'text-brand-300 group-hover:text-white',
-                            )}
-                          />
-                          {isExpanded && <span className="flex-1 truncate">{it.label}</span>}
-                        </>
-                      )}
-                    </NavLink>
+                    <Tooltip content={it.label} placement="right" disabled={isExpanded} delayMs={50} className="w-full">
+                      <NavLink
+                        to={it.to}
+                        aria-label={it.label}
+                        end={it.to === '/app/documents'}
+                        className={({ isActive }) =>
+                          cn(
+                            'group relative flex w-full items-center rounded-xl text-sm font-semibold transition-all',
+                            isExpanded ? 'gap-3 px-3 py-2' : 'justify-center p-2.5',
+                            isActive
+                              ? 'bg-white text-brand-900 shadow-[0_4px_16px_-4px_rgba(0,0,0,0.25)] font-bold'
+                              : 'text-brand-100/90 hover:bg-white/10 hover:text-white',
+                          )
+                        }
+                      >
+                        {({ isActive }) => (
+                          <>
+                            <it.icon
+                              className={cn(
+                                'size-[18px] shrink-0',
+                                isActive ? 'text-brand-700' : 'text-brand-300 group-hover:text-white',
+                              )}
+                            />
+                            {isExpanded && <span className="flex-1 truncate">{it.label}</span>}
+                          </>
+                        )}
+                      </NavLink>
+                    </Tooltip>
                   </li>
                 ))}
               </ul>
@@ -228,9 +233,11 @@ function Sidebar({
             Mindanao State University at Naawan
           </div>
         ) : (
-          <div className="border-t border-white/10 py-3 text-center text-[10px] font-bold text-brand-300">
-            MSU-N
-          </div>
+          <Tooltip content="College of Education and Social Sciences — MSU Naawan" placement="right">
+            <div className="border-t border-white/10 py-3 text-center text-[10px] font-bold text-brand-300 cursor-default">
+              MSU-N
+            </div>
+          </Tooltip>
         )}
       </div>
     </nav>
@@ -260,15 +267,16 @@ function TopBar({
 
       {/* Desktop hamburger toggle: only rendered when sidebar is collapsed (rail mode) */}
       {!isLocked && (
-        <button
-          type="button"
-          onClick={onToggleLock}
-          className="hidden lg:grid size-10 place-items-center rounded-lg text-ink-600 hover:bg-brand-50 hover:text-brand-900 transition-colors"
-          title="Expand sidebar"
-          aria-label="Expand sidebar"
-        >
-          <Menu className="size-5" aria-hidden />
-        </button>
+        <Tooltip content="Expand sidebar">
+          <button
+            type="button"
+            onClick={onToggleLock}
+            className="hidden lg:grid size-10 place-items-center rounded-lg text-ink-600 hover:bg-brand-50 hover:text-brand-900 transition-colors"
+            aria-label="Expand sidebar"
+          >
+            <Menu className="size-5" aria-hidden />
+          </button>
+        </Tooltip>
       )}
 
       <div className="min-w-0 shrink lg:hidden">
@@ -312,6 +320,7 @@ function NotificationBell() {
   const user = useUser()
   const db = useDb()
   const navigate = useNavigate()
+  const toast = useToast()
   const { open, setOpen, ref } = usePopover()
   const items = myNotifications(db, user).slice(0, 8)
   const unread = unreadCount(db, user)
@@ -325,47 +334,94 @@ function NotificationBell() {
     }
   }
 
+  const currentPref = user.notificationPreference ?? 'both'
+
   return (
     <div className="relative shrink-0" ref={ref}>
-      <button
-        type="button"
-        onClick={toggle}
-        aria-expanded={open}
-        aria-label={unread ? `Email updates — ${unread} new` : 'Email updates'}
-        className="relative grid size-8 sm:size-10 place-items-center rounded-lg text-ink-600 transition-colors hover:bg-brand-50 hover:text-brand-700"
-      >
-        <Bell className="size-4.5 sm:size-5" aria-hidden />
-        {unread > 0 && (
-          <span className="absolute right-0.5 top-0.5 sm:right-1.5 sm:top-1.5 grid min-w-4 sm:min-w-[18px] place-items-center rounded-full bg-brand-600 px-0.5 sm:px-1 text-[9px] sm:text-[10px] font-bold leading-none sm:leading-[18px] text-white ring-1.5 sm:ring-2 ring-white">
-            {unread}
-          </span>
-        )}
-      </button>
+      <Tooltip content={unread > 0 ? `${unread} new notification(s)` : 'Notifications'}>
+        <button
+          type="button"
+          onClick={toggle}
+          aria-expanded={open}
+          aria-label={unread ? `Notifications — ${unread} new` : 'Notifications'}
+          className="relative grid size-8 sm:size-10 place-items-center rounded-lg text-ink-600 transition-colors hover:bg-brand-50 hover:text-brand-700"
+        >
+          <Bell className="size-4.5 sm:size-5" aria-hidden />
+          {unread > 0 && (
+            <span className="absolute right-0.5 top-0.5 sm:right-1.5 sm:top-1.5 grid min-w-4 sm:min-w-[18px] place-items-center rounded-full bg-brand-600 px-0.5 sm:px-1 text-[9px] sm:text-[10px] font-bold leading-none sm:leading-[18px] text-white ring-1.5 sm:ring-2 ring-white">
+              {unread}
+            </span>
+          )}
+        </button>
+      </Tooltip>
       {open && (
         <div className="absolute right-0 top-11 sm:top-12 z-30 w-[min(calc(100vw-16px),380px)] origin-top-right animate-scale-in overflow-hidden rounded-xl bg-white shadow-raised ring-1 ring-ink-100">
-          <div className="flex items-center justify-between border-b border-ink-100 px-4 py-3">
-            <div>
-              <p className="text-sm font-bold text-ink-900">Notifications & Email Updates</p>
-              <p className="text-xs text-ink-500">
-                {user.notificationPreference === 'email_only'
-                  ? `External email only (${user.email})`
-                  : user.notificationPreference === 'in_system_only'
-                  ? 'In-system notifications only'
-                  : `In-system & sent to ${user.email}`}
-              </p>
+          <div className="border-b border-ink-100 bg-brand-50/50 p-3 sm:p-3.5">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm font-bold text-ink-900">Notifications &amp; Alerts</p>
+                <p className="text-xs text-ink-500">
+                  {currentPref === 'email_only'
+                    ? `External email only (${user.email})`
+                    : currentPref === 'in_system_only'
+                    ? 'In-system notifications only'
+                    : `In-system & sent to ${user.email}`}
+                </p>
+              </div>
+              <Link
+                to="/app/account"
+                onClick={() => setOpen(false)}
+                className="text-xs font-semibold text-brand-700 hover:underline"
+              >
+                Settings →
+              </Link>
             </div>
-            <Link
-              to="/app/account"
-              onClick={() => setOpen(false)}
-              className="text-xs font-semibold text-brand-700 hover:underline"
-            >
-              Preferences
-            </Link>
+            {/* Quick 3-mode preference switcher */}
+            <div className="mt-2.5 flex rounded-lg bg-white p-0.5 ring-1 ring-inset ring-ink-200">
+              {(
+                [
+                  { id: 'both', label: 'Both' },
+                  { id: 'in_system_only', label: 'In-System Only' },
+                  { id: 'email_only', label: 'Email Only' },
+                ] as const
+              ).map((opt) => {
+                const active = currentPref === opt.id
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={async (e) => {
+                      e.stopPropagation()
+                      if (active) return
+                      await api.updateNotificationPreference(user, opt.id)
+                      toast.success(
+                        'Delivery Preference Saved',
+                        `Notifications will now be delivered via: ${
+                          opt.id === 'both'
+                            ? 'Both In-System Bell & University Email'
+                            : opt.id === 'in_system_only'
+                            ? 'In-System Bell Only'
+                            : 'University Email Only'
+                        }.`,
+                      )
+                    }}
+                    className={cn(
+                      'flex-1 rounded-md py-1 text-[11px] font-semibold transition-all',
+                      active
+                        ? 'bg-brand-600 text-white shadow-sm'
+                        : 'text-ink-600 hover:text-ink-900 hover:bg-ink-50',
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                )
+              })}
+            </div>
           </div>
           {items.length === 0 ? (
             <div className="px-4 py-8 text-center text-sm text-ink-500">
               <Mail className="mx-auto mb-2 size-6 text-brand-300" aria-hidden />
-              {user.notificationPreference === 'email_only'
+              {currentPref === 'email_only'
                 ? 'In-system alerts are muted because your preference is set to External Email Only.'
                 : 'No notifications yet. We’ll let you know when something changes.'}
             </div>
@@ -416,6 +472,7 @@ function UserMenu() {
       <button
         type="button"
         onClick={() => setOpen(!open)}
+        aria-label={`Account menu for ${user.name}`}
         aria-expanded={open}
         className="flex items-center gap-1.5 sm:gap-2.5 rounded-xl p-0.5 sm:py-1 sm:pl-1 sm:pr-2 transition-colors hover:bg-brand-50"
       >

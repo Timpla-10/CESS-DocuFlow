@@ -20,7 +20,8 @@ export function visibleDocuments(db: Database, user: User): DocRecord[] {
 }
 
 export function typeOf(db: Database, doc: DocRecord): DocumentType | undefined {
-  return db.documentTypes.find((t) => t.id === doc.typeId)
+  const type = db.documentTypes.find((t) => t.id === doc.typeId)
+  return type && doc.customTypeName ? { ...type, name: doc.customTypeName } : type
 }
 
 export function userById(db: Database, id: string): User | undefined {
@@ -96,6 +97,7 @@ export function myNotifications(db: Database, user: User) {
   return db.notifications.filter((n) => {
     const isForUser = n.recipientId === user.id || (office && n.recipientId === office)
     if (!isForUser) return false
+    if (user.role === 'student' && n.kind === 'notice') return false
     if (n.channels && !n.channels.includes('in_system')) return false
     return true
   })

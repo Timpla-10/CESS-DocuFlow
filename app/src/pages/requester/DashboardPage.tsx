@@ -5,11 +5,11 @@ import {
   FilePlus2,
   FolderOpen,
   PackageCheck,
-  RotateCcw,
   Send,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useUser } from '../../app/session'
+import { ActionNeededBanner } from '../../components/ActionNeededBanner'
 import {
   DocumentList,
   FilterBar,
@@ -62,38 +62,16 @@ function RequesterDashboard() {
         title="Dashboard"
         description="Track the real-time routing progress, current reviewing office, and status of all your submitted documents."
         actions={
-          <ButtonLink to="/app/requests/new" icon={FilePlus2} size="md">
-            Submit Document Request
-          </ButtonLink>
+          <div className="flex flex-wrap items-center gap-2">
+            <ButtonLink to="/app/requests/new" icon={FilePlus2} size="md">
+              Submit Document Request
+            </ButtonLink>
+          </div>
         }
       />
 
-      {/* High-priority Action Callouts */}
-      {returnedDocs.length > 0 && (
-        <Callout
-          tone="danger"
-          icon={AlertCircle}
-          title={`${returnedDocs.length === 1 ? 'A document needs attention' : `${returnedDocs.length} documents need attention`}`}
-        >
-          <p>
-            {returnedDocs.length === 1
-              ? 'Your document was returned for correction. Review the comments and resubmit.'
-              : 'Some documents were returned for correction. Review the comments and resubmit.'}
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {returnedDocs.map((doc) => (
-              <Link
-                key={doc.id}
-                to={`/app/documents/${doc.id}`}
-                className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg bg-danger-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-danger-700"
-              >
-                <RotateCcw className="size-3.5 shrink-0" />
-                <span className="truncate">Fix {doc.title}</span>
-              </Link>
-            ))}
-          </div>
-        </Callout>
-      )}
+      {/* High-priority Action-Needed Banner for Returned Requests */}
+      <ActionNeededBanner docs={returnedDocs} />
 
       {readyDocs.length > 0 && (
         <Callout
@@ -183,19 +161,29 @@ function RequesterDashboard() {
 
       {/* Main Flat Table with Search & Filters */}
       <Card>
-        <div className="border-b border-ink-100 p-4 sm:px-6 sm:py-4">
-          <h2 className="text-base font-bold text-ink-950">
-            All Submitted Requests
-          </h2>
-          <p className="text-xs text-ink-500">
-            Search, filter, and track where your documents currently are in the college routing pipeline.
-          </p>
+        <div className="flex flex-wrap items-center justify-between border-b border-ink-100 p-4 sm:px-6 sm:py-4 gap-3">
+          <div>
+            <h2 className="text-base font-bold text-ink-950">
+              All Submitted Requests
+            </h2>
+            <p className="text-xs text-ink-500">
+              Search, filter, and track where your documents currently are in the college routing pipeline.
+            </p>
+          </div>
+          <Link
+            to="/app/my-documents"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-700 hover:text-brand-900"
+          >
+            <span>Open in My Documents</span>
+            <FolderOpen className="size-3.5" />
+          </Link>
         </div>
 
         <FilterBar
           db={db}
           filters={filters}
           setFilters={setFilters}
+          showDateRange={true}
           audience={user.role === 'student' ? 'student' : 'faculty'}
           searchLabel="Search by title, control number, or type…"
         />
@@ -210,11 +198,6 @@ function RequesterDashboard() {
             <EmptyState
               icon={FolderOpen}
               title="You haven't submitted any document requests yet"
-              action={
-                <ButtonLink to="/app/requests/new" icon={FilePlus2}>
-                  Submit Document Request
-                </ButtonLink>
-              }
             >
               When you submit a document request online, you will be able to track its movement
               between college offices in real time right here.

@@ -24,8 +24,8 @@
 ## 📦 Getting Started
 
 ### Prerequisites
-- Node.js (v18 or higher recommended)
-- npm or yarn
+- Node.js 24 LTS
+- npm
 
 ### Installation
 
@@ -38,7 +38,7 @@
 2. Install dependencies:
    ```bash
    cd app
-   npm install
+   npm ci
    ```
 
 3. Run the development server:
@@ -53,6 +53,23 @@
 
 4. Open your browser and navigate to `http://localhost:5173`.
 
+### Connect the backend
+
+Install backend dependencies with `npm --prefix backend ci`, configure Supabase and SMTP using `backend/.env.example`, then run `npm --prefix backend start`. Local Vite proxies API requests to port 5000. For a separately hosted frontend, set `VITE_API_BASE_URL` to the backend origin before building.
+
+Sign-in requires a provisioned institutional account. Pre-registered members can use **Forgot Password** to set their password through their university inbox. The app starts without example accounts or records.
+
+### Verify the frontend build
+
+From the repository root, run the same install and build commands used for Vercel and the GitHub frontend build check.
+
+```bash
+npm --prefix app ci --include=dev
+npm run build
+```
+
+The build runs TypeScript before Vite. If GitHub shows a failed frontend check, open the **Type-check and build** job to see the file and line that stopped the build.
+
 ---
 
 ## 📁 Project Structure
@@ -63,7 +80,7 @@ CESS Docuflow/
 │   ├── src/
 │   │   ├── components/      # UI components and shells
 │   │   ├── pages/           # Application views and routes
-│   │   ├── data/            # Mock store, seed data, and selectors
+│   │   ├── data/            # Browser state, workflow logic, and selectors
 │   │   └── lib/             # Utilities and helpers
 │   ├── public/              # Static assets
 │   └── package.json
