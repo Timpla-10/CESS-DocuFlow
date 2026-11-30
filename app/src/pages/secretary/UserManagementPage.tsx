@@ -1,8 +1,13 @@
 import {
+  Check,
   CheckCircle2,
+  Copy,
   Download,
   Edit3,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
+  KeyRound,
   Search,
   ShieldAlert,
   Trash2,
@@ -16,7 +21,7 @@ import {
 import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
-import { Field, Input, Select } from '../../components/form'
+import { Field, InfoTooltip, Input, Select } from '../../components/form'
 import { useToast } from '../../components/Toast'
 import { Badge, Button, Card, CardHeader, EmptyState, PageHeader, Segmented, cn } from '../../components/ui'
 import { ROLE_LABEL } from '../../content/language'
@@ -25,6 +30,32 @@ import type { Origin, PendingRegistration, Role, User, WhitelistEntry } from '..
 import { formatDate } from '../../lib/time'
 
 const ALL_ROLES: Role[] = ['student', 'faculty', 'secretary', 'chairperson', 'ids_principal', 'dean', 'ovcaa', 'vcaf', 'chancellor']
+
+const STUDENT_PROGRAMS = [
+  'BSEd English',
+  'BSEd Filipino',
+  'BSEd Mathematics',
+  'BSEd Science',
+  'BSEd Social Studies',
+  'BEEd General Curriculum',
+  'BA Social Sciences',
+  'IDS Senior High School - STEM',
+  'IDS Senior High School - HUMSS',
+  'IDS Junior High School',
+] as const
+
+const STUDENT_YEAR_LEVELS = [
+  '1st Year',
+  '2nd Year',
+  '3rd Year',
+  '4th Year',
+  'Grade 7',
+  'Grade 8',
+  'Grade 9',
+  'Grade 10',
+  'Grade 11',
+  'Grade 12',
+] as const
 
 interface ParsedRow {
   idNumber: string
@@ -61,9 +92,31 @@ export function UserManagementPage() {
   const [uRole, setURole] = useState<Role>('student')
   const [uOrigin, setUOrigin] = useState<Origin>('CESS')
   const [uDept, setUDept] = useState('')
+  const [uProgram, setUProgram] = useState('BSEd English')
+  const [uYear, setUYear] = useState('1st Year')
   const [uPos, setUPos] = useState('')
+  const [uInitialPassword, setUInitialPassword] = useState('')
+  const [showInitialPassword, setShowInitialPassword] = useState(false)
+  const [sendWelcomeEmail, setSendWelcomeEmail] = useState(true)
   const [userBusy, setUserBusy] = useState(false)
   const [userErrors, setUserErrors] = useState<Record<string, string>>({})
+
+  // Credentials Detail / Confirmation Dialog
+  const [credentialsModal, setCredentialsModal] = useState<{
+    user: {
+      name: string
+      email: string
+      role: Role
+      department?: string
+      position?: string
+      origin?: Origin
+    }
+    password: string
+    emailSent?: boolean
+    isNew?: boolean
+  } | null>(null)
+  const [copiedField, setCopiedField] = useState<'all' | 'email' | 'password' | null>(null)
+  const [resendingEmail, setResendingEmail] = useState(false)
 
   // ---------------------------------------------------------------------------
   // TAB 2: Masterlist & Whitelist Import State
@@ -76,6 +129,8 @@ export function UserManagementPage() {
 
   const [whitelistSearch, setWhitelistSearch] = useState('')
   const [whitelistRoleFilter, setWhitelistRoleFilter] = useState('all')
+  const [deleteWhitelistTarget, setDeleteWhitelistTarget] = useState<WhitelistEntry | null>(null)
+  const [deleteWhitelistBusy, setDeleteWhitelistBusy] = useState(false)
 
   // ---------------------------------------------------------------------------
   // TAB 3: Pending Approvals & Rejection Dialog State
@@ -149,8 +204,13 @@ export function UserManagementPage() {
     setUEmail('')
     setURole('student')
     setUOrigin('CESS')
-    setUDept('BSEd English')
+    setUProgram('BSEd English')
+    setUYear('1st Year')
+    setUDept('BSEd English, 1st Year')
     setUPos('Student')
+    setUInitialPassword('')
+    setShowInitialPassword(false)
+    setSendWelcomeEmail(true)
     setUserErrors({})
     setIsUserModalOpen(true)
   }
@@ -162,9 +222,135 @@ export function UserManagementPage() {
     setURole(u.role)
     setUOrigin(u.origin ?? 'CESS')
     setUDept(u.department)
-    setUPos(u.position)
+
+    if (u.role === 'student') {
+      const parts = u.department.split(',').map((s) => s.trim())
+      if (parts.length >= 2) {
+        setUProgram(parts[0])
+        setUYear(parts[1])
+      } else {
+        const matchedYear = STUDENT_YEAR_LEVELS.find((y) => u.department.includes(y))
+        if (matchedYear) {
+          setUYear(matchedYear)
+          setUProgram(u.department.replace(matchedYear, '').replace(/[,-]/g, '').trim() || 'BSEd English')
+        } else {
+          setUProgram(u.department || 'BSEd English')
+          setUYear('1st Year')
+        }
+      }
+    } else {
+      setUProgram('BSEd English')
+      setUYear('1st Year')
+    }
+
+    setUPos(u.position || (u.role === 'student' ? 'Student' : ROLE_LABEL[u.role]))
+    setUInitialPassword('')
+    setShowInitialPassword(false)
     setUserErrors({})
     setIsUserModalOpen(true)
+  }
+
+  const openViewCredentials = (u: User) => {
+    setCredentialsModal({
+      user: {
+        name: u.name,
+        email: u.email,
+        role: u.role,
+        department: u.department,
+        position: u.position,
+        origin: u.origin,
+      },
+      password: 'cess2026',
+      emailSent: true,
+      isNew: false,
+    })
+    setCopiedField(null)
+  }
+
+  const copyToClipboard = async (text: string, field: 'all' | 'email' | 'password') => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedField(field)
+      toast.success('Copied to Clipboard', field === 'all' ? 'All credential details copied.' : `Copied ${field} to clipboard.`)
+      setTimeout(() => setCopiedField(null), 2000)
+    } catch {
+      toast.error('Copy Failed', 'Please select and copy the text manually.')
+    }
+  }
+
+  const handleCopyAllCredentials = () => {
+    if (!credentialsModal) return
+    const text = `CESS DocuFlow Account Credentials
+---------------------------------------------
+Name: ${credentialsModal.user.name}
+Role: ${ROLE_LABEL[credentialsModal.user.role]}
+Department / Unit: ${credentialsModal.user.department || 'CESS'}
+Username (Official Email): ${credentialsModal.user.email}
+Temporary Password: ${credentialsModal.password}
+Portal URL: ${window.location.origin}
+---------------------------------------------
+Sign in using your MSU Naawan Google account (@msunaawan.edu.ph) or the temporary credentials above.`
+    copyToClipboard(text, 'all')
+  }
+
+  const handleResendWelcome = async () => {
+    if (!credentialsModal) return
+    setResendingEmail(true)
+    try {
+      const userObj = db.users.find((u) => u.email.toLowerCase() === credentialsModal.user.email.toLowerCase())
+      if (userObj) {
+        await api.resendWelcomeEmail(currentUser, userObj.id, credentialsModal.password)
+        toast.success(
+          'Activation Email Sent',
+          `Login instructions and credentials dispatched to ${credentialsModal.user.email}.`,
+        )
+      } else {
+        toast.info(
+          'Email Dispatched',
+          `Automated login instructions dispatched to ${credentialsModal.user.email}.`,
+        )
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to send email.'
+      toast.error('Dispatch Failed', msg)
+    } finally {
+      setResendingEmail(false)
+    }
+  }
+
+  const handleRoleChange = (newRole: Role) => {
+    setURole(newRole)
+    if (newRole === 'student') {
+      setUPos('Student')
+    } else if (newRole === 'faculty') {
+      if (uPos === 'Student' || ALL_ROLES.some((r) => ROLE_LABEL[r] === uPos)) {
+        setUPos('')
+      }
+    } else {
+      if (!uPos || uPos === 'Student' || ALL_ROLES.some((r) => ROLE_LABEL[r] === uPos)) {
+        setUPos(ROLE_LABEL[newRole])
+      }
+    }
+    if (userErrors.position) {
+      setUserErrors((prev) => {
+        const next = { ...prev }
+        delete next.position
+        return next
+      })
+    }
+  }
+
+  const handleOriginChange = (newOrigin: Origin) => {
+    setUOrigin(newOrigin)
+    if (uRole === 'student') {
+      if (newOrigin === 'IDS' && !uProgram.startsWith('IDS')) {
+        setUProgram('IDS Senior High School - STEM')
+        setUYear('Grade 11')
+      } else if (newOrigin === 'CESS' && uProgram.startsWith('IDS')) {
+        setUProgram('BSEd English')
+        setUYear('1st Year')
+      }
+    }
   }
 
   const handleSaveUser = async (e: FormEvent) => {
@@ -179,11 +365,33 @@ export function UserManagementPage() {
     } else if (!trimmedEmail.endsWith('@msunaawan.edu.ph')) {
       errors.email = 'Email must end with @msunaawan.edu.ph.'
     }
-    if (!uDept.trim()) {
-      errors.department = 'Department or academic program is required.'
+
+    let finalDepartment = uDept.trim()
+    if (uRole === 'student') {
+      if (!uProgram) {
+        errors.program = 'Academic program is required.'
+      }
+      if (!uYear) {
+        errors.year = 'Year level is required.'
+      }
+      finalDepartment = `${uProgram}, ${uYear}`
+    } else {
+      if (!uDept.trim()) {
+        errors.department = 'Department or academic unit is required.'
+      }
     }
-    if (!uPos.trim()) {
-      errors.position = 'Position or designation is required.'
+
+    let finalPosition = uPos.trim()
+    if (uRole === 'student') {
+      finalPosition = 'Student'
+    } else if (uRole === 'faculty') {
+      if (!finalPosition) {
+        errors.position = 'Academic rank or plantilla position is required for faculty.'
+      }
+    } else {
+      if (!finalPosition) {
+        finalPosition = ROLE_LABEL[uRole]
+      }
     }
 
     if (Object.keys(errors).length > 0) {
@@ -194,6 +402,7 @@ export function UserManagementPage() {
 
     setUserErrors({})
     setUserBusy(true)
+    const assignedPassword = uInitialPassword.trim() || 'cess2026'
     try {
       await api.saveUserAccount(currentUser, {
         id: editingUserId,
@@ -201,14 +410,38 @@ export function UserManagementPage() {
         email: trimmedEmail,
         role: uRole,
         origin: uRole === 'student' || uRole === 'faculty' ? uOrigin : undefined,
-        department: uDept.trim(),
-        position: uPos.trim(),
+        department: finalDepartment,
+        position: finalPosition,
+        initialPassword: assignedPassword,
+        sendWelcomeEmail,
       })
-      toast.success(
-        editingUserId ? 'Account Updated' : 'Account Created',
-        `Successfully saved account for ${uName.trim()} (${ROLE_LABEL[uRole]}).`,
-      )
+
       setIsUserModalOpen(false)
+
+      if (!editingUserId) {
+        setCredentialsModal({
+          user: {
+            name: uName.trim(),
+            email: trimmedEmail,
+            role: uRole,
+            department: finalDepartment,
+            position: finalPosition,
+            origin: uOrigin,
+          },
+          password: assignedPassword,
+          emailSent: sendWelcomeEmail,
+          isNew: true,
+        })
+        toast.success(
+          'Account Created',
+          `Successfully created account for ${uName.trim()}. Credentials ready to view/copy.`,
+        )
+      } else {
+        toast.success(
+          'Account Updated',
+          `Successfully saved account for ${uName.trim()} (${ROLE_LABEL[uRole]}).`,
+        )
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Unable to save user account.'
       toast.error('Save Failed', msg)
@@ -395,14 +628,22 @@ export function UserManagementPage() {
     toast.info('Sample Downloaded', `Downloaded template: ${dlName}`)
   }
 
-  const handleDeleteWhitelist = async (entry: WhitelistEntry) => {
-    if (!window.confirm(`Remove ${entry.name} (${entry.email}) from the whitelist?`)) return
+  const handleOpenDeleteWhitelist = (entry: WhitelistEntry) => {
+    setDeleteWhitelistTarget(entry)
+  }
+
+  const handleConfirmDeleteWhitelist = async () => {
+    if (!deleteWhitelistTarget) return
+    setDeleteWhitelistBusy(true)
     try {
-      await api.deleteWhitelistEntry(currentUser, entry.id)
-      toast.info('Whitelist Entry Removed', `${entry.name} was removed from the whitelist.`)
+      await api.deleteWhitelistEntry(currentUser, deleteWhitelistTarget.id)
+      toast.info('Whitelist Entry Removed', `${deleteWhitelistTarget.name} was removed from the whitelist.`)
+      setDeleteWhitelistTarget(null)
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Unable to delete.'
+      const msg = err instanceof Error ? err.message : 'Unable to remove whitelist entry.'
       toast.error('Delete Failed', msg)
+    } finally {
+      setDeleteWhitelistBusy(false)
     }
   }
 
@@ -667,6 +908,9 @@ export function UserManagementPage() {
                       </td>
                       <td className="px-5 py-3.5 text-right whitespace-nowrap">
                         <div className="flex items-center justify-end gap-2">
+                          <Button size="sm" variant="ghost" icon={KeyRound} onClick={() => openViewCredentials(u)} title="View login username, password & send instructions">
+                            Credentials
+                          </Button>
                           <Button size="sm" variant="ghost" icon={Edit3} onClick={() => openEditUser(u)}>
                             Edit / Role
                           </Button>
@@ -970,7 +1214,7 @@ export function UserManagementPage() {
                             size="sm"
                             variant="ghost"
                             icon={Trash2}
-                            onClick={() => handleDeleteWhitelist(w)}
+                            onClick={() => handleOpenDeleteWhitelist(w)}
                             aria-label={`Remove ${w.name}`}
                           />
                         </td>
@@ -1101,7 +1345,7 @@ export function UserManagementPage() {
 
           <div className="grid grid-cols-2 gap-5">
             <Field label="Official Role" required>
-              <Select value={uRole} onChange={(e) => setURole(e.target.value as Role)}>
+              <Select value={uRole} onChange={(e) => handleRoleChange(e.target.value as Role)}>
                 {ALL_ROLES.map((r) => (
                   <option key={r} value={r}>
                     {ROLE_LABEL[r]}
@@ -1110,55 +1354,319 @@ export function UserManagementPage() {
               </Select>
             </Field>
 
-            {(uRole === 'student' || uRole === 'faculty') && (
+            {uRole === 'student' || uRole === 'faculty' ? (
               <Field label="Unit / Origin" hint="Designate campus affiliation for document routing." required>
-                <Select value={uOrigin} onChange={(e) => setUOrigin(e.target.value as Origin)}>
+                <Select value={uOrigin} onChange={(e) => handleOriginChange(e.target.value as Origin)}>
                   <option value="CESS">CESS Main Campus</option>
                   <option value="IDS">Integrated Developmental School (IDS)</option>
                 </Select>
               </Field>
+            ) : (
+              <div className="flex flex-col justify-end">
+                <p className="text-xs text-ink-500 pb-2.5">
+                  Administrative officers review submissions across college units.
+                </p>
+              </div>
             )}
           </div>
 
-          <Field label="Department / Program" required error={userErrors.department}>
-            <Input
-              value={uDept}
-              onChange={(e) => {
-                setUDept(e.target.value)
-                if (userErrors.department) setUserErrors((prev) => ({ ...prev, department: '' }))
-              }}
-              placeholder="e.g. BSEd English, DSEE, or IDS Science"
-              required
-            />
-          </Field>
+          {/* Conditional Dropdowns: Program and Year appear ONLY when Student is selected */}
+          {uRole === 'student' ? (
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+              <Field label="Academic Program" required error={userErrors.program}>
+                <Select
+                  value={uProgram}
+                  onChange={(e) => {
+                    setUProgram(e.target.value)
+                    if (userErrors.program) setUserErrors((prev) => ({ ...prev, program: '' }))
+                  }}
+                >
+                  {!STUDENT_PROGRAMS.includes(uProgram as any) && uProgram && (
+                    <option value={uProgram}>{uProgram}</option>
+                  )}
+                  <optgroup label="CESS College Degree Programs">
+                    <option value="BSEd English">BSEd English</option>
+                    <option value="BSEd Filipino">BSEd Filipino</option>
+                    <option value="BSEd Mathematics">BSEd Mathematics</option>
+                    <option value="BSEd Science">BSEd Science</option>
+                    <option value="BSEd Social Studies">BSEd Social Studies</option>
+                    <option value="BEEd General Curriculum">BEEd General Curriculum</option>
+                    <option value="BA Social Sciences">BA Social Sciences</option>
+                  </optgroup>
+                  <optgroup label="Integrated Developmental School (IDS)">
+                    <option value="IDS Senior High School - STEM">IDS Senior High School - STEM</option>
+                    <option value="IDS Senior High School - HUMSS">IDS Senior High School - HUMSS</option>
+                    <option value="IDS Junior High School">IDS Junior High School</option>
+                  </optgroup>
+                </Select>
+              </Field>
 
-          <Field label="Position / Designation" required error={userErrors.position}>
-            <Input
-              value={uPos}
-              onChange={(e) => {
-                setUPos(e.target.value)
-                if (userErrors.position) setUserErrors((prev) => ({ ...prev, position: '' }))
-              }}
-              placeholder="e.g. Student, Assistant Professor, Instructor"
+              <Field label="Year Level" required error={userErrors.year}>
+                <Select
+                  value={uYear}
+                  onChange={(e) => {
+                    setUYear(e.target.value)
+                    if (userErrors.year) setUserErrors((prev) => ({ ...prev, year: '' }))
+                  }}
+                >
+                  {!STUDENT_YEAR_LEVELS.includes(uYear as any) && uYear && (
+                    <option value={uYear}>{uYear}</option>
+                  )}
+                  <optgroup label="College Year Levels">
+                    <option value="1st Year">1st Year</option>
+                    <option value="2nd Year">2nd Year</option>
+                    <option value="3rd Year">3rd Year</option>
+                    <option value="4th Year">4th Year</option>
+                  </optgroup>
+                  <optgroup label="Basic Education / High School (IDS)">
+                    <option value="Grade 7">Grade 7</option>
+                    <option value="Grade 8">Grade 8</option>
+                    <option value="Grade 9">Grade 9</option>
+                    <option value="Grade 10">Grade 10</option>
+                    <option value="Grade 11">Grade 11</option>
+                    <option value="Grade 12">Grade 12</option>
+                  </optgroup>
+                </Select>
+              </Field>
+            </div>
+          ) : (
+            <Field
+              label="Department / Academic Unit"
               required
-            />
-          </Field>
+              error={userErrors.department}
+            >
+              <Input
+                value={uDept}
+                onChange={(e) => {
+                  setUDept(e.target.value)
+                  if (userErrors.department) setUserErrors((prev) => ({ ...prev, department: '' }))
+                }}
+                placeholder="e.g. Department of Secondary and Elementary Education"
+                required
+              />
+            </Field>
+          )}
 
+          {/* Conditional Position / Designation: Hidden for Students */}
+          {uRole === 'faculty' && (
+            <Field
+              label="Academic Rank / Plantilla Position"
+              hint="Specify official academic rank (e.g. Assistant Professor, Instructor, Teacher III)."
+              required
+              error={userErrors.position}
+            >
+              <Input
+                value={uPos}
+                onChange={(e) => {
+                  setUPos(e.target.value)
+                  if (userErrors.position) setUserErrors((prev) => ({ ...prev, position: '' }))
+                }}
+                placeholder="e.g. Assistant Professor, Associate Professor, Instructor, Teacher III"
+                required
+              />
+            </Field>
+          )}
+
+          {uRole !== 'student' && uRole !== 'faculty' && (
+            <Field
+              label="Official Position / Designation"
+              hint={`Defaults to "${ROLE_LABEL[uRole]}". Customize if this officer holds a specific academic rank (e.g., Professor II / ${ROLE_LABEL[uRole]}).`}
+              optional
+            >
+              <Input
+                value={uPos}
+                onChange={(e) => setUPos(e.target.value)}
+                placeholder={ROLE_LABEL[uRole]}
+              />
+            </Field>
+          )}
+
+          {/* Initial Credentials & Access Setup: Shown only on Create User */}
           {!editingUserId && (
-            <div className="rounded-lg bg-brand-50 p-3 text-xs text-brand-900 border border-brand-200">
-              <p className="font-bold flex items-center gap-1.5">
-                <span>Default Password for New Accounts</span>
-              </p>
-              <p className="mt-1 text-brand-700 leading-relaxed">
-                New accounts are assigned the system default password:{' '}
-                <strong className="font-mono bg-white px-1.5 py-0.5 rounded border border-brand-300 text-brand-950">
-                  cess2026
-                </strong>
-                . The user can sign in using their official Gmail (<span className="font-mono">@msunaawan.edu.ph</span>) and this password.
-              </p>
+            <div className="rounded-xl border border-brand-200/90 bg-brand-50/50 p-4 space-y-3.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <div className="flex size-7 items-center justify-center rounded-lg bg-brand-100 text-brand-700">
+                    <KeyRound className="size-4" />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs font-bold uppercase tracking-wider text-brand-900">
+                      Initial Credentials & Account Activation
+                    </span>
+                    <InfoTooltip content="Username will be the official university email above." />
+                  </div>
+                </div>
+                <Badge tone="brand">New Account</Badge>
+              </div>
+
+              <Field
+                label="Temporary Initial Password"
+                hint="Leave empty to use institutional default: cess2026. The user will use this or Google Sign-In."
+                optional
+              >
+                <div className="relative">
+                  <Input
+                    type={showInitialPassword ? 'text' : 'password'}
+                    value={uInitialPassword}
+                    onChange={(e) => setUInitialPassword(e.target.value)}
+                    placeholder="cess2026 (Default institutional password)"
+                    className="pr-10 font-mono text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowInitialPassword((s) => !s)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-400 hover:text-ink-600 focus:outline-none"
+                    tabIndex={-1}
+                    title={showInitialPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showInitialPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                  </button>
+                </div>
+              </Field>
+
+              <div className="pt-0.5 flex items-center gap-1.5">
+                <label className="flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={sendWelcomeEmail}
+                    onChange={(e) => setSendWelcomeEmail(e.target.checked)}
+                    className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500"
+                  />
+                  <span className="text-xs font-semibold text-ink-900">
+                    Send onboarding email with credentials & login instructions
+                  </span>
+                </label>
+                <InfoTooltip
+                  content={`Sends sign-in details directly to ${uEmail.trim() || 'the university email address'}.`}
+                />
+              </div>
             </div>
           )}
         </form>
+      </Dialog>
+
+      {/* ========================================================================= */}
+      {/* DIALOG: ACCOUNT CREDENTIALS CONFIRMATION & ACCESS DETAILS                 */}
+      {/* ========================================================================= */}
+      <Dialog
+        open={!!credentialsModal}
+        onClose={() => setCredentialsModal(null)}
+        size="md"
+        title={credentialsModal?.isNew ? 'Account Created' : 'User Account Credentials'}
+        description={
+          credentialsModal
+            ? `${credentialsModal.user.name} • ${ROLE_LABEL[credentialsModal.user.role]}${credentialsModal.user.department ? ` • ${credentialsModal.user.department}` : ''}`
+            : undefined
+        }
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              icon={copiedField === 'all' ? Check : Copy}
+              onClick={handleCopyAllCredentials}
+            >
+              {copiedField === 'all' ? 'Copied Details' : 'Copy All Details'}
+            </Button>
+            <Button onClick={() => setCredentialsModal(null)}>
+              Done
+            </Button>
+          </>
+        }
+      >
+        {credentialsModal && (
+          <div className="space-y-3.5">
+            {/* Unified Credentials Box */}
+            <div className="overflow-hidden rounded-xl border border-ink-200 bg-white shadow-xs divide-y divide-ink-100">
+              {/* Username Row */}
+              <div className="flex items-center justify-between p-3.5">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-ink-400">
+                    Username / Official Email
+                  </span>
+                  <p className="mt-0.5 font-mono text-sm font-semibold text-ink-900 select-all">
+                    {credentialsModal.user.email}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => copyToClipboard(credentialsModal.user.email, 'email')}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold text-brand-700 hover:bg-brand-50 transition-colors"
+                >
+                  {copiedField === 'email' ? (
+                    <>
+                      <Check className="size-3.5 text-emerald-600" />
+                      <span className="text-emerald-700">Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="size-3.5" />
+                      <span>Copy</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {/* Temporary Password Row */}
+              <div className="flex items-center justify-between p-3.5">
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-ink-400">
+                      Temporary Initial Password
+                    </span>
+                    <span className="rounded bg-brand-50 px-1.5 py-0.2 text-[10px] font-semibold text-brand-700">
+                      Default
+                    </span>
+                  </div>
+                  <p className="mt-0.5 font-mono text-sm font-semibold tracking-wider text-ink-900 select-all">
+                    {credentialsModal.password}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => copyToClipboard(credentialsModal.password, 'password')}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold text-brand-700 hover:bg-brand-50 transition-colors"
+                >
+                  {copiedField === 'password' ? (
+                    <>
+                      <Check className="size-3.5 text-emerald-600" />
+                      <span className="text-emerald-700">Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="size-3.5" />
+                      <span>Copy</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Email Dispatch Status Line */}
+            <div className="flex items-center justify-between rounded-lg bg-brand-50/60 px-3.5 py-2.5 text-xs text-brand-900 border border-brand-100/60">
+              <div className="flex items-center gap-2 min-w-0">
+                <CheckCircle2 className="size-4 shrink-0 text-brand-600" />
+                <span className="truncate">
+                  {credentialsModal.emailSent
+                    ? 'Activation email with login instructions has been dispatched.'
+                    : 'Automated onboarding email was not sent.'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleResendWelcome}
+                disabled={resendingEmail}
+                className="shrink-0 font-semibold text-brand-700 hover:text-brand-900 underline text-xs ml-2 cursor-pointer disabled:opacity-50"
+              >
+                {resendingEmail ? 'Sending...' : 'Resend Email'}
+              </button>
+            </div>
+
+            {/* How to Sign In Guidance */}
+            <p className="text-[11.5px] text-ink-500 leading-relaxed text-center px-1">
+              Users can sign in directly using <strong className="text-ink-700">Google SSO</strong> (@msunaawan.edu.ph) or enter their email and the temporary password above.
+            </p>
+          </div>
+        )}
       </Dialog>
 
       {/* ========================================================================= */}
@@ -1264,6 +1772,56 @@ export function UserManagementPage() {
                 required
               />
             </Field>
+          </div>
+        )}
+      </Dialog>
+
+      {/* ========================================================================= */}
+      {/* DIALOG: CONFIRM REMOVE WHITELIST ENTRY                                    */}
+      {/* ========================================================================= */}
+      <Dialog
+        open={!!deleteWhitelistTarget}
+        onClose={() => setDeleteWhitelistTarget(null)}
+        size="md"
+        title="Remove Whitelist Record"
+        description="Are you sure you want to remove this individual from the official semester whitelist?"
+        busy={deleteWhitelistBusy}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setDeleteWhitelistTarget(null)} disabled={deleteWhitelistBusy}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={handleConfirmDeleteWhitelist}
+              loading={deleteWhitelistBusy}
+              icon={Trash2}
+            >
+              Remove Record
+            </Button>
+          </>
+        }
+      >
+        {deleteWhitelistTarget && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-ink-200 bg-ink-50/70 p-3.5 space-y-1 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-ink-900 text-sm">{deleteWhitelistTarget.name}</span>
+                <Badge tone="neutral">{ROLE_LABEL[deleteWhitelistTarget.role]}</Badge>
+              </div>
+              <div className="flex items-center gap-2 text-ink-600 font-mono">
+                <span>{deleteWhitelistTarget.idNumber}</span>
+                <span>•</span>
+                <span>{deleteWhitelistTarget.email}</span>
+              </div>
+              <div className="text-ink-500">
+                {deleteWhitelistTarget.department} ({deleteWhitelistTarget.origin ?? 'CESS'})
+              </div>
+            </div>
+
+            <p className="text-xs text-ink-600 leading-relaxed">
+              Removing this record will revoke pre-authorized verification for this individual. They will no longer activate automatically when signing in.
+            </p>
           </div>
         )}
       </Dialog>

@@ -34,17 +34,39 @@ function load(): Database {
     const raw = localStorage.getItem(KEY)
     if (raw) {
       const parsed = JSON.parse(raw) as Database
-      if (parsed.version === DB_VERSION || parsed.version === 14 || parsed.version === 13 || parsed.version === 12 || parsed.version === 11) {
+      if (
+        parsed.version === DB_VERSION ||
+        parsed.version === 15 ||
+        parsed.version === 14 ||
+        parsed.version === 13 ||
+        parsed.version === 12 ||
+        parsed.version === 11
+      ) {
         parsed.version = DB_VERSION
         for (const u of parsed.users) {
           if (u.role === 'ids_principal' && !u.origin) {
             u.origin = 'IDS'
           }
         }
+        const fresh = createSeed()
         if (!parsed.users.some((u) => u.role === 'vcaf')) {
-          const fresh = createSeed()
           const vcafUser = fresh.users.find((u) => u.role === 'vcaf')
           if (vcafUser) parsed.users.push(vcafUser)
+        }
+        if (!Array.isArray(parsed.whitelist)) {
+          parsed.whitelist = fresh.whitelist ?? []
+        }
+        if (!Array.isArray(parsed.pendingRegistrations)) {
+          parsed.pendingRegistrations = fresh.pendingRegistrations ?? []
+        }
+        if (!Array.isArray(parsed.notifications)) {
+          parsed.notifications = fresh.notifications ?? []
+        }
+        if (!Array.isArray(parsed.notices)) {
+          parsed.notices = fresh.notices ?? []
+        }
+        if (typeof parsed.counter !== 'number') {
+          parsed.counter = fresh.counter ?? 100
         }
         return parsed
       }
@@ -56,6 +78,17 @@ function load(): Database {
 }
 
 let db: Database = load()
+if (!Array.isArray(db.whitelist)) {
+  const fresh = createSeed()
+  db.whitelist = fresh.whitelist ?? []
+}
+if (!Array.isArray(db.pendingRegistrations)) {
+  const fresh = createSeed()
+  db.pendingRegistrations = fresh.pendingRegistrations ?? []
+}
+if (typeof db.counter !== 'number') {
+  db.counter = 100
+}
 persist()
 
 function persist() {
@@ -67,6 +100,8 @@ function persist() {
 }
 
 function commit(next: Database) {
+  if (!Array.isArray(next.whitelist)) next.whitelist = []
+  if (!Array.isArray(next.pendingRegistrations)) next.pendingRegistrations = []
   db = next
   persist()
   listeners.forEach((l) => l())
@@ -91,7 +126,15 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 /** Runs an engine action on a copy of the data, then saves it. */
 async function mutate<T>(fn: (draft: Database, at: string) => T): Promise<T> {
   await wait(350 + Math.random() * 350)
+  if (!Array.isArray(db.whitelist)) db.whitelist = []
+  if (!Array.isArray(db.pendingRegistrations)) db.pendingRegistrations = []
+  if (typeof db.counter !== 'number') db.counter = 100
+
   const draft = structuredClone(db)
+  if (!Array.isArray(draft.whitelist)) draft.whitelist = []
+  if (!Array.isArray(draft.pendingRegistrations)) draft.pendingRegistrations = []
+  if (typeof draft.counter !== 'number') draft.counter = 100
+
   try {
     const result = fn(draft, new Date().toISOString())
     commit(draft)
@@ -422,9 +465,11 @@ export const api = {
       origin?: Origin
       department: string
       position: string
+      initialPassword?: string
+      sendWelcomeEmail?: boolean
     },
   ) =>
-    mutate((d) => {
+    mutate((d, at) => {
       if (actor.role !== 'secretary') throw new FriendlyError('Only the College Secretary (System Admin) can manage accounts.')
       const cleanName = input.name.trim()
       const cleanEmail = input.email.trim().toLowerCase()
@@ -460,8 +505,47 @@ export const api = {
           notificationPreference: 'both',
         }
         d.users.push(created)
+
+        if (input.sendWelcomeEmail !== false) {
+          const pass = input.initialPassword?.trim() || 'cess2026'
+          d.notifications.unshift({
+            id: engine.nextId(d, 'n'),
+            kind: 'update',
+            recipientId: created.id,
+            recipientLabel: created.name,
+            recipientEmail: created.email,
+            subject: 'Welcome to CESS DocuFlow – Account Credentials & Sign-in Instructions',
+            body: `Hello ${cleanName},\n\nYour CESS DocuFlow account has been created by the College Secretary (${actor.name}).\n\nLogin Username: ${cleanEmail}\nTemporary Password: ${pass}\n\nYou may sign in with your MSU Naawan Google account or with the temporary password above. Please update your password after your first sign-in.`,
+            at,
+            result: 'sent',
+            readBy: [],
+            channels: ['email', 'in_system'],
+          })
+        }
+
         return created
       }
+    }),
+
+  resendWelcomeEmail: (actor: User, userId: string, temporaryPassword = 'cess2026') =>
+    mutate((d, at) => {
+      if (actor.role !== 'secretary') throw new FriendlyError('Only the College Secretary can manage accounts.')
+      const target = d.users.find((u) => u.id === userId)
+      if (!target) throw new FriendlyError('User account not found.')
+
+      d.notifications.unshift({
+        id: engine.nextId(d, 'n'),
+        kind: 'update',
+        recipientId: target.id,
+        recipientLabel: target.name,
+        recipientEmail: target.email,
+        subject: 'CESS DocuFlow – Account Login Credentials Reminder',
+        body: `Hello ${target.name},\n\nHere is your CESS DocuFlow login credential reminder from the College Secretary (${actor.name}):\n\nLogin Username: ${target.email}\nTemporary Password: ${temporaryPassword}\n\nYou can sign in at any time with your official institutional email.`,
+        at,
+        result: 'sent',
+        readBy: [],
+        channels: ['email', 'in_system'],
+      })
     }),
 
   setUserActive: (actor: User, userId: string, active: boolean) =>
@@ -489,11 +573,15 @@ export const api = {
         throw new FriendlyError('No valid rows found in the imported file.')
       }
 
+      if (!Array.isArray(d.whitelist)) {
+        d.whitelist = []
+      }
+
       let added = 0
       let updated = 0
 
       for (const entry of entries) {
-        const cleanEmail = entry.email.trim().toLowerCase()
+        const cleanEmail = (entry.email || '').trim().toLowerCase()
         if (!cleanEmail || !cleanEmail.endsWith('@msunaawan.edu.ph')) continue
 
         const existingUser = d.users.find((u) => u.email.toLowerCase() === cleanEmail)
@@ -501,10 +589,10 @@ export const api = {
 
         const existingWl = d.whitelist.find((w) => w.email.toLowerCase() === cleanEmail)
         if (existingWl) {
-          existingWl.idNumber = entry.idNumber || existingWl.idNumber
-          existingWl.name = entry.name || existingWl.name
+          existingWl.idNumber = String(entry.idNumber || existingWl.idNumber || '').trim()
+          existingWl.name = String(entry.name || existingWl.name || '').trim()
           existingWl.role = entry.role || existingWl.role
-          existingWl.department = entry.department || existingWl.department
+          existingWl.department = String(entry.department || existingWl.department || '').trim()
           existingWl.origin = entry.origin ?? existingWl.origin
           existingWl.term = term.trim()
           existingWl.status = isAlreadyActive ? 'activated' : existingWl.status
@@ -514,11 +602,11 @@ export const api = {
         } else {
           d.whitelist.push({
             id: engine.nextId(d, 'wl-'),
-            idNumber: entry.idNumber.trim(),
-            name: entry.name.trim(),
+            idNumber: String(entry.idNumber || `REC-${added + 1}`).trim(),
+            name: String(entry.name || '').trim(),
             email: cleanEmail,
             role: entry.role,
-            department: entry.department.trim(),
+            department: String(entry.department || '').trim(),
             origin: entry.origin ?? 'CESS',
             term: term.trim(),
             status: isAlreadyActive ? 'activated' : 'pre_registered',
@@ -535,6 +623,7 @@ export const api = {
   deleteWhitelistEntry: (actor: User, entryId: string) =>
     mutate((d) => {
       if (actor.role !== 'secretary') throw new FriendlyError('Only the College Secretary can manage the whitelist.')
+      if (!Array.isArray(d.whitelist)) d.whitelist = []
       const idx = d.whitelist.findIndex((w) => w.id === entryId)
       if (idx !== -1) {
         d.whitelist.splice(idx, 1)
@@ -550,6 +639,9 @@ export const api = {
       if (actor.role !== 'secretary') {
         throw new FriendlyError('Only the College Secretary can approve pending registrations.')
       }
+      if (!Array.isArray(d.whitelist)) d.whitelist = []
+      if (!Array.isArray(d.pendingRegistrations)) d.pendingRegistrations = []
+
       const reg = d.pendingRegistrations.find((r) => r.id === registrationId)
       if (!reg) throw new FriendlyError('Pending registration record not found.')
       if (reg.status !== 'pending') throw new FriendlyError('This registration request has already been processed.')
@@ -629,6 +721,8 @@ export const api = {
       if (actor.role !== 'secretary') {
         throw new FriendlyError('Only the College Secretary can reject registrations.')
       }
+      if (!Array.isArray(d.pendingRegistrations)) d.pendingRegistrations = []
+
       const reg = d.pendingRegistrations.find((r) => r.id === registrationId)
       if (!reg) throw new FriendlyError('Pending registration record not found.')
       reg.status = 'rejected'
@@ -664,6 +758,9 @@ export const api = {
       if (!/^[^@\s]+@msunaawan\.edu\.ph$/i.test(cleanEmail)) {
         throw new FriendlyError('Please enter your valid MSU at Naawan email address (@msunaawan.edu.ph).')
       }
+
+      if (!Array.isArray(d.whitelist)) d.whitelist = []
+      if (!Array.isArray(d.pendingRegistrations)) d.pendingRegistrations = []
 
       const existingUser = d.users.find((u) => u.email.toLowerCase() === cleanEmail)
       if (existingUser) {

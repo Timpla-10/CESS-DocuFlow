@@ -23,6 +23,17 @@ export const OFFICE_LABEL: Record<OfficeId, string> = {
   chancellor: 'Office of the Chancellor',
 }
 
+/** Concise office titles for compact tables, badges, and route steppers. */
+export const SHORT_OFFICE_LABEL: Record<OfficeId, string> = {
+  secretary: 'Secretary',
+  chairperson: 'Chair',
+  ids_principal: 'Principal',
+  dean: 'Dean',
+  ovcaa: 'OVCAA',
+  vcaf: 'VCAF',
+  chancellor: 'Chancellor',
+}
+
 /** Short plain-language explanations shown where an office name may be unfamiliar. */
 export const OFFICE_HELP: Record<OfficeId, string> = {
   secretary: 'Receives, records, and releases all CESS documents.',

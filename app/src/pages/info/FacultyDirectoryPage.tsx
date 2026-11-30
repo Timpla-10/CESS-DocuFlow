@@ -10,10 +10,11 @@ import {
 } from 'lucide-react'
 import { useState, type ChangeEvent } from 'react'
 import { useUser } from '../../app/session'
+import { Dialog } from '../../components/Dialog'
 import { Input } from '../../components/form'
 import { SyllabusPreviewModal } from '../../components/SyllabusPreviewModal'
 import { useToast } from '../../components/Toast'
-import { Avatar, Badge, Card, EmptyState, PageHeader, Segmented } from '../../components/ui'
+import { Avatar, Badge, Button, Card, EmptyState, PageHeader, Segmented } from '../../components/ui'
 import { downloadGeneratedPdf } from '../../content/language'
 import { api, useDb } from '../../data/store'
 import type { FacultyEntry, Subject, SyllabusTemplate } from '../../data/types'
@@ -43,6 +44,8 @@ export function FacultyDirectoryPage() {
   const [isUploadingTemplate, setIsUploadingTemplate] = useState(false)
   const [previewSyllabus, setPreviewSyllabus] = useState<{ faculty: FacultyEntry; subject: Subject } | null>(null)
   const [previewTemplate, setPreviewTemplate] = useState(false)
+  const [deleteSyllabusTarget, setDeleteSyllabusTarget] = useState<{ facultyId: string; subjectCode: string } | null>(null)
+  const [deleteSyllabusBusy, setDeleteSyllabusBusy] = useState(false)
 
   // Determine scoped faculty list by role (PM-FEEDBACK-3, 4, 5)
   const scopedFaculty = (() => {
@@ -165,14 +168,22 @@ export function FacultyDirectoryPage() {
     }
   }
 
-  const handleRemoveMySyllabus = async (facultyId: string, subjectCode: string) => {
-    if (!window.confirm(`Are you sure you want to remove your uploaded syllabus for ${subjectCode}?`)) return
+  const handleOpenRemoveSyllabus = (facultyId: string, subjectCode: string) => {
+    setDeleteSyllabusTarget({ facultyId, subjectCode })
+  }
+
+  const handleConfirmRemoveSyllabus = async () => {
+    if (!deleteSyllabusTarget) return
+    setDeleteSyllabusBusy(true)
     try {
-      await api.removeFacultySyllabus(user, facultyId, subjectCode)
-      toast.info('Syllabus Removed', `Removed syllabus for ${subjectCode}.`)
+      await api.removeFacultySyllabus(user, deleteSyllabusTarget.facultyId, deleteSyllabusTarget.subjectCode)
+      toast.info('Syllabus Removed', `Removed syllabus for ${deleteSyllabusTarget.subjectCode}.`)
+      setDeleteSyllabusTarget(null)
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Unable to remove syllabus.'
       toast.error('Removal Failed', msg)
+    } finally {
+      setDeleteSyllabusBusy(false)
     }
   }
 
@@ -481,7 +492,7 @@ export function FacultyDirectoryPage() {
                                     </label>
                                     <button
                                       type="button"
-                                      onClick={() => handleRemoveMySyllabus(fac.id, sub.code)}
+                                      onClick={() => handleOpenRemoveSyllabus(fac.id, sub.code)}
                                       className="inline-flex items-center gap-1 rounded-lg bg-danger-50 px-2 py-1 text-xs font-medium text-danger-700 ring-1 ring-danger-200 hover:bg-danger-100 transition"
                                       title="Remove this syllabus file"
                                     >
@@ -533,6 +544,39 @@ export function FacultyDirectoryPage() {
           template={syllabusTemplate}
         />
       )}
+
+      {/* Confirmation Dialog: Remove Syllabus */}
+      <Dialog
+        open={!!deleteSyllabusTarget}
+        onClose={() => setDeleteSyllabusTarget(null)}
+        size="md"
+        title="Remove Uploaded Syllabus"
+        description={
+          deleteSyllabusTarget
+            ? `Are you sure you want to remove your uploaded syllabus for ${deleteSyllabusTarget.subjectCode}?`
+            : undefined
+        }
+        busy={deleteSyllabusBusy}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setDeleteSyllabusTarget(null)} disabled={deleteSyllabusBusy}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={handleConfirmRemoveSyllabus}
+              loading={deleteSyllabusBusy}
+              icon={Trash2}
+            >
+              Remove Syllabus
+            </Button>
+          </>
+        }
+      >
+        <p className="text-xs text-ink-600 leading-relaxed">
+          The uploaded syllabus document will be removed from this course entry. You can upload a new or updated syllabus file at any time.
+        </p>
+      </Dialog>
     </div>
   )
 }

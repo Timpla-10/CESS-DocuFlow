@@ -28,6 +28,7 @@ export function NoticesPage() {
   const [summary, setSummary] = useState('')
   const [fileName, setFileName] = useState('')
   const [isPosting, setIsPosting] = useState(false)
+  const [titleError, setTitleError] = useState<string | null>(null)
 
   // Edit notice state
   const [editingNotice, setEditingNotice] = useState<Notice | null>(null)
@@ -36,6 +37,7 @@ export function NoticesPage() {
   const [editSummary, setEditSummary] = useState('')
   const [editFileName, setEditFileName] = useState('')
   const [isUpdating, setIsUpdating] = useState(false)
+  const [editTitleError, setEditTitleError] = useState<string | null>(null)
 
   // Delete notice state
   const [deletingNotice, setDeletingNotice] = useState<Notice | null>(null)
@@ -46,9 +48,11 @@ export function NoticesPage() {
   const handlePost = async (e: FormEvent) => {
     e.preventDefault()
     if (!title.trim()) {
+      setTitleError('Please enter a title for this announcement.')
       toast.error('Validation Error', 'Please enter a title for this announcement.')
       return
     }
+    setTitleError(null)
 
     setIsPosting(true)
     try {
@@ -66,6 +70,7 @@ export function NoticesPage() {
       setTitle('')
       setSummary('')
       setFileName('')
+      setTitleError(null)
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Publish failed.'
       toast.error('Unable to Publish', msg)
@@ -78,9 +83,11 @@ export function NoticesPage() {
     e.preventDefault()
     if (!editingNotice) return
     if (!editTitle.trim()) {
+      setEditTitleError('Please enter a title for this announcement.')
       toast.error('Validation Error', 'Please enter a title for this announcement.')
       return
     }
+    setEditTitleError(null)
 
     setIsUpdating(true)
     try {
@@ -95,6 +102,7 @@ export function NoticesPage() {
         'The announcement was successfully updated.'
       )
       setEditingNotice(null)
+      setEditTitleError(null)
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Update failed.'
       toast.error('Unable to Update', msg)
@@ -129,7 +137,13 @@ export function NoticesPage() {
         description="Official college notices, meeting announcements, and approved minutes released for faculty and staff review."
         actions={
           canPost ? (
-            <Button onClick={() => setIsPostOpen(true)} icon={Plus}>
+            <Button
+              onClick={() => {
+                setTitleError(null)
+                setIsPostOpen(true)
+              }}
+              icon={Plus}
+            >
               Publish Announcement
             </Button>
           ) : undefined
@@ -206,6 +220,7 @@ export function NoticesPage() {
                           setEditTitle(n.title)
                           setEditSummary(n.summary)
                           setEditFileName(n.fileName)
+                          setEditTitleError(null)
                         }}
                         className="inline-flex items-center gap-1 rounded-lg border border-ink-200 bg-white px-2.5 py-1 text-xs font-semibold text-ink-700 shadow-2xs hover:bg-ink-50 hover:text-brand-900 transition active:scale-95 cursor-pointer"
                         title="Edit announcement"
@@ -234,14 +249,24 @@ export function NoticesPage() {
       {/* Publish Dialog */}
       <Dialog
         open={isPostOpen}
-        onClose={() => setIsPostOpen(false)}
+        onClose={() => {
+          setIsPostOpen(false)
+          setTitleError(null)
+        }}
         size="lg"
         title="Publish Notice or Minutes"
         description="Share official college notices or approved meeting minutes. All active faculty members will receive an automated email alert."
         busy={isPosting}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setIsPostOpen(false)} disabled={isPosting}>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setIsPostOpen(false)
+                setTitleError(null)
+              }}
+              disabled={isPosting}
+            >
               Cancel
             </Button>
             <Button onClick={handlePost} loading={isPosting} icon={Send}>
@@ -261,11 +286,14 @@ export function NoticesPage() {
             </Select>
           </Field>
 
-          <Field label="Announcement Title" required>
+          <Field label="Announcement Title" required error={titleError}>
             <Input
               type="text"
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => {
+                setTitle(e.target.value)
+                if (titleError) setTitleError(null)
+              }}
               placeholder="e.g. Faculty Meeting on Midterm Submissions..."
             />
           </Field>
@@ -293,14 +321,24 @@ export function NoticesPage() {
       {/* Edit Dialog */}
       <Dialog
         open={!!editingNotice}
-        onClose={() => setEditingNotice(null)}
+        onClose={() => {
+          setEditingNotice(null)
+          setEditTitleError(null)
+        }}
         size="lg"
         title={editKind === 'notice' ? 'Edit College Notice' : 'Edit Minutes of Meeting'}
         description="Update the announcement details, summary, or attachment file name."
         busy={isUpdating}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setEditingNotice(null)} disabled={isUpdating}>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setEditingNotice(null)
+                setEditTitleError(null)
+              }}
+              disabled={isUpdating}
+            >
               Cancel
             </Button>
             <Button onClick={handleUpdate} loading={isUpdating}>
@@ -320,11 +358,14 @@ export function NoticesPage() {
             </Select>
           </Field>
 
-          <Field label="Announcement Title" required>
+          <Field label="Announcement Title" required error={editTitleError}>
             <Input
               type="text"
               value={editTitle}
-              onChange={(e) => setEditTitle(e.target.value)}
+              onChange={(e) => {
+                setEditTitle(e.target.value)
+                if (editTitleError) setEditTitleError(null)
+              }}
               placeholder="e.g. Faculty Meeting on Midterm Submissions..."
             />
           </Field>

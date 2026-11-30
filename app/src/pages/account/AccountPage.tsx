@@ -48,6 +48,7 @@ export function AccountPage() {
   const [confirmPw, setConfirmPw] = useState('')
   const [pwError, setPwError] = useState<string | null>(null)
   const [pwBusy, setPwBusy] = useState(false)
+  const [fieldErrors, setFieldErrors] = useState<{ currentPw?: string; newPw?: string; confirmPw?: string }>({})
 
   const handleSaveNotifPref = async (e: FormEvent) => {
     e.preventDefault()
@@ -65,19 +66,28 @@ export function AccountPage() {
 
   const handlePasswordSubmit = (e: FormEvent) => {
     e.preventDefault()
+    const errs: { currentPw?: string; newPw?: string; confirmPw?: string } = {}
     if (!currentPw) {
-      setPwError('Please enter your current password.')
-      return
+      errs.currentPw = 'Please enter your current password.'
     }
-    if (newPw.length < 8) {
-      setPwError('Your new password must be at least 8 characters long.')
-      return
+    if (!newPw) {
+      errs.newPw = 'Please enter your new password.'
+    } else if (newPw.length < 8) {
+      errs.newPw = 'Your new password must be at least 8 characters long.'
     }
-    if (newPw !== confirmPw) {
-      setPwError('The new passwords you entered do not match.')
+    if (!confirmPw) {
+      errs.confirmPw = 'Please re-enter your new password.'
+    } else if (newPw && newPw !== confirmPw) {
+      errs.confirmPw = 'The new passwords you entered do not match.'
+    }
+
+    if (Object.keys(errs).length > 0) {
+      setFieldErrors(errs)
+      setPwError(Object.values(errs)[0])
       return
     }
 
+    setFieldErrors({})
     setPwBusy(true)
     setPwError(null)
     setTimeout(() => {
@@ -225,29 +235,38 @@ export function AccountPage() {
             </div>
           )}
 
-          <Field label="Current Password" required>
+          <Field label="Current Password" required error={fieldErrors.currentPw}>
             <Input
               type="password"
               value={currentPw}
-              onChange={(e) => setCurrentPw(e.target.value)}
+              onChange={(e) => {
+                setCurrentPw(e.target.value)
+                if (fieldErrors.currentPw) setFieldErrors((p) => ({ ...p, currentPw: undefined }))
+              }}
               placeholder="Enter current password"
             />
           </Field>
 
-          <Field label="New Password" required hint="Must be at least 8 characters.">
+          <Field label="New Password" required hint="Must be at least 8 characters." error={fieldErrors.newPw}>
             <Input
               type="password"
               value={newPw}
-              onChange={(e) => setNewPw(e.target.value)}
+              onChange={(e) => {
+                setNewPw(e.target.value)
+                if (fieldErrors.newPw) setFieldErrors((p) => ({ ...p, newPw: undefined }))
+              }}
               placeholder="Enter new password"
             />
           </Field>
 
-          <Field label="Confirm New Password" required>
+          <Field label="Confirm New Password" required error={fieldErrors.confirmPw}>
             <Input
               type="password"
               value={confirmPw}
-              onChange={(e) => setConfirmPw(e.target.value)}
+              onChange={(e) => {
+                setConfirmPw(e.target.value)
+                if (fieldErrors.confirmPw) setFieldErrors((p) => ({ ...p, confirmPw: undefined }))
+              }}
               placeholder="Re-enter new password"
             />
           </Field>

@@ -24,7 +24,7 @@ import {
 } from './engine'
 import type { Database, DocumentType, ExternalOfficeItem, User } from './types'
 
-export const DB_VERSION = 15
+export const DB_VERSION = 16
 export const DEMO_PASSWORD = 'cess2026'
 
 
