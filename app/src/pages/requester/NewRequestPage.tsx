@@ -9,25 +9,22 @@ import {
   Clock,
   Copy,
   Download,
-  Edit3,
-  Eye,
   FileCheck2,
   FileText,
   Info,
+  Lock,
   MapPin,
-  Paperclip,
   Route,
   Send,
-  ShieldCheck,
   UploadCloud,
   X,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { DocumentNumberField } from '../../components/DocumentNumberField'
-import { Checkbox, Field, Input, Select, Textarea } from '../../components/form'
+import { Checkbox, Field, InfoTooltip, Input, Select, Textarea } from '../../components/form'
 import { useToast } from '../../components/Toast'
 import { Badge, Button, ButtonLink, Card, CardHeader, PageHeader } from '../../components/ui'
 import { controlNumber, formatRoleTitle } from '../../content/language'
@@ -105,18 +102,9 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
   const [submittedDoc, setSubmittedDoc] = useState<DocRecord | null>(null)
   const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false)
 
-  const [submissionStep, setSubmissionStep] = useState<'fill' | 'review'>('fill')
   const [isCertified, setIsCertified] = useState(false)
-  const [previewFile, setPreviewFile] = useState<{ name: string; url: string } | null>(null)
-  const stepHeading = useRef<HTMLDivElement>(null)
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false)
   const submitAlert = useRef<HTMLParagraphElement>(null)
-
-  const editDetails = () => {
-    setSubmissionStep('fill')
-    setIsCertified(false)
-    setSubmissionError('')
-    requestAnimationFrame(() => stepHeading.current?.querySelector('h1')?.focus())
-  }
 
   const clearError = (field: string) => {
     setErrors((previous) => {
@@ -142,6 +130,70 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
     download.catch(() =>
       toast.error('Download unavailable', 'No original template file is available for this request type.'),
     )
+  }
+
+  // REQ-SUB-3, REQ-SUB-4: Multiple supporting documents validation (click or drag-and-drop)
+  const addSupportingFiles = (files: FileList | File[]) => {
+    const chosenFiles = Array.from(files)
+    if (chosenFiles.length === 0) return
+
+    const invalidTypes: string[] = []
+    const oversized: string[] = []
+    const validFiles: SelectedFileItem[] = []
+
+    for (const file of chosenFiles) {
+      const sizeKb = Math.round(file.size / 1024)
+      const ext = `.${file.name.split('.').pop()?.toLowerCase()}`
+
+      if (!ACCEPTED_EXT.includes(ext)) {
+        invalidTypes.push(file.name)
+      } else if (sizeKb > MAX_FILE_MB * 1024) {
+        const sizeMb = (file.size / (1024 * 1024)).toFixed(1)
+        oversized.push(`${file.name} (${sizeMb} MB)`)
+      } else {
+        validFiles.push({
+          name: file.name,
+          sizeKb,
+          fileObj: file,
+        })
+      }
+    }
+
+    if (invalidTypes.length > 0 || oversized.length > 0) {
+      const errorDetails: string[] = []
+      if (invalidTypes.length > 0) {
+        errorDetails.push(`Unsupported format (must be PDF, JPG, PNG): ${invalidTypes.join(', ')}`)
+      }
+      if (oversized.length > 0) {
+        errorDetails.push(`Exceeds 20 MB limit: ${oversized.join(', ')}`)
+      }
+      const combinedMsg = errorDetails.join('. ')
+      setFileErrors((prev) => ({ ...prev, general: combinedMsg }))
+      toast.error('File Upload Issue', combinedMsg)
+    } else {
+      setFileErrors((prev) => {
+        const next = { ...prev }
+        delete next.general
+        return next
+      })
+    }
+
+    if (validFiles.length > 0) {
+      setAttachedFiles((prev) => [...prev, ...validFiles])
+      toast.success(
+        validFiles.length === 1 ? 'Supporting File Attached' : 'Supporting Files Attached',
+        `Added ${validFiles.length} supporting document(s).`,
+      )
+    }
+  }
+
+  const handleSupportingDrop = (e: DragEvent<HTMLLabelElement>) => {
+    e.preventDefault()
+    e.stopPropagation()
+    setIsDraggingFiles(false)
+    if (e.dataTransfer.files?.length) {
+      addSupportingFiles(e.dataTransfer.files)
+    }
   }
 
   // REQ-SUB-3, REQ-SUB-4: File selection with multiple upload support, 20 MB size limit, inline error messages
@@ -199,56 +251,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
       })
       toast.success('File Attached', `Attached “${file.name}” for ${req.label}.`)
     } else {
-      // REQ-SUB-3: Multiple supporting documents upload
-      const chosenFiles = Array.from(fileList)
-      const invalidTypes: string[] = []
-      const oversized: string[] = []
-      const validFiles: SelectedFileItem[] = []
-
-      for (const file of chosenFiles) {
-        const sizeKb = Math.round(file.size / 1024)
-        const ext = `.${file.name.split('.').pop()?.toLowerCase()}`
-
-        if (!ACCEPTED_EXT.includes(ext)) {
-          invalidTypes.push(file.name)
-        } else if (sizeKb > MAX_FILE_MB * 1024) {
-          const sizeMb = (file.size / (1024 * 1024)).toFixed(1)
-          oversized.push(`${file.name} (${sizeMb} MB)`)
-        } else {
-          validFiles.push({
-            name: file.name,
-            sizeKb,
-            fileObj: file,
-          })
-        }
-      }
-
-      if (invalidTypes.length > 0 || oversized.length > 0) {
-        const errorDetails: string[] = []
-        if (invalidTypes.length > 0) {
-          errorDetails.push(`Unsupported format (must be PDF, JPG, PNG): ${invalidTypes.join(', ')}`)
-        }
-        if (oversized.length > 0) {
-          errorDetails.push(`Exceeds 20 MB limit: ${oversized.join(', ')}`)
-        }
-        const combinedMsg = errorDetails.join('. ')
-        setFileErrors((prev) => ({ ...prev, general: combinedMsg }))
-        toast.error('File Upload Issue', combinedMsg)
-      } else {
-        setFileErrors((prev) => {
-          const next = { ...prev }
-          delete next.general
-          return next
-        })
-      }
-
-      if (validFiles.length > 0) {
-        setAttachedFiles((prev) => [...prev, ...validFiles])
-        toast.success(
-          validFiles.length === 1 ? 'Supporting File Attached' : 'Supporting Files Attached',
-          `Added ${validFiles.length} supporting document(s).`,
-        )
-      }
+      addSupportingFiles(fileList)
     }
 
     e.target.value = ''
@@ -299,8 +302,9 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
     missingItemsSummary.push(`Required form: ${m.label}`)
   })
 
-  const handleFormSubmit = (e: FormEvent<HTMLFormElement>) => {
+  const handleFormSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (isSubmitting || submittedDoc) return
     setHasAttemptedSubmit(true)
     const newErrors: Record<string, string> = {}
     if (!selectedType) newErrors.typeId = 'Please select a document type.'
@@ -322,37 +326,28 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
       newErrors.attachments = `Please attach the required forms: ${mandatoryMissing.map((m) => m.label).join(', ')}.`
     }
 
+    if (!isCertified) {
+      newErrors.certified = 'Please check the certification box before submitting.'
+    }
+
     setErrors(newErrors)
     if (Object.keys(newErrors).length > 0) {
       const form = e.currentTarget
-      const field = newErrors.attachments && Object.keys(newErrors).length === 1
-        ? 'input[data-missing-required]'
-        : `[name="${Object.keys(newErrors)[0]}"]`
+      const firstKey = Object.keys(newErrors)[0]
+      const field =
+        firstKey === 'attachments'
+          ? 'input[data-missing-required]'
+          : firstKey === 'certified'
+          ? 'input[name="certified"]'
+          : `[name="${firstKey}"]`
       requestAnimationFrame(() => form.querySelector<HTMLElement>(field)?.focus())
-      return
-    }
-
-    setSubmissionStep('review')
-    requestAnimationFrame(() => stepHeading.current?.querySelector('h1')?.focus())
-    toast.info('Review Your Request', 'Please verify all request information and check the certification box before confirming submission.')
-  }
-
-  const handleConfirmedSubmit = async () => {
-    if (!selectedType || isSubmitting || submittedDoc) return
-    if (!isCertified) {
-      toast.error('Institutional Certification Required', 'Please check the certification box to confirm your request details before submitting.')
-      return
-    }
-    if (!isTitleValid || !isDescriptionValid || numberError) {
-      const reviewErrors = {
-        ...(numberError && { documentNumber: numberError }),
-        ...(!isTitleValid && { title: 'Enter a title or subject with at least 3 characters.' }),
-        ...(!isDescriptionValid && { description: 'Enter a description or purpose for your request.' }),
+      if (firstKey === 'certified') {
+        toast.error('Institutional Certification Required', 'Please check the certification box to confirm your request details before submitting.')
       }
-      setErrors(reviewErrors)
-      requestAnimationFrame(() => document.querySelector<HTMLElement>(`[name="${Object.keys(reviewErrors)[0]}"]`)?.focus())
       return
     }
+
+    if (!selectedType) return
 
     setSubmissionError('')
     setIsSubmitting(true)
@@ -397,76 +392,25 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
         <ArrowLeft className="size-4" aria-hidden /> Back to Document Repository
       </Link>
 
-      <div ref={stepHeading} className="scroll-mt-20 [&_h1]:scroll-mt-20">
       <PageHeader
         eyebrow="New Submission"
-        title={submissionStep === 'fill' ? 'Submit Document Request' : 'Pre-Submission Review & Confirmation'}
-        description={
-          submissionStep === 'fill'
-            ? 'Choose your document type, attach your files, and prepare your request.'
-            : 'Carefully verify your document information, preview attachments, and confirm official submission.'
-        }
+        title="Submit Document Request"
+        description="Choose your document type, attach your files, and prepare your request."
       />
-      </div>
 
-      {/* 2-Step Stepper */}
-      <div className="rounded-xl border border-ink-200 bg-white p-4 shadow-2xs">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs">
-          <button
-            type="button"
-            onClick={editDetails}
-            disabled={isSubmitting}
-            className={`flex items-center gap-2.5 text-left transition-colors ${
-              submissionStep === 'fill' ? 'text-brand-900 font-bold' : 'text-ink-600 hover:text-brand-700'
-            }`}
-          >
-            <span
-              className={`flex size-7 items-center justify-center rounded-full font-bold text-xs ${
-                submissionStep === 'fill'
-                  ? 'bg-brand-600 text-white'
-                  : 'bg-emerald-600 text-white'
-              }`}
-            >
-              {submissionStep === 'review' ? <CheckCircle2 className="size-4" /> : '1'}
-            </span>
-            <div>
-              <span className="block font-bold">Step 1: Request Details & Form Attachments</span>
-              <span className="text-2xs text-ink-500">Document type, purpose, and required file uploads</span>
-            </div>
-          </button>
-          <div className="hidden sm:block h-px flex-1 bg-ink-200 mx-4" />
-          <div
-            className={`flex items-center gap-2.5 text-left ${
-              submissionStep === 'review' ? 'text-brand-900 font-bold' : 'text-ink-500'
-            }`}
-          >
-            <span
-              className={`flex size-7 items-center justify-center rounded-full font-bold text-xs ${
-                submissionStep === 'review'
-                  ? 'bg-brand-600 text-white ring-4 ring-brand-100'
-                  : 'bg-ink-100 text-ink-600'
-              }`}
-            >
-              2
-            </span>
-            <div>
-              <span className="block font-bold">Step 2: Pre-Submission Review & Confirmation</span>
-              <span className="text-2xs text-ink-500">Verify details, preview attachments, and certify</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {submissionStep === 'fill' ? (
-        <form onSubmit={handleFormSubmit} noValidate className="space-y-6">
+      <form onSubmit={handleFormSubmit} noValidate className="space-y-6">
         <div className="grid items-start gap-6 lg:grid-cols-12">
           {/* Main 8-Column Form Stream */}
           <div className="min-w-0 space-y-6 lg:col-span-7 xl:col-span-8">
             {/* Step 1: Document Type Choice & Template Download (REQ-SUB-1, REQ-REQT-9) */}
             <Card className="p-5 sm:p-6">
               <CardHeader
-                title="1. Select Document Type"
-                description="Choose the document you are requesting."
+                title={
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>1. Select Document Type</span>
+                    <InfoTooltip content="Choose the document you are requesting." />
+                  </span>
+                }
               />
           <div className="mt-4 space-y-4">
             <Field
@@ -491,22 +435,19 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
             </Field>
 
             {isCustom && (
-              <>
-                <p className="text-sm text-ink-600">{selectedType?.summary}</p>
-                <Field label="Custom document type" required error={errors.customTypeName}>
-                  <Input
-                    name="customTypeName"
-                    required
-                    maxLength={CUSTOM_DOCUMENT_TYPE_LIMIT}
-                    value={customTypeName}
-                    onChange={(event) => {
-                      setCustomTypeName(event.target.value)
-                      if (errors.customTypeName) clearError('customTypeName')
-                    }}
-                    placeholder="e.g. Certification of project participation"
-                  />
-                </Field>
-              </>
+              <Field label="Custom document type" required hint={selectedType?.summary} error={errors.customTypeName}>
+                <Input
+                  name="customTypeName"
+                  required
+                  maxLength={CUSTOM_DOCUMENT_TYPE_LIMIT}
+                  value={customTypeName}
+                  onChange={(event) => {
+                    setCustomTypeName(event.target.value)
+                    if (errors.customTypeName) clearError('customTypeName')
+                  }}
+                  placeholder="e.g. Certification of project participation"
+                />
+              </Field>
             )}
 
             {selectedType && numberField}
@@ -517,12 +458,12 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="text-sm font-bold text-brand-900">{selectedType.name}</p>
+                      {selectedType.summary && <InfoTooltip content={selectedType.summary} />}
                       <Badge tone={(selectedType.unit ?? derivedOrigin) === 'IDS' ? 'warning' : 'brand'} dot={false}>
                         {selectedType.unit ?? derivedOrigin}
                       </Badge>
                     </div>
-                    <p className="mt-1 text-sm text-ink-600">{selectedType.summary}</p>
-                    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium text-brand-700">
+                    <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium text-brand-700">
                       <span className="inline-flex items-center gap-1.5">
                         <Clock className="size-3.5" aria-hidden />
                         Standard processing time: {selectedType.processingDays[0]} to {selectedType.processingDays[1]} working days
@@ -556,8 +497,12 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
         {/* Step 2: Request Details (REQ-SUB-2) */}
         <Card className="p-5 sm:p-6">
           <CardHeader
-            title="2. Requester Information & Request Details"
-            description="Verified requester credentials, derived routing origin, and automatic submission timestamp."
+            title={
+              <span className="inline-flex items-center gap-1.5">
+                <span>2. Requester Information &amp; Request Details</span>
+                <InfoTooltip content="Verified requester credentials, derived routing origin, and automatic submission timestamp." />
+              </span>
+            }
           />
           <div className="mt-4 space-y-4">
             {/* Requester Profile & Automatic Metadata (REQ-SUB-2, REQ-SUB-5, REQ-SUB-6) */}
@@ -595,25 +540,17 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
               </div>
 
               <div className="mt-3.5 grid gap-3 rounded-lg bg-white p-3 border border-ink-100 sm:grid-cols-2">
-                <div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-bold text-ink-900">Derived Origin:</span>
-                    <Badge tone={derivedOrigin === 'IDS' ? 'warning' : 'brand'} dot={false}>
-                      {derivedOrigin}
-                    </Badge>
-                  </div>
-                  <p className="mt-0.5 text-2xs text-ink-600 leading-snug">
-                    Automatically derived from your institutional affiliation ({user.department}).
-                  </p>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-bold text-ink-900">Derived Origin:</span>
+                  <Badge tone={derivedOrigin === 'IDS' ? 'warning' : 'brand'} dot={false}>
+                    {derivedOrigin}
+                  </Badge>
+                  <InfoTooltip content={`Automatically derived from your institutional affiliation (${user.department}).`} />
                 </div>
-                <div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-bold text-ink-900">Automatic Timestamp:</span>
-                    <span className="font-semibold text-brand-800">{formatDateTime(submissionTimePreview)}</span>
-                  </div>
-                  <p className="mt-0.5 text-2xs text-ink-600 leading-snug">
-                    System records and seals this timestamp automatically upon submission.
-                  </p>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-bold text-ink-900">Automatic Timestamp:</span>
+                  <span className="font-semibold text-brand-800">{formatDateTime(submissionTimePreview)}</span>
+                  <InfoTooltip content="System records and seals this timestamp automatically upon submission." />
                 </div>
               </div>
             </div>
@@ -724,8 +661,18 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
         {selectedType && (
           <Card className="p-5 sm:p-6">
             <CardHeader
-              title={requiredList.length === 0 ? '3. Supporting Files' : '3. Required Forms & Automatic Completeness Check'}
-              description={requiredList.length === 0 ? 'Add supporting files if you have them. PDF, JPG and PNG files up to 20 MB are accepted.' : 'The system automatically verifies that all required forms are uploaded before your request is sent to the College Secretary. Accepted formats: PDF, JPG, PNG (max 20 MB per file).'}
+              title={
+                <span className="inline-flex items-center gap-1.5">
+                  <span>{requiredList.length === 0 ? '3. Supporting Files' : '3. Required Forms & Automatic Completeness Check'}</span>
+                  <InfoTooltip
+                    content={
+                      requiredList.length === 0
+                        ? 'Add supporting files if you have them. PDF, JPG and PNG files up to 20 MB are accepted.'
+                        : 'The system automatically verifies that all required forms are uploaded before your request is sent to the College Secretary. Accepted formats: PDF, JPG, PNG (max 20 MB per file).'
+                    }
+                  />
+                </span>
+              }
             />
 
             {/* Live Automatic Completeness Indicator (REQ-REQT-3) */}
@@ -739,18 +686,20 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
                   <FileCheck2 className={`size-4.5 shrink-0 ${allRequiredAttached ? 'text-success-600' : 'text-amber-600'}`} aria-hidden />
-                  <div>
-                    <p className="font-bold text-sm">
+                  <p className="inline-flex flex-wrap items-center gap-1.5 font-bold text-sm">
+                    <span>
                       {allRequiredAttached
                         ? `Automatic Completeness Check: Passed (${attachedRequiredCount} of ${requiredList.length} Required Forms Attached)`
                         : `Automatic Completeness Check: Incomplete (${attachedRequiredCount} of ${requiredList.length} Required Forms Attached)`}
-                    </p>
-                    <p className="mt-0.5 text-xs">
-                      {allRequiredAttached
-                        ? 'All required forms for this document type have been uploaded. Complete result is verified.'
-                        : `Missing required attachments detected. Incomplete requests cannot advance to the College Secretary.`}
-                    </p>
-                  </div>
+                    </span>
+                    <InfoTooltip
+                      content={
+                        allRequiredAttached
+                          ? 'All required forms for this document type have been uploaded. Complete result is verified.'
+                          : 'Missing required attachments detected. Incomplete requests cannot advance to the College Secretary.'
+                      }
+                    />
+                  </p>
                 </div>
                 <Badge tone={allRequiredAttached ? 'success' : 'warning'} dot={false}>
                   {allRequiredAttached ? 'Complete Result: Ready' : 'Incomplete: Cannot Advance'}
@@ -788,9 +737,9 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                   <AlertCircle className="mt-0.5 size-4 shrink-0 text-danger-600" aria-hidden />
                   <div className="flex-1 space-y-2">
                     <div>
-                      <p className="font-bold text-sm text-danger-900">Missing Required Items Detected</p>
-                      <p className="text-danger-700 text-xs">
-                        The system checks required fields and files against <strong>{selectedType.name}</strong> before submission. The following items must be provided before your request can advance:
+                      <p className="inline-flex items-center gap-1.5 font-bold text-sm text-danger-900">
+                        <span>Missing Required Items Detected</span>
+                        <InfoTooltip content={`The system checks required fields and files against ${selectedType.name} before submission. Incomplete requests cannot advance to the College Secretary until all items are provided.`} />
                       </p>
                     </div>
                     <ul className="list-inside list-disc space-y-1 rounded-lg bg-white/80 p-2.5 text-xs text-danger-800 border border-danger-200">
@@ -800,9 +749,6 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                         </li>
                       ))}
                     </ul>
-                    <p className="text-2xs text-danger-700 italic">
-                      Incomplete requests cannot advance to the College Secretary until all items are attached.
-                    </p>
                   </div>
                 </div>
               </div>
@@ -829,6 +775,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                       <div className="min-w-0 max-w-xl">
                         <div className="flex flex-wrap items-center gap-2">
                           <p className="text-sm font-bold text-ink-900">{req.label}</p>
+                          {req.why && <InfoTooltip content={req.why} />}
                           <Badge tone={req.required ? 'brand' : 'neutral'} dot={false}>
                             {req.required ? 'Required' : 'Optional'}
                           </Badge>
@@ -838,7 +785,6 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                             </Badge>
                           )}
                         </div>
-                        {req.why && <p className="mt-1 text-xs text-ink-600">{req.why}</p>}
                         {req.source && (
                           <p className="mt-1 flex items-start gap-1.5 text-xs font-medium text-brand-700">
                             <MapPin className="mt-0.5 size-3.5 shrink-0" aria-hidden />
@@ -924,61 +870,121 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                 )
               })}
 
-              {/* REQ-SUB-3: Multiple supporting documents upload */}
-              <div className="pt-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="relative inline-flex cursor-pointer items-center gap-2 rounded-md text-sm font-semibold text-brand-700 hover:underline focus-within:ring-2 focus-within:ring-brand-500">
-                    <Paperclip className="size-4" aria-hidden />
-                    Attach supporting documents (multiple files allowed, max 20 MB each)
-                    <input
-                      type="file"
-                      multiple
-                      accept=".pdf,.jpg,.jpeg,.png"
-                      className="sr-only"
-                      onChange={(e) => handleFileChosen(e)}
-                    />
-                  </label>
-                  <span className="text-2xs text-ink-500">PDF, JPG, PNG accepted</span>
-                </div>
+              {/* REQ-SUB-3: Multiple supporting documents drag-and-drop upload zone */}
+              <div className="pt-2 space-y-3">
+                <label
+                  onDragEnter={(e) => {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    setIsDraggingFiles(true)
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    if (!isDraggingFiles) setIsDraggingFiles(true)
+                  }}
+                  onDragLeave={(e) => {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                      setIsDraggingFiles(false)
+                    }
+                  }}
+                  onDrop={handleSupportingDrop}
+                  className={`relative group flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-5 py-7 text-center transition-all duration-150 focus-within:ring-2 focus-within:ring-brand-600 focus-within:ring-offset-1 ${
+                    isDraggingFiles
+                      ? 'border-brand-600 bg-brand-50/80 ring-2 ring-brand-500/20'
+                      : fileErrors['general']
+                      ? 'border-danger-300 bg-danger-50/30 hover:border-danger-400'
+                      : 'border-ink-300 bg-ink-50/40 hover:border-brand-500 hover:bg-brand-50/35'
+                  }`}
+                >
+                  <span
+                    className={`grid size-11 place-items-center rounded-xl ring-1 ring-inset transition-transform duration-150 group-hover:scale-105 ${
+                      isDraggingFiles
+                        ? 'bg-brand-700 text-white ring-brand-700'
+                        : 'bg-brand-50 text-brand-700 ring-brand-200/80'
+                    }`}
+                  >
+                    <UploadCloud className="size-5" aria-hidden />
+                  </span>
+                  <span className="mt-3 text-sm font-bold text-brand-950">
+                    {isDraggingFiles
+                      ? 'Drop files here to attach'
+                      : 'Click to upload or drag & drop supporting documents'}
+                  </span>
+                  <span className="mt-1 text-xs text-ink-500">
+                    <strong className="font-semibold text-ink-700">PDF, JPG, or PNG</strong> · Multiple files allowed · Max {MAX_FILE_MB} MB each
+                  </span>
+                  <span className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-brand-200 bg-white px-3 py-1.5 text-xs font-semibold text-brand-800 shadow-2xs transition-colors group-hover:border-brand-300 group-hover:bg-brand-50">
+                    <UploadCloud className="size-3.5" aria-hidden />
+                    <span>Browse Files</span>
+                  </span>
+                  <input
+                    type="file"
+                    multiple
+                    accept=".pdf,.jpg,.jpeg,.png"
+                    className="sr-only"
+                    onChange={(e) => handleFileChosen(e)}
+                  />
+                </label>
 
                 {fileErrors['general'] && (
-                  <div className="mt-2.5 flex items-start gap-2 rounded-lg bg-danger-50 p-2.5 text-xs text-danger-700 ring-1 ring-inset ring-danger-200" role="alert">
+                  <div className="flex items-start gap-2 rounded-lg bg-danger-50 p-2.5 text-xs text-danger-700 ring-1 ring-inset ring-danger-200" role="alert">
                     <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-danger-600" aria-hidden="true" />
                     <p>{fileErrors['general']}</p>
                   </div>
                 )}
-              </div>
 
-              {/* Access Control & File Linking Summary */}
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-ink-50/70 p-3 text-2xs text-ink-600 ring-1 ring-inset ring-ink-100">
-                <div className="flex items-center gap-1.5 font-medium text-ink-800">
-                  <FileCheck2 className="size-3.5 text-brand-600" />
-                  <span>Files linked to request: <strong>{attachedFiles.length}</strong> total digital {attachedFiles.length === 1 ? 'copy' : 'copies'}</span>
+                {/* Subtle inline status & privacy note */}
+                <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-2xs text-ink-500">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-ink-700">
+                    <FileCheck2 className="size-3.5 text-brand-600" aria-hidden />
+                    <span>
+                      <strong>{attachedFiles.length}</strong> digital {attachedFiles.length === 1 ? 'copy' : 'copies'} linked to request
+                    </span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Lock className="size-3 text-ink-400" aria-hidden />
+                    <span>Access-controlled: Viewable only by you and authorized reviewing offices</span>
+                  </span>
                 </div>
-                <span>🔒 Access-controlled: Viewable only by requester and authorized reviewing offices</span>
               </div>
 
               {/* Extra files list */}
               {attachedFiles.filter((f) => !f.requirementId).length > 0 && (
-                <div className="mt-3 space-y-2">
-                  <p className="text-xs font-bold uppercase tracking-wide text-ink-500">Additional Files</p>
-                  <ul className="divide-y divide-ink-100 rounded-lg ring-1 ring-ink-100">
+                <div className="mt-2 space-y-2">
+                  <p className="text-xs font-bold uppercase tracking-wide text-ink-500">Attached Supporting Documents</p>
+                  <ul className="space-y-2">
                     {attachedFiles
                       .map((f, i) => ({ f, i }))
                       .filter(({ f }) => !f.requirementId)
                       .map(({ f, i }) => (
-                        <li key={i} className="flex items-center justify-between bg-white px-3 py-2 text-xs">
-                          <span className="flex min-w-0 items-center gap-2 wrap-anywhere font-medium text-ink-800">
-                            <FileText className="size-3.5 shrink-0 text-brand-600" aria-hidden />
-                            {f.name} ({f.sizeKb} KB)
+                        <li
+                          key={i}
+                          className="flex items-center justify-between gap-3 rounded-xl border border-brand-200/80 bg-brand-50/40 px-3.5 py-2.5 text-xs"
+                        >
+                          <span className="flex min-w-0 items-center gap-2.5">
+                            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-white text-brand-700 ring-1 ring-brand-200/80">
+                              <FileText className="size-4" aria-hidden />
+                            </span>
+                            <span className="min-w-0">
+                              <span className="block truncate font-semibold text-ink-900" title={f.name}>
+                                {f.name}
+                              </span>
+                              <span className="block text-[11px] text-ink-500">
+                                {f.sizeKb >= 1024 ? `${(f.sizeKb / 1024).toFixed(1)} MB` : `${f.sizeKb} KB`}
+                              </span>
+                            </span>
                           </span>
                           <button
                             type="button"
                             onClick={() => removeFile(i)}
-                            className="text-ink-400 hover:text-danger-600"
+                            className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-ink-400 transition-colors hover:bg-danger-50 hover:text-danger-600"
                             aria-label={`Remove ${f.name}`}
+                            title={`Remove ${f.name}`}
                           >
-                            <X className="size-3.5" aria-hidden />
+                            <X className="size-4" aria-hidden />
                           </button>
                         </li>
                       ))}
@@ -996,6 +1002,32 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
             The College Secretary will review {isCustom ? 'the custom document type, purpose, and any supporting files' : 'your details and required files'}. After verification, you can track the request along the <strong>{derivedOrigin}</strong> approval path.
           </p>
         </div>
+
+        {/* Institutional Certification */}
+        <div className={`rounded-xl border bg-white p-4 shadow-2xs ${errors.certified ? 'border-danger-300 bg-danger-50/30' : 'border-ink-200'}`}>
+          <Checkbox
+            name="certified"
+            checked={isCertified}
+            disabled={isSubmitting}
+            onChange={(e) => {
+              setIsCertified(e.target.checked)
+              if (errors.certified) clearError('certified')
+            }}
+            label="I certify that my request details and attachments are accurate and complete."
+          />
+          {errors.certified && (
+            <p role="alert" className="mt-2 flex items-center gap-1.5 text-xs font-medium text-danger-700">
+              <AlertCircle className="size-3.5 shrink-0 text-danger-600" aria-hidden />
+              <span>{errors.certified}</span>
+            </p>
+          )}
+        </div>
+
+        {submissionError && (
+          <p ref={submitAlert} role="alert" tabIndex={-1} className="scroll-mt-20 rounded-lg bg-danger-50 p-3 text-sm font-medium text-danger-800">
+            {submissionError}
+          </p>
+        )}
 
         {/* Form Actions */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
@@ -1017,16 +1049,19 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
             <ButtonLink
               to={user.role === 'ids_principal' ? '/app/for-review' : '/app/my-documents'}
               variant="secondary"
+              size="lg"
             >
               Cancel
             </ButtonLink>
             <Button
               type="submit"
               size="lg"
-              iconRight={ArrowRight}
-              className="lg:hidden"
+              icon={Send}
+              disabled={!!submittedDoc}
+              loading={isSubmitting}
+              loadingText="Submitting…"
             >
-              Proceed to Pre-Submission Review
+              Submit Request
             </Button>
           </div>
         </div>
@@ -1086,93 +1121,42 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                 <ol className="relative ml-2.5 space-y-3 border-l-2 border-brand-200 pl-4 text-xs">
                   <li className="relative">
                     <span className="absolute -left-[23px] top-0.5 size-3 rounded-full bg-brand-600 ring-4 ring-white" />
-                    <span className="font-bold text-ink-900">1. College Secretary</span>
-                    <p className="text-2xs text-ink-500">Completeness & content verification</p>
+                    <span className="inline-flex items-center gap-1.5 font-bold text-ink-900">
+                      <span>1. College Secretary</span>
+                      <InfoTooltip content="Completeness & content verification" />
+                    </span>
                   </li>
                   <li className="relative">
                     <span className="absolute -left-[23px] top-0.5 size-3 rounded-full bg-brand-400 ring-4 ring-white" />
-                    <span className="font-bold text-ink-900">2. Department Chairperson</span>
-                    <p className="text-2xs text-ink-500">Academic & curricular recommendation</p>
+                    <span className="inline-flex items-center gap-1.5 font-bold text-ink-900">
+                      <span>2. Department Chairperson</span>
+                      <InfoTooltip content="Academic & curricular recommendation" />
+                    </span>
                   </li>
                   {derivedOrigin === 'IDS' && user.role !== 'ids_principal' && (
                     <li className="relative">
                       <span className="absolute -left-[23px] top-0.5 size-3 rounded-full bg-warning-500 ring-4 ring-white" />
-                      <span className="font-bold text-warning-900">3. IDS Principal Review</span>
-                      <p className="text-2xs text-warning-700">Developmental school review & sign-off</p>
+                      <span className="inline-flex items-center gap-1.5 font-bold text-warning-900">
+                        <span>3. IDS Principal Review</span>
+                        <InfoTooltip content="Developmental school review & sign-off" />
+                      </span>
                     </li>
                   )}
                   <li className="relative">
                     <span className="absolute -left-[23px] top-0.5 size-3 rounded-full bg-brand-300 ring-4 ring-white" />
-                    <span className="font-bold text-ink-900">
-                      {derivedOrigin === 'IDS' && user.role !== 'ids_principal' ? '4. College Dean' : '3. College Dean'}
+                    <span className="inline-flex items-center gap-1.5 font-bold text-ink-900">
+                      <span>{derivedOrigin === 'IDS' && user.role !== 'ids_principal' ? '4. College Dean' : '3. College Dean'}</span>
+                      <InfoTooltip content="Final collegiate endorsement & seal" />
                     </span>
-                    <p className="text-2xs text-ink-500">Final collegiate endorsement & seal</p>
                   </li>
                   <li className="relative">
                     <span className="absolute -left-[23px] top-0.5 size-3 rounded-full bg-success-500 ring-4 ring-white" />
-                    <span className="font-bold text-ink-900">
-                      {derivedOrigin === 'IDS' && user.role !== 'ids_principal' ? '5. Document Release' : '4. Document Release'}
+                    <span className="inline-flex items-center gap-1.5 font-bold text-ink-900">
+                      <span>{derivedOrigin === 'IDS' && user.role !== 'ids_principal' ? '5. Document Release' : '4. Document Release'}</span>
+                      <InfoTooltip content="Signed document collection & record" />
                     </span>
-                    <p className="text-2xs text-ink-500">Signed document collection & record</p>
                   </li>
                 </ol>
-              </div>
-            </Card>
-
-            {/* Live Progress & Quick Actions Card */}
-            <Card className="p-5 ring-1 ring-brand-200">
-              <div className="flex items-center justify-between gap-2 border-b border-ink-100 pb-3">
-                <div className="flex items-center gap-1.5">
-                  <FileCheck2 className="size-4 text-brand-600" aria-hidden="true" />
-                  <span className="font-bold text-ink-950 text-sm">Submission Readiness</span>
-                </div>
-                <Badge tone={isFormComplete ? 'success' : 'warning'} dot={false}>
-                  {isFormComplete ? 'Ready' : 'Incomplete'}
-                </Badge>
-              </div>
-
-              <div className="mt-3 space-y-3">
-                {selectedType && requiredList.length > 0 && (
-                  <div>
-                    <div className="flex items-center justify-between text-2xs uppercase tracking-wider font-bold text-ink-500 mb-1.5">
-                      <span>Required Forms</span>
-                      <span>{attachedRequiredCount} of {requiredList.length}</span>
-                    </div>
-                    <ul className="space-y-1 text-xs">
-                      {requiredList.map((r) => {
-                        const attached = attachedFiles.find((f) => f.requirementId === r.id)
-                        return (
-                          <li key={r.id} className="flex items-center justify-between gap-2 rounded bg-ink-50/70 px-2 py-1">
-                            <span className="truncate text-ink-800 text-2xs font-medium">• {r.label}</span>
-                            {attached ? (
-                              <span className="shrink-0 text-success-700 font-bold text-2xs">✓ Ready</span>
-                            ) : (
-                              <span className="shrink-0 text-amber-600 font-medium text-2xs">Missing</span>
-                            )}
-                          </li>
-                        )
-                      })}
-                    </ul>
-                  </div>
-                )}
-
-                <div className="pt-2 space-y-2">
-                  <Button
-                    type="submit"
-                    size="lg"
-                    iconRight={ArrowRight}
-                    className="w-full justify-center shadow-md"
-                  >
-                    Proceed to Review
-                  </Button>
-                  <ButtonLink
-                    to={user.role === 'ids_principal' ? '/app/for-review' : '/app/my-documents'}
-                    variant="secondary"
-                    className="w-full justify-center"
-                  >
-                    Cancel
-                  </ButtonLink>
-                </div>
               </div>
             </Card>
 
@@ -1186,382 +1170,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
           </div>
         </div>
       </form>
-      ) : (
-        /* PB-16: Step 2 Pre-Submission Review Screen with Editing and Confirmation */
-        selectedType && (
-          <div className="space-y-6">
-            {/* Review Notice Banner */}
-            <div className="rounded-2xl border-2 border-brand-200 bg-brand-50/70 p-5 shadow-2xs">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div className="flex items-start gap-3.5">
-                  <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-white shadow-xs">
-                    <ShieldCheck className="size-6" />
-                  </div>
-                  <div className="space-y-1">
-                    <h3 className="text-base font-extrabold text-brand-950">
-                      Pre-Submission Review & Verification
-                    </h3>
-                    <p className="text-xs text-ink-700 leading-relaxed">
-                      Please review all details, route parameters, and attached files before confirming official submission.
-                      You can edit fields directly or return to Step 1 to modify attachments.
-                    </p>
-                  </div>
-                </div>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  icon={ArrowLeft}
-                  onClick={editDetails}
-                  disabled={isSubmitting}
-                >
-                  Back to Edit Details
-                </Button>
-              </div>
-            </div>
 
-            <div className="grid items-start gap-6 lg:grid-cols-12">
-              {/* Main Review Column */}
-              <div className="min-w-0 space-y-6 lg:col-span-7 xl:col-span-8">
-                {/* Request Overview & In-Place Editing */}
-                <Card className="p-5 sm:p-6">
-                  <div className="flex items-center justify-between border-b border-ink-100 pb-3">
-                    <div className="flex items-center gap-2">
-                      <FileText className="size-4.5 text-brand-600" />
-                      <h4 className="font-bold text-ink-950">Document Details Review & In-Place Edit</h4>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      icon={Edit3}
-                      onClick={editDetails}
-                      disabled={isSubmitting}
-                    >
-                      Return to Form
-                    </Button>
-                  </div>
-
-                  <div className="mt-4 space-y-4">
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <div className="rounded-xl bg-ink-50/70 p-3.5 border border-ink-100">
-                        <span className="block text-2xs font-bold uppercase tracking-wider text-ink-500">Document Type</span>
-                        <span className="mt-0.5 block wrap-anywhere text-sm font-bold text-brand-950">{isCustom ? customTypeName.trim() : selectedType.name}</span>
-                        <span className="text-2xs text-ink-600">{isCustom ? 'Others' : selectedType.summary}</span>
-                      </div>
-                      <div className="rounded-xl bg-ink-50/70 p-3.5 border border-ink-100">
-                        <span className="block text-2xs font-bold uppercase tracking-wider text-ink-500">Routing Origin & SLA</span>
-                        <div className="mt-0.5 flex items-center gap-2">
-                          <Badge tone={derivedOrigin === 'IDS' ? 'warning' : 'brand'} dot={false}>
-                            {derivedOrigin} Affiliation
-                          </Badge>
-                          <span className="text-2xs text-ink-600">({user.department})</span>
-                        </div>
-                        <span className="mt-1 block text-2xs text-brand-700 font-medium">
-                          Standard Processing: {selectedType.processingDays[0]}–{selectedType.processingDays[1]} working days
-                        </span>
-                      </div>
-                    </div>
-
-                    {numberField}
-                    <Field label="Request Title / Subject" required error={errors.title}>
-                      <Input
-                        type="text"
-                        name="title"
-                        required
-                        disabled={isSubmitting}
-                        value={title}
-                        onChange={(e) => {
-                          setTitle(e.target.value)
-                          if (errors.title) clearError('title')
-                        }}
-                        placeholder="Document title or subject"
-                      />
-                    </Field>
-
-                    <Field label="Purpose / Description of Request" required error={errors.description}>
-                      <Textarea
-                        rows={3}
-                        name="description"
-                        required
-                        disabled={isSubmitting}
-                        value={description}
-                        onChange={(e) => {
-                          setDescription(e.target.value)
-                          if (errors.description) clearError('description')
-                        }}
-                        placeholder="Purpose and context of request"
-                      />
-                    </Field>
-                  </div>
-                </Card>
-
-                {/* Attached Files Review Checklist */}
-                <Card className="p-5 sm:p-6">
-                  <div className="flex items-center justify-between border-b border-ink-100 pb-3">
-                    <div className="flex items-center gap-2">
-                      <FileCheck2 className="size-4.5 text-emerald-600" />
-                      <h4 className="font-bold text-ink-950">
-                        Verified Attached Files ({attachedFiles.length} {attachedFiles.length === 1 ? 'file' : 'files'})
-                      </h4>
-                    </div>
-                    {requiredList.length > 0 && <Badge tone="success" dot={false}>Completeness Passed</Badge>}
-                  </div>
-
-                  <div className="mt-4 space-y-3">
-                    {attachedFiles.length === 0 && <p className="text-sm text-ink-600">No supporting files attached.</p>}
-                    {attachedFiles.map((f, i) => {
-                      const reqObj = selectedType.requirements.find((r) => r.id === f.requirementId)
-                      return (
-                        <div
-                          key={i}
-                          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ink-200 bg-white p-3.5 shadow-2xs hover:border-brand-300"
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700">
-                              <FileText className="size-4.5" />
-                            </div>
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2">
-                                <span className="truncate text-xs font-bold text-ink-950" title={f.name}>
-                                  {f.name}
-                                </span>
-                                <Badge tone="brand" dot={false} className="text-2xs">
-                                  {f.sizeKb >= 1024 ? `${(f.sizeKb / 1024).toFixed(1)} MB` : `${f.sizeKb} KB`}
-                                </Badge>
-                              </div>
-                              <p className="text-2xs text-ink-500 mt-0.5">
-                                {reqObj ? `Attached for: ${reqObj.label}` : 'Supporting document'}
-                              </p>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-2 shrink-0">
-                            {f.fileObj && (
-                              <Button
-                                type="button"
-                                variant="secondary"
-                                size="sm"
-                                icon={Eye}
-                                onClick={() => {
-                                  const url = URL.createObjectURL(f.fileObj!)
-                                  setPreviewFile({ name: f.name, url })
-                                }}
-                              >
-                                Inspect File
-                              </Button>
-                            )}
-                            <span className="text-2xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-1 rounded border border-emerald-200">
-                              ✓ Ready
-                            </span>
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </div>
-                </Card>
-
-                {/* Institutional Certification & Submission Card */}
-                <Card className="p-5 sm:p-6 ring-2 ring-brand-300 bg-brand-50/20">
-                  <div className="flex items-center gap-2 border-b border-brand-100 pb-3">
-                    <ShieldCheck className="size-5 text-brand-700" />
-                    <h4 className="font-bold text-brand-950">Official Confirmation & Institutional Certification</h4>
-                  </div>
-
-                  <div className="mt-4 space-y-4">
-                    <div className="rounded-xl bg-white p-4 text-xs text-ink-700 ring-1 ring-brand-100 leading-relaxed">
-                      <p className="font-semibold text-ink-900 mb-1.5">Official Submission Declarations:</p>
-                      <ul className="list-disc list-inside space-y-1 text-ink-600">
-                        <li>I confirm that all statements made in this request are authentic and complete.</li>
-                        {attachedFiles.length > 0 && <li>I verify that the uploaded forms contain valid signatures and meet CESS institutional policies.</li>}
-                        <li>I understand that once submitted, this request cannot be edited unless returned for revisions by a reviewing authority.</li>
-                      </ul>
-                    </div>
-
-                    <div className="rounded-xl border border-brand-200 bg-white p-4 shadow-2xs">
-                      <Checkbox
-                        checked={isCertified}
-                        disabled={isSubmitting}
-                        onChange={(e) => setIsCertified(e.target.checked)}
-                        label={
-                          <span className="font-bold text-ink-950 text-sm">
-                            I certify that all details and attachments are authentic, complete, and ready for official administrative routing.
-                          </span>
-                        }
-                        hint="Check this box to confirm and enable the submission button."
-                      />
-                    </div>
-
-                    {submissionError && (
-                      <p ref={submitAlert} role="alert" tabIndex={-1} className="scroll-mt-20 rounded-lg bg-danger-50 p-3 text-sm font-medium text-danger-800">
-                        {submissionError}
-                      </p>
-                    )}
-
-                    <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="lg"
-                        icon={ArrowLeft}
-                        onClick={editDetails}
-                        disabled={isSubmitting}
-                      >
-                        Back to Edit Details
-                      </Button>
-                      <Button
-                        type="button"
-                        size="lg"
-                        iconRight={Send}
-                        disabled={!isCertified || !!submittedDoc}
-                        loading={isSubmitting}
-                        loadingText="Submitting Request…"
-                        onClick={handleConfirmedSubmit}
-                        className="shadow-md"
-                      >
-                        Confirm & Officially Submit Request
-                      </Button>
-                    </div>
-                  </div>
-                </Card>
-              </div>
-
-              {/* Right Sticky Sidebar for Review Screen */}
-              <div className="hidden min-w-0 space-y-6 lg:sticky lg:top-20 lg:col-span-5 xl:col-span-4 lg:block">
-                <Card className="p-5">
-                  <div className="flex items-center justify-between border-b border-ink-100 pb-3">
-                    <span className="font-bold text-ink-950 text-sm">Requester Credentials</span>
-                    <Badge tone={derivedOrigin === 'IDS' ? 'warning' : 'brand'} dot={false}>
-                      {derivedOrigin}
-                    </Badge>
-                  </div>
-                  <div className="mt-3 space-y-2.5 text-xs">
-                    <div>
-                      <span className="block text-2xs font-semibold uppercase tracking-wider text-ink-500">Requester</span>
-                      <span className="font-bold text-ink-900 text-sm">{user.name}</span>
-                    </div>
-                    <div>
-                      <span className="block text-2xs font-semibold uppercase tracking-wider text-ink-500">Email</span>
-                      <span className="font-medium text-ink-800 break-all">{user.email}</span>
-                    </div>
-                    <div>
-                      <span className="block text-2xs font-semibold uppercase tracking-wider text-ink-500">Department</span>
-                      <span className="font-medium text-ink-800">{user.department}</span>
-                    </div>
-                    <div className="pt-2 border-t border-ink-100 flex items-center justify-between text-2xs text-ink-500">
-                      <span>Sealed Timestamp Preview</span>
-                      <span className="font-semibold text-brand-800 font-mono">{formatDateTime(submissionTimePreview)}</span>
-                    </div>
-                  </div>
-                </Card>
-
-                {/* Routing Flow Preview */}
-                <Card className="p-5">
-                  <div className="flex items-center justify-between border-b border-ink-100 pb-3">
-                    <div className="flex items-center gap-1.5">
-                      <Route className="size-4 text-brand-600" aria-hidden="true" />
-                      <span className="font-bold text-ink-950 text-sm">Official Routing</span>
-                    </div>
-                    <span className="text-2xs font-semibold text-brand-700 bg-brand-50 px-2 py-0.5 rounded border border-brand-200">
-                      {selectedType.processingDays[0]}–{selectedType.processingDays[1]} days
-                    </span>
-                  </div>
-                  <div className="mt-3 text-xs">
-                    <ol className="relative ml-2.5 space-y-3 border-l-2 border-brand-200 pl-4 text-xs">
-                      <li className="relative">
-                        <span className="absolute -left-[23px] top-0.5 size-3 rounded-full bg-brand-600 ring-4 ring-white" />
-                        <span className="font-bold text-ink-900">1. College Secretary</span>
-                        <p className="text-2xs text-ink-500">Completeness & content verification</p>
-                      </li>
-                      <li className="relative">
-                        <span className="absolute -left-[23px] top-0.5 size-3 rounded-full bg-brand-400 ring-4 ring-white" />
-                        <span className="font-bold text-ink-900">2. Department Chairperson</span>
-                        <p className="text-2xs text-ink-500">Academic & curricular recommendation</p>
-                      </li>
-                      {derivedOrigin === 'IDS' && user.role !== 'ids_principal' && (
-                        <li className="relative">
-                          <span className="absolute -left-[23px] top-0.5 size-3 rounded-full bg-warning-500 ring-4 ring-white" />
-                          <span className="font-bold text-warning-900">3. IDS Principal Review</span>
-                          <p className="text-2xs text-warning-700">Developmental school review & sign-off</p>
-                        </li>
-                      )}
-                      <li className="relative">
-                        <span className="absolute -left-[23px] top-0.5 size-3 rounded-full bg-brand-300 ring-4 ring-white" />
-                        <span className="font-bold text-ink-900">
-                          {derivedOrigin === 'IDS' && user.role !== 'ids_principal' ? '4. College Dean' : '3. College Dean'}
-                        </span>
-                        <p className="text-2xs text-ink-500">Final collegiate endorsement & seal</p>
-                      </li>
-                      <li className="relative">
-                        <span className="absolute -left-[23px] top-0.5 size-3 rounded-full bg-success-500 ring-4 ring-white" />
-                        <span className="font-bold text-ink-900">
-                          {derivedOrigin === 'IDS' && user.role !== 'ids_principal' ? '5. Document Release' : '4. Document Release'}
-                        </span>
-                        <p className="text-2xs text-ink-500">Signed document collection & record</p>
-                      </li>
-                    </ol>
-                  </div>
-                </Card>
-
-                <Card className="p-5 ring-1 ring-brand-200">
-                  <div className="flex items-center justify-between border-b border-ink-100 pb-3">
-                    <span className="font-bold text-ink-950 text-sm">Submission Status</span>
-                    <Badge tone={isCertified ? 'success' : 'warning'} dot={false}>
-                      {isCertified ? 'Certified' : 'Awaiting Check'}
-                    </Badge>
-                  </div>
-                  <div className="mt-4 space-y-3">
-                    <Button
-                      type="button"
-                      size="lg"
-                      iconRight={Send}
-                      disabled={!isCertified || !!submittedDoc}
-                      loading={isSubmitting}
-                      loadingText="Submitting Request…"
-                      onClick={handleConfirmedSubmit}
-                      className="w-full justify-center shadow-md"
-                    >
-                      Confirm & Officially Submit
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      onClick={editDetails}
-                      disabled={isSubmitting}
-                      className="w-full justify-center"
-                    >
-                      Back to Edit Details
-                    </Button>
-                  </div>
-                </Card>
-              </div>
-            </div>
-          </div>
-        )
-      )}
-
-      {/* File Quick Preview Dialog for Requester Review */}
-      {previewFile && (
-        <Dialog
-          open={!!previewFile}
-          onClose={() => setPreviewFile(null)}
-          size="lg"
-          title={`Attached Document Preview: ${previewFile.name}`}
-          footer={
-            <div className="flex justify-end w-full">
-              <Button variant="secondary" onClick={() => setPreviewFile(null)}>Close Preview</Button>
-            </div>
-          }
-        >
-          <div className="p-4 flex flex-col items-center">
-            {previewFile.name.toLowerCase().endsWith('.pdf') ? (
-              <iframe src={previewFile.url} className="w-full h-[500px] rounded-lg border border-ink-200" title={previewFile.name} />
-            ) : (
-              <img src={previewFile.url} alt={previewFile.name} className="max-h-[500px] w-auto rounded-lg object-contain shadow-xs" />
-            )}
-          </div>
-        </Dialog>
-      )}
       {/* Submission Confirmation Modal (REQ-SUB-5, REQ-SUB-6, REQ-REC-1, REQ-REC-2) */}
       {submittedDoc && (
         <Dialog
@@ -1576,10 +1185,10 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
               <div className="flex size-9 items-center justify-center rounded-xl bg-success-100 text-success-700">
                 <CheckCircle2 className="size-5" />
               </div>
-              <div>
-                <h3 className="text-lg font-bold text-ink-950">Document Request Submitted</h3>
-                <p className="text-xs font-normal text-ink-500">Official submission confirmation & assigned tracking credentials</p>
-              </div>
+              <h3 className="inline-flex items-center gap-1.5 text-lg font-bold text-ink-950">
+                <span>Document Request Submitted</span>
+                <InfoTooltip content="Official submission confirmation & assigned tracking credentials" />
+              </h3>
             </div>
           }
           footer={
@@ -1607,7 +1216,8 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                     setFileErrors({})
                     setHasAttemptedSubmit(false)
                     setSubmittedDoc(null)
-                    editDetails()
+                    setIsCertified(false)
+                    setSubmissionError('')
                   }}
                 >
                   Submit Another Request
