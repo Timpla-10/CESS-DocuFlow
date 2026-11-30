@@ -27,7 +27,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { DocumentNumberField } from '../../components/DocumentNumberField'
-import { Checkbox, Field, InfoTooltip, Input, Select, Textarea } from '../../components/form'
+import { Checkbox, Field, Input, Select, Textarea } from '../../components/form'
 import { useToast } from '../../components/Toast'
 import { Badge, Button, ButtonLink, Card, CardHeader, PageHeader } from '../../components/ui'
 import { controlNumber, formatRoleTitle } from '../../content/language'
@@ -53,7 +53,6 @@ export function NewRequestPage() {
 
 function NewRequestForm({ initialType }: { initialType: string | null }) {
   const user = useUser()
-  const isStudent = user.role === 'student'
   const db = useDb()
   const toast = useToast()
   const navigate = useNavigate()
@@ -81,9 +80,12 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
     return () => clearInterval(timer)
   }, [])
 
-  const defaultTypeId = types.find((t) => t.id === initialType)?.id ?? types[0]?.id ?? ''
-
-  const [selectedTypeId, setSelectedTypeId] = useState<string>(defaultTypeId)
+  const [chosenTypeId, setChosenTypeId] = useState<string | null>(null)
+  const selectedTypeId =
+    (chosenTypeId && types.some((t) => t.id === chosenTypeId) ? chosenTypeId : undefined) ??
+    (initialType && types.some((t) => t.id === initialType) ? initialType : undefined) ??
+    types[0]?.id ??
+    ''
   const repositoryPath = user.role !== 'student' && user.role !== 'faculty' && selectedTypeId
     ? `/app/my-documents?folder=${selectedTypeId}`
     : '/app/my-documents'
@@ -126,7 +128,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
 
   // Handle switching document type
   const handleTypeChange = (newTypeId: string) => {
-    setSelectedTypeId(newTypeId)
+    setChosenTypeId(newTypeId)
     setDocumentNumber('')
     setAttachedFiles([])
     setErrors({})
@@ -330,10 +332,6 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
       return
     }
 
-    if (isStudent) {
-      void handleConfirmedSubmit()
-      return
-    }
     setSubmissionStep('review')
     requestAnimationFrame(() => stepHeading.current?.querySelector('h1')?.focus())
     toast.info('Review Your Request', 'Please verify all request information and check the certification box before confirming submission.')
@@ -376,11 +374,6 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
       })
 
       setSubmittedDoc(doc)
-      if (isStudent) {
-        toast.success('Request submitted', controlNumber(doc))
-        navigate(`/app/documents/${doc.id}`, { replace: true })
-        return
-      }
       setIsConfirmModalOpen(true)
       toast.success(
         'Request Submitted Successfully',
@@ -393,133 +386,6 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
     } finally {
       setIsSubmitting(false)
     }
-  }
-
-  if (isStudent) {
-    return (
-      <div className="mx-auto max-w-3xl space-y-6">
-        <PageHeader title="Submit Document Request" eyebrow="Student Workspace" />
-        <form onSubmit={handleFormSubmit} noValidate className="space-y-5">
-          <Card className="space-y-5 p-5 sm:p-6">
-            <Field label="Document type" required error={errors.typeId} hint={selectedType?.summary}>
-              <Select name="typeId" value={selectedTypeId} onChange={(e) => handleTypeChange(e.target.value)}>
-                {types.map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}
-              </Select>
-            </Field>
-            {isCustom && (
-              <Field label="Custom document type" required error={errors.customTypeName}>
-                <Input name="customTypeName" value={customTypeName} maxLength={CUSTOM_DOCUMENT_TYPE_LIMIT}
-                  onChange={(e) => { setCustomTypeName(e.target.value); clearError('customTypeName') }} />
-              </Field>
-            )}
-            {selectedType && (selectedType.templateUrl || selectedType.unit) && (
-              <div className="rounded-xl border border-brand-200/80 bg-brand-50/60 p-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-bold text-brand-950">{selectedType.name}</span>
-                      <Badge tone={(selectedType.unit ?? derivedOrigin) === 'IDS' ? 'warning' : 'brand'} dot={false}>
-                        {selectedType.unit ?? derivedOrigin}
-                      </Badge>
-                    </div>
-                    <p className="mt-1 text-xs text-ink-600">
-                      {selectedType.templateName
-                        ? `Template: ${selectedType.templateName}`
-                        : `Standard processing time: ${selectedType.processingDays.join('–')} working days`}
-                    </p>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    icon={Download}
-                    onClick={() => handleDownloadTemplate(selectedType)}
-                  >
-                    Download Template
-                  </Button>
-                </div>
-              </div>
-            )}
-            {selectedType && numberField}
-            <Field label="Title or Subject" required error={errors.title} hint="Give your request a short, descriptive title.">
-              <Input name="title" value={title} onChange={(e) => { setTitle(e.target.value); clearError('title') }} />
-            </Field>
-            <Field label="Description / Purpose of Request" required error={errors.description} hint="Explain why you need this document and include any details the College Secretary should know.">
-              <Textarea name="description" rows={3} value={description} onChange={(e) => { setDescription(e.target.value); clearError('description') }} />
-            </Field>
-          </Card>
-          {!!selectedType?.requirements.length && (
-            <Card className="space-y-4 p-5 sm:p-6">
-              <div className="flex items-center gap-2">
-                <h2 className="font-bold text-ink-950">Required Forms &amp; Attachments</h2>
-                <InfoTooltip content="Download any provided forms below, prepare your files, and attach a PDF, JPG, or PNG up to 20 MB for each required form." />
-              </div>
-              {selectedType.requirements.map((req) => {
-                const attachment = attachedFiles.find((file) => file.requirementId === req.id)
-                return (
-                  <div key={req.id} className="space-y-2.5 rounded-xl border border-ink-200 bg-ink-50/30 p-3.5">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-bold text-ink-950">{req.label}</span>
-                          <Badge tone={req.required ? 'brand' : 'neutral'} dot={false}>
-                            {req.required ? 'Required' : 'Optional'}
-                          </Badge>
-                        </div>
-                        {req.why && <p className="text-xs text-ink-600">{req.why}</p>}
-                        {req.source && (
-                          <p className="flex items-start gap-1.5 text-xs font-medium text-brand-800">
-                            <MapPin className="mt-0.5 size-3.5 shrink-0 text-brand-700" aria-hidden />
-                            <span>Where to get it: {req.source}</span>
-                          </p>
-                        )}
-                      </div>
-                      {req.formUrl && (
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          icon={Download}
-                          onClick={() =>
-                            downloadStoredFile(req.formUrl, req.formName || req.label).catch(() =>
-                              toast.error('Form download failed', 'Could not download the attached form file.'),
-                            )
-                          }
-                        >
-                          {req.formName ? `Download (${req.formName})` : `Download ${req.label}`}
-                        </Button>
-                      )}
-                    </div>
-                    <Field
-                      label={`Upload completed ${req.label}`}
-                      required={req.required}
-                      optional={!req.required}
-                      error={fileErrors[req.id] || (errors.attachments && req.required && !attachment ? 'Please attach this form.' : undefined)}
-                    >
-                      <Input type="file" accept=".pdf,.jpg,.jpeg,.png" data-missing-required={req.required && !attachment ? '' : undefined}
-                        onChange={(e) => handleFileChosen(e, req)} />
-                    </Field>
-                    {attachment && (
-                      <div className="flex items-center gap-2 text-xs">
-                        <span className="break-all font-medium text-success-800">{attachment.name}</span>
-                        <button type="button" className="font-semibold text-brand-700 hover:underline" onClick={() => setAttachedFiles((files) => files.filter((file) => file.requirementId !== req.id))}>Remove</button>
-                      </div>
-                    )}
-                  </div>
-                )
-              })}
-            </Card>
-          )}
-          <Checkbox checked={isCertified} onChange={(e) => setIsCertified(e.target.checked)}
-            label="I certify that my request details and attachments are accurate and complete." />
-          {submissionError && <p role="alert" tabIndex={-1} ref={submitAlert} className="text-sm text-danger-700">{submissionError}</p>}
-          <div className="flex flex-wrap justify-end gap-3">
-            <ButtonLink to="/app/my-documents" variant="secondary">Cancel</ButtonLink>
-            <Button type="submit" icon={Send} disabled={!isCertified || !!submittedDoc} loading={isSubmitting} loadingText="Submitting…">Submit request</Button>
-          </div>
-        </form>
-      </div>
-    )
   }
 
   return (
@@ -645,7 +511,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
 
             {selectedType && numberField}
 
-            {selectedType && (selectedType.templateUrl || selectedType.unit) && (
+            {selectedType && !isCustom && (
               <div className="rounded-xl bg-brand-50/70 p-4 ring-1 ring-inset ring-brand-100">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="min-w-0 flex-1">
@@ -1023,7 +889,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                             </button>
                           </div>
                         ) : (
-                          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-brand-50 px-3 py-1.5 text-xs font-semibold text-brand-700 ring-1 ring-inset ring-brand-200 transition-colors hover:bg-brand-100 focus-within:ring-2 focus-within:ring-brand-500">
+                          <label className="relative inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-brand-50 px-3 py-1.5 text-xs font-semibold text-brand-700 ring-1 ring-inset ring-brand-200 transition-colors hover:bg-brand-100 focus-within:ring-2 focus-within:ring-brand-500">
                             <UploadCloud className="size-3.5" aria-hidden />
                             Attach File (Max 20 MB)
                             <input
@@ -1061,7 +927,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
               {/* REQ-SUB-3: Multiple supporting documents upload */}
               <div className="pt-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-md text-sm font-semibold text-brand-700 hover:underline focus-within:ring-2 focus-within:ring-brand-500">
+                  <label className="relative inline-flex cursor-pointer items-center gap-2 rounded-md text-sm font-semibold text-brand-700 hover:underline focus-within:ring-2 focus-within:ring-brand-500">
                     <Paperclip className="size-4" aria-hidden />
                     Attach supporting documents (multiple files allowed, max 20 MB each)
                     <input
