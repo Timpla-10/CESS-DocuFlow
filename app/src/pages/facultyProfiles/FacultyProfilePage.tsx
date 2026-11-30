@@ -1,19 +1,17 @@
 import { Award, BookOpen, FileText, Plus, Save, UserRound, X } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useSearchParams } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { Field, Input, Select, Textarea } from '../../components/form'
 import { useToast } from '../../components/Toast'
-import { Badge, Button, Card, Segmented, Spinner } from '../../components/ui'
+import { Badge, Button, Card } from '../../components/ui'
 import { FriendlyError } from '../../content/language'
 import {
   CREDENTIAL_CATEGORIES, CREDENTIAL_FILE_LIMIT_MB, PROFILE_ENTRY_LIMIT, credentialFileError,
-  facultyProfileErrors, loadFacultyProfile, newProfile, saveFacultyProfile,
-  type Credential, type CredentialCategory, type FacultyProfile, type PendingCredential, type ProfileEntry,
+  facultyProfileErrors, loadFacultyDirectoryFields, loadFacultyProfile, newProfile, saveFacultyProfile,
+  type Credential, type CredentialCategory, type FacultyProfile, type FacultyProfileFields, type PendingCredential, type ProfileEntry,
 } from '../../data/facultyProfiles'
 import type { User } from '../../data/types'
-import { formatDateTime } from '../../lib/time'
 import { CredentialPreview } from './CredentialPreview'
 import { FacultyDirectory } from '../info/FacultyDirectoryPage'
 
@@ -23,19 +21,27 @@ export function FacultyProfilePage() {
 }
 
 function FacultyProfileWorkspace({ user }: { user: User }) {
-  const [params, setParams] = useSearchParams()
-  const view = params.get('view') === 'directory' ? 'directory' : 'profile'
+  const [directory, setDirectory] = useState(new Map<string, FacultyProfileFields>())
   const [profile, setProfile] = useState<FacultyProfile | null>(null)
   const [failure, setFailure] = useState('')
   const [retry, setRetry] = useState(0)
   useEffect(() => {
     let mounted = true
-    loadFacultyProfile(user).then(
-      (saved) => { if (mounted) setProfile(saved ?? newProfile(user)) },
-      (error) => { if (mounted) setFailure(error instanceof FriendlyError ? error.message : 'Could not load your profile.') },
+    loadFacultyDirectoryFields(user).then(
+      (fields) => { if (mounted) setDirectory(fields) },
+      (error) => { if (mounted) setFailure(error instanceof FriendlyError ? error.message : 'Could not load faculty profiles.') },
     )
     return () => { mounted = false }
   }, [user, retry])
+
+  const toast = useToast()
+  async function editProfile() {
+    try {
+      setProfile(await loadFacultyProfile(user) ?? newProfile(user))
+    } catch {
+      toast.error('Could not open your profile', 'Please try again.')
+    }
+  }
 
   return (
     <div className="space-y-5">
@@ -45,19 +51,20 @@ function FacultyProfileWorkspace({ user }: { user: User }) {
           <h1 className="text-xl font-extrabold text-brand-900 sm:text-2xl">Faculty Profile</h1>
         </div>
       </header>
-      <Segmented label="Faculty profile sections" value={view}
-        onChange={(next) => setParams(next === 'directory' ? { view: 'directory' } : {})}
-        options={[{ value: 'profile', label: 'My profile' }, { value: 'directory', label: 'Faculty directory' }]} />
-      <div hidden={view !== 'profile'}>
-        {failure ? <Card className="space-y-3 p-4"><p role="alert" className="text-sm text-danger-800">{failure}</p><Button variant="secondary" onClick={() => { setFailure(''); setRetry((value) => value + 1) }}>Try again</Button></Card> :
-        !profile ? <Spinner label="Loading your faculty profile…" /> : <ProfileEditor initial={profile} user={user} />}
-      </div>
-      {view === 'directory' && <FacultyDirectory />}
+      {failure && <Card className="space-y-3 p-4"><p role="alert" className="text-sm text-danger-800">{failure}</p><Button variant="secondary" onClick={() => { setFailure(''); setRetry((value) => value + 1) }}>Try again</Button></Card>}
+      {profile ? (
+        <ProfileEditor initial={profile} user={user} onCancel={() => setProfile(null)} onSaved={(saved) => {
+          setDirectory((previous) => new Map(previous).set(user.id, saved))
+          setProfile(null)
+        }} />
+      ) : <FacultyDirectory profiles={directory} onEditProfile={editProfile} />}
     </div>
   )
 }
 
-function ProfileEditor({ initial, user }: { initial: FacultyProfile; user: User }) {
+function ProfileEditor({ initial, user, onCancel, onSaved }: {
+  initial: FacultyProfile; user: User; onCancel: () => void; onSaved: (profile: FacultyProfile) => void
+}) {
   const toast = useToast()
   const [draft, setDraft] = useState(initial)
   const [uploads, setUploads] = useState<PendingCredential[]>([])
@@ -66,7 +73,6 @@ function ProfileEditor({ initial, user }: { initial: FacultyProfile; user: User 
   const [busy, setBusy] = useState(false)
   const [attempted, setAttempted] = useState(false)
   const [saveError, setSaveError] = useState('')
-  const [savedAt, setSavedAt] = useState(initial.updatedAt)
   const form = useRef<HTMLFormElement>(null)
   const errors = attempted ? facultyProfileErrors(draft) : {}
   const credentialCount = draft.credentials.length + uploads.length
@@ -87,11 +93,8 @@ function ProfileEditor({ initial, user }: { initial: FacultyProfile; user: User 
     setBusy(true)
     try {
       const updated = await saveFacultyProfile(user, { ...draft, keep: draft.credentials.map((item) => item.id), uploads })
-      setDraft(updated)
-      setSavedAt(updated.updatedAt)
-      setUploads([])
-      setAttempted(false)
       toast.success('Faculty profile saved')
+      onSaved(updated)
     } catch (error) {
       setSaveError(error instanceof FriendlyError ? error.message : 'Could not save your profile. Try again.')
     } finally { setBusy(false) }
@@ -142,7 +145,7 @@ function ProfileEditor({ initial, user }: { initial: FacultyProfile; user: User 
         </fieldset>
         {saveError && <p role="alert" className="rounded-lg bg-danger-50 p-3 text-sm text-danger-800">{saveError}</p>}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ink-200 bg-white p-4">
-          <p className="text-sm text-ink-600" role="status">{savedAt ? `Last saved ${formatDateTime(savedAt)}` : 'Profile has not been saved yet.'}</p>
+          <Button type="button" variant="secondary" disabled={busy} onClick={onCancel}>Cancel</Button>
           <Button type="submit" icon={Save} loading={busy} loadingText="Saving profile…" className="w-full sm:w-auto">Save faculty profile</Button>
         </div>
       </form>

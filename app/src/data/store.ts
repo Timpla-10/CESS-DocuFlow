@@ -9,6 +9,7 @@ import { createCustomDocumentTypes, isCustomDocumentType } from './customDocumen
 import * as engine from './engine'
 import { DB_VERSION, createDatabase, removeLegacyDemoData } from './database'
 import { submitServiceFeedback } from './serviceFeedback'
+import { facultyAccount } from './facultyDirectory'
 import type {
   Database,
   DocumentFolder,
@@ -573,9 +574,7 @@ export const api = {
     mutate((d) => {
       const fac = d.faculty.find((f) => f.id === facultyId)
       if (!fac) throw new FriendlyError('Faculty record not found.')
-      const isOwner =
-        (fac.userId && fac.userId === actor.id) ||
-        fac.name.trim().toLowerCase() === actor.name.trim().toLowerCase()
+      const isOwner = actor.role === 'faculty' && facultyAccount(fac, d.users)?.id === actor.id
       if (!isOwner) {
         throw new FriendlyError('Only the assigned faculty member can upload or edit this course syllabus.')
       }
@@ -620,9 +619,7 @@ export const api = {
     mutate((d) => {
       const fac = d.faculty.find((f) => f.id === facultyId)
       if (!fac) throw new FriendlyError('Faculty record not found.')
-      const isOwner =
-        (fac.userId && fac.userId === actor.id) ||
-        fac.name.trim().toLowerCase() === actor.name.trim().toLowerCase()
+      const isOwner = actor.role === 'faculty' && facultyAccount(fac, d.users)?.id === actor.id
       if (!isOwner) {
         throw new FriendlyError('Only the assigned faculty member can remove this course syllabus.')
       }

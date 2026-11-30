@@ -98,6 +98,14 @@ export async function loadFacultyProfile(viewer: User): Promise<FacultyProfile |
   return record ? stripFiles(record) : null
 }
 
+export async function loadFacultyDirectoryFields(viewer: User): Promise<Map<string, FacultyProfileFields>> {
+  if (activeUser(viewer.id).role !== 'faculty') throw new FriendlyError('A faculty account is required.')
+  const records = await browserRequest<StoredProfile[]>(profileStore, 'readonly', (store) => store.getAll())
+  if (activeUser(viewer.id).role !== 'faculty') throw new FriendlyError('A faculty account is required.')
+  return new Map(records.map(({ ownerId, name, title, email, specialties, biography, education, accomplishments }) =>
+    [ownerId, { name, title, email, specialties, biography, education, accomplishments }]))
+}
+
 export async function listFacultyProfiles(viewer: User): Promise<FacultyProfileSummary[]> {
   const actor = activeUser(viewer.id)
   if (!canReviewAcademicUnit(actor, 'CESS') && !canReviewAcademicUnit(actor, 'IDS')) throw new FriendlyError('Your account cannot view the faculty profile overview.')

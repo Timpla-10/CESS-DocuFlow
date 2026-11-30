@@ -14,19 +14,24 @@ import { Navigate } from 'react-router-dom'
 import { Input } from '../../components/form'
 import { SyllabusPreviewModal } from '../../components/SyllabusPreviewModal'
 import { useToast } from '../../components/Toast'
-import { Avatar, Badge, Card, EmptyState, PageHeader, Segmented } from '../../components/ui'
+import { Avatar, Badge, Button, Card, EmptyState, PageHeader, Segmented } from '../../components/ui'
 import { downloadStoredFile, saveUploadedFile } from '../../lib/storedFiles'
 import { api, useDb } from '../../data/store'
 import type { FacultyEntry, Subject } from '../../data/types'
+import { directorySyllabus, facultyDirectoryEntries, teachingAssignment } from '../../data/facultyDirectory'
+import type { FacultyProfileFields } from '../../data/facultyProfiles'
 
 export function FacultyDirectoryPage() {
   const user = useUser()
   return user.role === 'faculty'
-    ? <Navigate to="/app/faculty-profile?view=directory" replace />
+    ? <Navigate to="/app/faculty-profile" replace />
     : <FacultyDirectory />
 }
 
-export function FacultyDirectory() {
+export function FacultyDirectory({ profiles, onEditProfile }: {
+  profiles?: Map<string, FacultyProfileFields>
+  onEditProfile?: () => void
+}) {
   const user = useUser()
   const db = useDb()
   const toast = useToast()
@@ -77,12 +82,7 @@ export function FacultyDirectory() {
       )
     }
     if (isFacultyUser) {
-      // Faculty: Can view and upload their own syllabus but CANNOT view other faculties' syllabi
-      return db.faculty.filter(
-        (f) =>
-          (f.userId && f.userId === user.id) ||
-          f.name.trim().toLowerCase() === user.name.trim().toLowerCase(),
-      )
+      return facultyDirectoryEntries(db)
     }
     // College Secretary: Full directory with unit filtering
     if (secretaryUnit === 'CESS') {
@@ -96,9 +96,12 @@ export function FacultyDirectory() {
 
   const facultyList = scopedFaculty.filter((f) => {
     if (!search.trim()) return true
-    const q = search.toLowerCase()
+    const q = search.trim().toLowerCase()
+    const profile = f.userId ? profiles?.get(f.userId) : undefined
     return (
       f.name.toLowerCase().includes(q) ||
+      profile?.name.toLowerCase().includes(q) ||
+      profile?.specialties.toLowerCase().includes(q) ||
       f.department.toLowerCase().includes(q) ||
       f.subjects.some((s) => s.code.toLowerCase().includes(q) || s.title.toLowerCase().includes(q))
     )
@@ -166,14 +169,14 @@ export function FacultyDirectory() {
   }
 
   const handleDownloadSyllabus = (fac: FacultyEntry, sub: Subject) => {
-    const record = db.syllabi?.find((item) => item.facultyId === fac.id && item.subjectCode === sub.code && item.fileName === sub.syllabusFile)
+    const record = directorySyllabus(db, fac, sub)
     downloadStoredFile(record?.fileUrl, record?.fileName).catch(() =>
       toast.error('Download unavailable', 'The original syllabus file is unavailable.'),
     )
   }
 
   return (
-    <div className="space-y-6">
+    <div className={isFacultyUser ? 'flex flex-col gap-6' : 'space-y-6'}>
       {!isFacultyUser && <PageHeader
         eyebrow="Academic Directory"
         title={isStudent ? 'CESS Faculty' : 'Faculty Members, Subjects & Course Syllabi'}
@@ -182,7 +185,7 @@ export function FacultyDirectory() {
 
       {/* Official Syllabus Template Card (Hidden from students) */}
       {!isStudent && (
-        <div className="surface-brand-gradient relative overflow-hidden rounded-2xl p-6 text-white shadow-xl ring-1 ring-white/15">
+        <div className="surface-brand-gradient relative order-last overflow-hidden rounded-2xl p-6 text-white shadow-xl ring-1 ring-white/15">
           <div className="relative flex flex-col gap-5 xl:flex-row xl:items-center xl:justify-between">
             <div className="flex items-start gap-4">
               <div className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-white/10 ring-1 ring-white/20 backdrop-blur-md">
@@ -293,18 +296,6 @@ export function FacultyDirectory() {
         </div>
       )}
 
-      {isFacultyUser && (
-        <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 rounded-xl border border-brand-200 bg-brand-50/70 p-3.5 text-xs text-brand-900">
-          <div className="flex items-center gap-2">
-            <Info className="size-4 shrink-0 text-brand-700" />
-            <span>
-              <strong>Faculty Self-Service Portal:</strong> You can download the official syllabus template and manage syllabi for your assigned subjects. In accordance with university privacy standards, other faculties' syllabi are hidden.
-            </span>
-          </div>
-          <Badge tone="brand" className="shrink-0 whitespace-nowrap [&>span]:whitespace-nowrap">📋 My Teaching Load</Badge>
-        </div>
-      )}
-
       {/* Search Input & Secretary Unit Filter */}
       <Card className="p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -312,6 +303,7 @@ export function FacultyDirectory() {
             <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-ink-400" />
             <Input
               type="search"
+              aria-label="Search faculty profiles"
               placeholder="Search faculty name, department, subject code, or title…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -338,20 +330,18 @@ export function FacultyDirectory() {
         <Card className="p-8">
           <EmptyState
             icon={BookOpen}
-            title={isFacultyUser ? 'No teaching load assigned yet' : 'No faculty or subjects match your search'}
+            title="No faculty or subjects match your search"
           >
-            {isFacultyUser
-              ? 'You do not have any subjects or teaching assignments recorded for the current semester. Please coordinate with the College Secretary if your course allocations need to be updated.'
-              : 'Try searching with a different instructor name or subject code.'}
+            Try searching with a different instructor name or subject code.
           </EmptyState>
         </Card>
       ) : (
         <div className="grid gap-6 md:grid-cols-2">
           {facultyList.map((fac) => {
-            const isMyProfile =
-              isFacultyUser &&
-              ((fac.userId && fac.userId === user.id) ||
-                fac.name.trim().toLowerCase() === user.name.trim().toLowerCase())
+            const isMyProfile = isFacultyUser && fac.userId === user.id
+            const account = isFacultyUser ? db.users.find((member) => member.id === fac.userId) : undefined
+            const profile = fac.userId ? profiles?.get(fac.userId) : undefined
+            const displayName = profile?.name ?? account?.name ?? fac.name
 
             return (
               <Card
@@ -363,21 +353,33 @@ export function FacultyDirectory() {
               >
                 <div className="flex items-start justify-between gap-3 border-b border-ink-100 bg-brand-50/40 p-5">
                   <div className="flex min-w-0 items-center gap-3">
-                    <Avatar name={fac.name} size="lg" />
+                    <Avatar name={displayName} size="lg" />
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <h3 className="font-bold text-ink-900 truncate">{fac.name}</h3>
+                        <h3 className="font-bold text-ink-900 wrap-anywhere">{displayName}</h3>
                         {isMyProfile && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-brand-100 px-2 py-0.5 text-[11px] font-bold text-brand-800 ring-1 ring-inset ring-brand-300 shrink-0">
-                            My Teaching Load
+                            Your profile
                           </span>
                         )}
                       </div>
-                      <p className="mt-0.5 text-xs text-ink-500 truncate">{fac.department}</p>
+                      <p className="mt-0.5 text-xs text-ink-600">{[profile?.title ?? account?.position, fac.department].filter(Boolean).join(' · ')}</p>
                     </div>
                   </div>
+                  {isMyProfile && <Button size="sm" variant="secondary" onClick={onEditProfile}>Edit profile</Button>}
                 </div>
 
+                {isFacultyUser && <div className="space-y-2 border-b border-ink-100 p-5 text-sm text-ink-700 empty:hidden">
+                  {(profile?.email ?? account?.email) && <p className="wrap-anywhere">{profile?.email ?? account?.email}</p>}
+                  {profile?.specialties && <p><strong>Areas of expertise</strong> · {profile.specialties}</p>}
+                  {profile?.biography && <p className="whitespace-pre-wrap wrap-anywhere">{profile.biography}</p>}
+                  {(['education', 'accomplishments'] as const).map((group) => profile && profile[group].length > 0 && (
+                    <section key={group}>
+                      <h4 className="font-semibold">{group === 'education' ? 'Educational background' : 'Accomplishments'}</h4>
+                      <ul>{profile[group].map((entry) => <li key={entry.id}>{[entry.title, entry.institution, entry.year].filter(Boolean).join(' · ')}</li>)}</ul>
+                    </section>
+                  ))}
+                </div>}
                 <div className="p-5">
                   <div className="mb-3 flex items-center justify-between">
                     <p className="text-xs font-bold uppercase tracking-wider text-ink-500">
@@ -394,7 +396,9 @@ export function FacultyDirectory() {
                     <p className="text-xs text-ink-500">No subjects assigned yet.</p>
                   ) : (
                     <ul className="divide-y divide-ink-100 rounded-xl ring-1 ring-ink-100 overflow-hidden">
-                      {fac.subjects.map((sub) => (
+                      {fac.subjects.map((sub) => {
+                        const assignment = isMyProfile ? teachingAssignment(db, fac, sub) : undefined
+                        return (
                         <li
                           key={`${sub.code}-${sub.title}`}
                           className="flex flex-col gap-2.5 bg-white p-3.5 hover:bg-brand-50/30 sm:flex-row sm:items-center sm:justify-between"
@@ -415,9 +419,8 @@ export function FacultyDirectory() {
                           </div>
 
                           <div className="flex shrink-0 items-center gap-2">
-                            {/* Preview and Download Buttons (Protected: students cannot view/download syllabi; faculty cannot view other faculty syllabi) */}
+                            {/* Faculty can read syllabi in the directory. Only the owner can change a file. */}
                             {!isStudent && sub.syllabusFile ? (
-                              !isFacultyUser || isMyProfile ? (
                                 <div className="flex items-center gap-1.5">
                                   <button
                                     type="button"
@@ -438,15 +441,12 @@ export function FacultyDirectory() {
                                     <span>Syllabus</span>
                                   </button>
                                 </div>
-                              ) : (
-                                <span className="text-[11px] italic text-ink-400">Restricted to instructor</span>
-                              )
                             ) : !isStudent && !isMyProfile ? (
                               <span className="text-[11px] italic text-ink-400">No syllabus uploaded</span>
                             ) : null}
 
                             {/* Faculty Self-Service Controls (Only on faculty member's own courses) */}
-                            {isMyProfile && (
+                            {assignment && (
                               <>
                                 {sub.syllabusFile ? (
                                   <>
@@ -457,12 +457,12 @@ export function FacultyDirectory() {
                                         type="file"
                                         accept=".pdf,.docx,.doc"
                                         className="sr-only"
-                                        onChange={(e) => handleUploadMySyllabus(fac.id, sub.code, e)}
+                                        onChange={(e) => handleUploadMySyllabus(assignment.id, sub.code, e)}
                                       />
                                     </label>
                                     <button
                                       type="button"
-                                      onClick={() => handleRemoveMySyllabus(fac.id, sub.code)}
+                                      onClick={() => handleRemoveMySyllabus(assignment.id, sub.code)}
                                       className="inline-flex items-center gap-1 rounded-lg bg-danger-50 px-2 py-1 text-xs font-medium text-danger-700 ring-1 ring-danger-200 hover:bg-danger-100 transition"
                                       title="Remove this syllabus file"
                                     >
@@ -477,7 +477,7 @@ export function FacultyDirectory() {
                                       type="file"
                                       accept=".pdf,.docx,.doc"
                                       className="sr-only"
-                                      onChange={(e) => handleUploadMySyllabus(fac.id, sub.code, e)}
+                                      onChange={(e) => handleUploadMySyllabus(assignment.id, sub.code, e)}
                                     />
                                   </label>
                                 )}
@@ -485,7 +485,8 @@ export function FacultyDirectory() {
                             )}
                           </div>
                         </li>
-                      ))}
+                        )
+                      })}
                     </ul>
                   )}
                 </div>
@@ -502,7 +503,7 @@ export function FacultyDirectory() {
           onClose={() => setPreviewSyllabus(null)}
           faculty={previewSyllabus.faculty}
           subject={previewSyllabus.subject}
-          fileUrl={db.syllabi?.find((item) => item.facultyId === previewSyllabus.faculty.id && item.subjectCode === previewSyllabus.subject.code && item.fileName === previewSyllabus.subject.syllabusFile)?.fileUrl}
+          fileUrl={directorySyllabus(db, previewSyllabus.faculty, previewSyllabus.subject)?.fileUrl}
         />
       )}
 
