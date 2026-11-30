@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Copy,
   Download,
@@ -14,6 +15,7 @@ import {
   Info,
   Lock,
   MapPin,
+  RefreshCw,
   Route,
   Send,
   UploadCloud,
@@ -104,7 +106,13 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
 
   const [isCertified, setIsCertified] = useState(false)
   const [isDraggingFiles, setIsDraggingFiles] = useState(false)
+  const [openReqIds, setOpenReqIds] = useState<Record<string, boolean>>({})
+  const [draggingReqId, setDraggingReqId] = useState<string | null>(null)
   const submitAlert = useRef<HTMLParagraphElement>(null)
+
+  const toggleRequirementAccordion = (reqId: string) => {
+    setOpenReqIds((prev) => ({ ...prev, [reqId]: !prev[reqId] }))
+  }
 
   const clearError = (field: string) => {
     setErrors((previous) => {
@@ -119,6 +127,8 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
     setChosenTypeId(newTypeId)
     setDocumentNumber('')
     setAttachedFiles([])
+    setOpenReqIds({})
+    setDraggingReqId(null)
     setErrors({})
     setFileErrors({})
     setHasAttemptedSubmit(false)
@@ -196,60 +206,67 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
     }
   }
 
+  const attachRequirementFile = (file: File, req: Requirement) => {
+    const sizeKb = Math.round(file.size / 1024)
+    const ext = `.${file.name.split('.').pop()?.toLowerCase()}`
+
+    if (!ACCEPTED_EXT.includes(ext)) {
+      const msg = `“${file.name}” is not a supported file type. Accepted formats: PDF, JPG, PNG.`
+      setFileErrors((prev) => ({ ...prev, [req.id]: msg }))
+      toast.error('Unsupported File Format', msg)
+      return
+    }
+
+    if (sizeKb > MAX_FILE_MB * 1024) {
+      const sizeMb = (file.size / (1024 * 1024)).toFixed(1)
+      const msg = `“${file.name}” (${sizeMb} MB) exceeds the 20 MB limit. Please attach a compressed version.`
+      setFileErrors((prev) => ({ ...prev, [req.id]: msg }))
+      toast.error('File Exceeds Size Limit', msg)
+      return
+    }
+
+    setFileErrors((prev) => {
+      const next = { ...prev }
+      delete next[req.id]
+      return next
+    })
+
+    setAttachedFiles((prev) => {
+      const filtered = prev.filter((f) => f.requirementId !== req.id)
+      return [
+        ...filtered,
+        {
+          requirementId: req.id,
+          name: file.name,
+          sizeKb,
+          fileObj: file,
+        },
+      ]
+    })
+
+    setErrors((prev) => {
+      const next = { ...prev }
+      delete next.attachments
+      return next
+    })
+    toast.success('File Attached', `Attached “${file.name}” for ${req.label}.`)
+  }
+
+  const handleRequirementDrop = (e: DragEvent<HTMLLabelElement>, req: Requirement) => {
+    e.preventDefault()
+    e.stopPropagation()
+    setDraggingReqId(null)
+    const file = e.dataTransfer.files?.[0]
+    if (file) attachRequirementFile(file, req)
+  }
+
   // REQ-SUB-3, REQ-SUB-4: File selection with multiple upload support, 20 MB size limit, inline error messages
   const handleFileChosen = (e: ChangeEvent<HTMLInputElement>, req?: Requirement) => {
     const fileList = e.target.files
     if (!fileList || fileList.length === 0) return
 
     if (req) {
-      // Specific requirement checklist upload
-      const file = fileList[0]
-      const sizeKb = Math.round(file.size / 1024)
-      const ext = `.${file.name.split('.').pop()?.toLowerCase()}`
-
-      if (!ACCEPTED_EXT.includes(ext)) {
-        const msg = `“${file.name}” is not a supported file type. Accepted formats: PDF, JPG, PNG.`
-        setFileErrors((prev) => ({ ...prev, [req.id]: msg }))
-        toast.error('Unsupported File Format', msg)
-        e.target.value = ''
-        return
-      }
-
-      if (sizeKb > MAX_FILE_MB * 1024) {
-        const sizeMb = (file.size / (1024 * 1024)).toFixed(1)
-        const msg = `“${file.name}” (${sizeMb} MB) exceeds the 20 MB limit. Please attach a compressed version.`
-        setFileErrors((prev) => ({ ...prev, [req.id]: msg }))
-        toast.error('File Exceeds Size Limit', msg)
-        e.target.value = ''
-        return
-      }
-
-      // Valid requirement file
-      setFileErrors((prev) => {
-        const next = { ...prev }
-        delete next[req.id]
-        return next
-      })
-
-      setAttachedFiles((prev) => {
-        const filtered = prev.filter((f) => f.requirementId !== req.id)
-        return [
-          ...filtered,
-          {
-            requirementId: req.id,
-            name: file.name,
-            sizeKb,
-            fileObj: file,
-          },
-        ]
-      })
-
-      setErrors((prev) => {
-        const next = { ...prev }
-        delete next.attachments
-        return next
-      })
-      toast.success('File Attached', `Attached “${file.name}” for ${req.label}.`)
+      attachRequirementFile(fileList[0], req)
     } else {
       addSupportingFiles(fileList)
     }
@@ -324,6 +341,13 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
     // Automatic completeness check before submission reaches the College Secretary (REQ-REQT-3)
     if (mandatoryMissing.length > 0) {
       newErrors.attachments = `Please attach the required forms: ${mandatoryMissing.map((m) => m.label).join(', ')}.`
+      setOpenReqIds((prev) => {
+        const next = { ...prev }
+        mandatoryMissing.forEach((m) => {
+          next[m.id] = true
+        })
+        return next
+      })
     }
 
     if (!isCertified) {
@@ -754,28 +778,41 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
               </div>
             )}
 
-            <div className="mt-5 space-y-4">
+            <div className="mt-5 space-y-3.5">
               {selectedType.requirements.map((req) => {
                 const attached = attachedFiles.find((f) => f.requirementId === req.id)
                 const hasError = !!fileErrors[req.id] || (errors.attachments && req.required && !attached)
+                const isOpen = !!openReqIds[req.id]
+                const isDragging = draggingReqId === req.id
+
                 return (
                   <div
                     key={req.id}
-                    className={`rounded-xl border p-4 transition-all ${
+                    className={`overflow-hidden rounded-xl border transition-all ${
                       attached
-                        ? 'border-success-200 bg-success-50/30'
+                        ? 'border-success-200 bg-success-50/25'
                         : hasError
                         ? 'border-danger-300 bg-danger-50/20'
+                        : isOpen
+                        ? 'border-brand-300 bg-white shadow-2xs'
                         : req.required
                         ? 'border-brand-200 bg-white hover:border-brand-300'
-                        : 'border-ink-200 bg-ink-50/40'
+                        : 'border-ink-200 bg-ink-50/40 hover:border-ink-300'
                     }`}
                   >
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="min-w-0 max-w-xl">
+                    {/* Accordion Header */}
+                    <div
+                      onClick={() => toggleRequirementAccordion(req.id)}
+                      className="flex cursor-pointer flex-wrap items-start justify-between gap-3 p-4 select-none"
+                    >
+                      <div className="min-w-0 flex-1 max-w-xl">
                         <div className="flex flex-wrap items-center gap-2">
                           <p className="text-sm font-bold text-ink-900">{req.label}</p>
-                          {req.why && <InfoTooltip content={req.why} />}
+                          {req.why && (
+                            <span onClick={(e) => e.stopPropagation()}>
+                              <InfoTooltip content={req.why} />
+                            </span>
+                          )}
                           <Badge tone={req.required ? 'brand' : 'neutral'} dot={false}>
                             {req.required ? 'Required' : 'Optional'}
                           </Badge>
@@ -792,7 +829,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                           </p>
                         )}
                         {req.formUrl && (
-                          <div className="mt-2">
+                          <div className="mt-2.5" onClick={(e) => e.stopPropagation()}>
                             <Button
                               type="button"
                               variant="secondary"
@@ -810,34 +847,151 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                         )}
                       </div>
 
-                      {/* File Upload Action */}
-                      <div className="flex shrink-0 items-center gap-2">
+                      {/* Right Accordion Cue — Plain Text + Chevron (Not a Button Pill) */}
+                      <button
+                        type="button"
+                        aria-expanded={isOpen}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          toggleRequirementAccordion(req.id)
+                        }}
+                        className={`mt-0.5 inline-flex shrink-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
+                          attached
+                            ? 'text-success-700 hover:text-success-900'
+                            : 'text-brand-700 hover:text-brand-900'
+                        }`}
+                      >
                         {attached ? (
-                          <div className="flex items-center gap-2 rounded-lg bg-white px-3 py-1.5 shadow-xs ring-1 ring-success-200">
-                            <CheckCircle2 className="size-4 text-success-600" aria-hidden />
-                            <span className="max-w-[150px] truncate text-xs font-semibold text-ink-800" title={attached.name}>
-                              {attached.name} ({attached.sizeKb >= 1024 ? `${(attached.sizeKb / 1024).toFixed(1)} MB` : `${attached.sizeKb} KB`})
+                          <>
+                            <CheckCircle2 className="size-3.5 text-success-600" aria-hidden />
+                            <span className="max-w-[160px] truncate" title={attached.name}>
+                              {attached.name}
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setAttachedFiles((prev) => prev.filter((f) => f.requirementId !== req.id))
-                                setFileErrors((prev) => {
-                                  const next = { ...prev }
-                                  delete next[req.id]
-                                  return next
-                                })
-                              }}
-                              className="text-ink-400 hover:text-danger-600"
-                              aria-label="Remove attached file"
-                            >
-                              <X className="size-3.5" aria-hidden />
-                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <UploadCloud className="size-3.5" aria-hidden />
+                            <span>Attach File</span>
+                          </>
+                        )}
+                        <ChevronDown
+                          className={`size-4 transition-transform duration-200 ${
+                            isOpen
+                              ? attached
+                                ? 'rotate-180 text-success-700'
+                                : 'rotate-180 text-brand-700'
+                              : 'text-ink-400'
+                          }`}
+                          aria-hidden
+                        />
+                      </button>
+                    </div>
+
+                    {/* Collapsed Error Summary (if closed with an error) */}
+                    {!isOpen && fileErrors[req.id] && (
+                      <div className="px-4 pb-3.5">
+                        <div className="flex items-start gap-2 rounded-lg bg-danger-50 p-2.5 text-xs text-danger-700 ring-1 ring-inset ring-danger-200" role="alert">
+                          <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-danger-600" aria-hidden="true" />
+                          <p>{fileErrors[req.id]}</p>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Expanded Accordion Content: Dedicated Attachment Bin */}
+                    {isOpen && (
+                      <div className="border-t border-ink-100 bg-ink-50/35 px-4 py-4 space-y-3">
+                        {attached ? (
+                          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-success-200 bg-white p-3.5 shadow-2xs">
+                            <div className="flex min-w-0 items-center gap-3">
+                              <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-success-50 text-success-700 ring-1 ring-inset ring-success-200">
+                                <FileText className="size-5" aria-hidden />
+                              </span>
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-bold text-ink-900" title={attached.name}>
+                                  {attached.name}
+                                </p>
+                                <p className="text-xs text-success-700">
+                                  {attached.sizeKb >= 1024 ? `${(attached.sizeKb / 1024).toFixed(1)} MB` : `${attached.sizeKb} KB`} · Ready to submit
+                                </p>
+                              </div>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-2">
+                              <label className="relative inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-brand-200 bg-white px-3 py-1.5 text-xs font-semibold text-brand-800 shadow-2xs transition-colors hover:bg-brand-50">
+                                <RefreshCw className="size-3.5" aria-hidden />
+                                <span>Replace</span>
+                                <input
+                                  type="file"
+                                  aria-label={`Replace ${req.label}`}
+                                  accept=".pdf,.jpg,.jpeg,.png"
+                                  className="sr-only"
+                                  onChange={(e) => handleFileChosen(e, req)}
+                                />
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAttachedFiles((prev) => prev.filter((f) => f.requirementId !== req.id))
+                                  setFileErrors((prev) => {
+                                    const next = { ...prev }
+                                    delete next[req.id]
+                                    return next
+                                  })
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-danger-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-danger-700 shadow-2xs transition-colors hover:bg-danger-50"
+                                aria-label={`Remove ${attached.name}`}
+                              >
+                                <X className="size-3.5" aria-hidden />
+                                <span>Remove</span>
+                              </button>
+                            </div>
                           </div>
                         ) : (
-                          <label className="relative inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-brand-50 px-3 py-1.5 text-xs font-semibold text-brand-700 ring-1 ring-inset ring-brand-200 transition-colors hover:bg-brand-100 focus-within:ring-2 focus-within:ring-brand-500">
-                            <UploadCloud className="size-3.5" aria-hidden />
-                            Attach File (Max 20 MB)
+                          <label
+                            onDragEnter={(e) => {
+                              e.preventDefault()
+                              e.stopPropagation()
+                              setDraggingReqId(req.id)
+                            }}
+                            onDragOver={(e) => {
+                              e.preventDefault()
+                              e.stopPropagation()
+                              if (draggingReqId !== req.id) setDraggingReqId(req.id)
+                            }}
+                            onDragLeave={(e) => {
+                              e.preventDefault()
+                              e.stopPropagation()
+                              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                                setDraggingReqId(null)
+                              }
+                            }}
+                            onDrop={(e) => handleRequirementDrop(e, req)}
+                            className={`relative group flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-6 text-center transition-all duration-150 focus-within:ring-2 focus-within:ring-brand-600 focus-within:ring-offset-1 ${
+                              isDragging
+                                ? 'border-brand-600 bg-brand-50/80 ring-2 ring-brand-500/20'
+                                : hasError
+                                ? 'border-danger-300 bg-danger-50/30 hover:border-danger-400'
+                                : 'border-ink-300 bg-white hover:border-brand-500 hover:bg-brand-50/30'
+                            }`}
+                          >
+                            <span
+                              className={`grid size-10 place-items-center rounded-xl ring-1 ring-inset transition-transform duration-150 group-hover:scale-105 ${
+                                isDragging
+                                  ? 'bg-brand-700 text-white ring-brand-700'
+                                  : 'bg-brand-50 text-brand-700 ring-brand-200/80'
+                              }`}
+                            >
+                              <UploadCloud className="size-5" aria-hidden />
+                            </span>
+                            <span className="mt-2.5 text-sm font-bold text-brand-950">
+                              {isDragging ? 'Drop file here to attach' : `Click to upload or drag & drop ${req.label}`}
+                            </span>
+                            <span className="mt-1 text-xs text-ink-500">
+                              <strong className="font-semibold text-ink-700">PDF, JPG, or PNG</strong> · Max {MAX_FILE_MB} MB
+                            </span>
+                            <span className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-brand-200 bg-white px-3 py-1.5 text-xs font-semibold text-brand-800 shadow-2xs transition-colors group-hover:border-brand-300 group-hover:bg-brand-50">
+                              <UploadCloud className="size-3.5" aria-hidden />
+                              <span>Browse File</span>
+                            </span>
                             <input
                               type="file"
                               aria-label={`Attach ${req.label}`}
@@ -849,148 +1003,148 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                             />
                           </label>
                         )}
-                      </div>
-                    </div>
 
-                    {/* Inline file validation error next to the requirement (REQ-SUB-4) */}
-                    {fileErrors[req.id] && (
-                      <div className="mt-2.5 flex items-start gap-2 rounded-lg bg-danger-50 p-2.5 text-xs text-danger-700 ring-1 ring-inset ring-danger-200" role="alert">
-                        <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-danger-600" aria-hidden="true" />
-                        <p>{fileErrors[req.id]}</p>
-                      </div>
-                    )}
+                        {fileErrors[req.id] && (
+                          <div className="flex items-start gap-2 rounded-lg bg-danger-50 p-2.5 text-xs text-danger-700 ring-1 ring-inset ring-danger-200" role="alert">
+                            <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-danger-600" aria-hidden="true" />
+                            <p>{fileErrors[req.id]}</p>
+                          </div>
+                        )}
 
-                    {errors.attachments && req.required && !attached && !fileErrors[req.id] && (
-                      <div className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-danger-700">
-                        <AlertCircle className="size-3.5 shrink-0 text-danger-600" aria-hidden="true" />
-                        <span>This required form must be attached before submitting.</span>
+                        {errors.attachments && req.required && !attached && !fileErrors[req.id] && (
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-danger-700">
+                            <AlertCircle className="size-3.5 shrink-0 text-danger-600" aria-hidden="true" />
+                            <span>This required form must be attached before submitting.</span>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
                 )
               })}
 
-              {/* REQ-SUB-3: Multiple supporting documents drag-and-drop upload zone */}
-              <div className="pt-2 space-y-3">
-                <label
-                  onDragEnter={(e) => {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    setIsDraggingFiles(true)
-                  }}
-                  onDragOver={(e) => {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    if (!isDraggingFiles) setIsDraggingFiles(true)
-                  }}
-                  onDragLeave={(e) => {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                      setIsDraggingFiles(false)
-                    }
-                  }}
-                  onDrop={handleSupportingDrop}
-                  className={`relative group flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-5 py-7 text-center transition-all duration-150 focus-within:ring-2 focus-within:ring-brand-600 focus-within:ring-offset-1 ${
-                    isDraggingFiles
-                      ? 'border-brand-600 bg-brand-50/80 ring-2 ring-brand-500/20'
-                      : fileErrors['general']
-                      ? 'border-danger-300 bg-danger-50/30 hover:border-danger-400'
-                      : 'border-ink-300 bg-ink-50/40 hover:border-brand-500 hover:bg-brand-50/35'
-                  }`}
-                >
-                  <span
-                    className={`grid size-11 place-items-center rounded-xl ring-1 ring-inset transition-transform duration-150 group-hover:scale-105 ${
+              {/* Supporting documents drag-and-drop bin — shown only when the selected type has no predefined required forms (e.g. "Others") */}
+              {selectedType.requirements.length === 0 && (
+                <div className="space-y-3">
+                  <label
+                    onDragEnter={(e) => {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      setIsDraggingFiles(true)
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      if (!isDraggingFiles) setIsDraggingFiles(true)
+                    }}
+                    onDragLeave={(e) => {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                        setIsDraggingFiles(false)
+                      }
+                    }}
+                    onDrop={handleSupportingDrop}
+                    className={`relative group flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-5 py-7 text-center transition-all duration-150 focus-within:ring-2 focus-within:ring-brand-600 focus-within:ring-offset-1 ${
                       isDraggingFiles
-                        ? 'bg-brand-700 text-white ring-brand-700'
-                        : 'bg-brand-50 text-brand-700 ring-brand-200/80'
+                        ? 'border-brand-600 bg-brand-50/80 ring-2 ring-brand-500/20'
+                        : fileErrors['general']
+                        ? 'border-danger-300 bg-danger-50/30 hover:border-danger-400'
+                        : 'border-ink-300 bg-ink-50/40 hover:border-brand-500 hover:bg-brand-50/35'
                     }`}
                   >
-                    <UploadCloud className="size-5" aria-hidden />
-                  </span>
-                  <span className="mt-3 text-sm font-bold text-brand-950">
-                    {isDraggingFiles
-                      ? 'Drop files here to attach'
-                      : 'Click to upload or drag & drop supporting documents'}
-                  </span>
-                  <span className="mt-1 text-xs text-ink-500">
-                    <strong className="font-semibold text-ink-700">PDF, JPG, or PNG</strong> · Multiple files allowed · Max {MAX_FILE_MB} MB each
-                  </span>
-                  <span className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-brand-200 bg-white px-3 py-1.5 text-xs font-semibold text-brand-800 shadow-2xs transition-colors group-hover:border-brand-300 group-hover:bg-brand-50">
-                    <UploadCloud className="size-3.5" aria-hidden />
-                    <span>Browse Files</span>
-                  </span>
-                  <input
-                    type="file"
-                    multiple
-                    accept=".pdf,.jpg,.jpeg,.png"
-                    className="sr-only"
-                    onChange={(e) => handleFileChosen(e)}
-                  />
-                </label>
-
-                {fileErrors['general'] && (
-                  <div className="flex items-start gap-2 rounded-lg bg-danger-50 p-2.5 text-xs text-danger-700 ring-1 ring-inset ring-danger-200" role="alert">
-                    <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-danger-600" aria-hidden="true" />
-                    <p>{fileErrors['general']}</p>
-                  </div>
-                )}
-
-                {/* Subtle inline status & privacy note */}
-                <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-2xs text-ink-500">
-                  <span className="inline-flex items-center gap-1.5 font-medium text-ink-700">
-                    <FileCheck2 className="size-3.5 text-brand-600" aria-hidden />
-                    <span>
-                      <strong>{attachedFiles.length}</strong> digital {attachedFiles.length === 1 ? 'copy' : 'copies'} linked to request
+                    <span
+                      className={`grid size-11 place-items-center rounded-xl ring-1 ring-inset transition-transform duration-150 group-hover:scale-105 ${
+                        isDraggingFiles
+                          ? 'bg-brand-700 text-white ring-brand-700'
+                          : 'bg-brand-50 text-brand-700 ring-brand-200/80'
+                      }`}
+                    >
+                      <UploadCloud className="size-5" aria-hidden />
                     </span>
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <Lock className="size-3 text-ink-400" aria-hidden />
-                    <span>Access-controlled: Viewable only by you and authorized reviewing offices</span>
-                  </span>
-                </div>
-              </div>
+                    <span className="mt-3 text-sm font-bold text-brand-950">
+                      {isDraggingFiles
+                        ? 'Drop files here to attach'
+                        : 'Click to upload or drag & drop supporting documents'}
+                    </span>
+                    <span className="mt-1 text-xs text-ink-500">
+                      <strong className="font-semibold text-ink-700">PDF, JPG, or PNG</strong> · Multiple files allowed · Max {MAX_FILE_MB} MB each
+                    </span>
+                    <span className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-brand-200 bg-white px-3 py-1.5 text-xs font-semibold text-brand-800 shadow-2xs transition-colors group-hover:border-brand-300 group-hover:bg-brand-50">
+                      <UploadCloud className="size-3.5" aria-hidden />
+                      <span>Browse Files</span>
+                    </span>
+                    <input
+                      type="file"
+                      multiple
+                      accept=".pdf,.jpg,.jpeg,.png"
+                      className="sr-only"
+                      onChange={(e) => handleFileChosen(e)}
+                    />
+                  </label>
 
-              {/* Extra files list */}
-              {attachedFiles.filter((f) => !f.requirementId).length > 0 && (
-                <div className="mt-2 space-y-2">
-                  <p className="text-xs font-bold uppercase tracking-wide text-ink-500">Attached Supporting Documents</p>
-                  <ul className="space-y-2">
-                    {attachedFiles
-                      .map((f, i) => ({ f, i }))
-                      .filter(({ f }) => !f.requirementId)
-                      .map(({ f, i }) => (
-                        <li
-                          key={i}
-                          className="flex items-center justify-between gap-3 rounded-xl border border-brand-200/80 bg-brand-50/40 px-3.5 py-2.5 text-xs"
-                        >
-                          <span className="flex min-w-0 items-center gap-2.5">
-                            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-white text-brand-700 ring-1 ring-brand-200/80">
-                              <FileText className="size-4" aria-hidden />
-                            </span>
-                            <span className="min-w-0">
-                              <span className="block truncate font-semibold text-ink-900" title={f.name}>
-                                {f.name}
+                  {fileErrors['general'] && (
+                    <div className="flex items-start gap-2 rounded-lg bg-danger-50 p-2.5 text-xs text-danger-700 ring-1 ring-inset ring-danger-200" role="alert">
+                      <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-danger-600" aria-hidden="true" />
+                      <p>{fileErrors['general']}</p>
+                    </div>
+                  )}
+
+                  {attachedFiles.filter((f) => !f.requirementId).length > 0 && (
+                    <div className="space-y-2 pt-1">
+                      <p className="text-xs font-bold uppercase tracking-wide text-ink-500">Attached Supporting Documents</p>
+                      <ul className="space-y-2">
+                        {attachedFiles
+                          .map((f, i) => ({ f, i }))
+                          .filter(({ f }) => !f.requirementId)
+                          .map(({ f, i }) => (
+                            <li
+                              key={i}
+                              className="flex items-center justify-between gap-3 rounded-xl border border-brand-200/80 bg-brand-50/40 px-3.5 py-2.5 text-xs"
+                            >
+                              <span className="flex min-w-0 items-center gap-2.5">
+                                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-white text-brand-700 ring-1 ring-brand-200/80">
+                                  <FileText className="size-4" aria-hidden />
+                                </span>
+                                <span className="min-w-0">
+                                  <span className="block truncate font-semibold text-ink-900" title={f.name}>
+                                    {f.name}
+                                  </span>
+                                  <span className="block text-[11px] text-ink-500">
+                                    {f.sizeKb >= 1024 ? `${(f.sizeKb / 1024).toFixed(1)} MB` : `${f.sizeKb} KB`}
+                                  </span>
+                                </span>
                               </span>
-                              <span className="block text-[11px] text-ink-500">
-                                {f.sizeKb >= 1024 ? `${(f.sizeKb / 1024).toFixed(1)} MB` : `${f.sizeKb} KB`}
-                              </span>
-                            </span>
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => removeFile(i)}
-                            className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-ink-400 transition-colors hover:bg-danger-50 hover:text-danger-600"
-                            aria-label={`Remove ${f.name}`}
-                            title={`Remove ${f.name}`}
-                          >
-                            <X className="size-4" aria-hidden />
-                          </button>
-                        </li>
-                      ))}
-                  </ul>
+                              <button
+                                type="button"
+                                onClick={() => removeFile(i)}
+                                className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-ink-400 transition-colors hover:bg-danger-50 hover:text-danger-600"
+                                aria-label={`Remove ${f.name}`}
+                                title={`Remove ${f.name}`}
+                              >
+                                <X className="size-4" aria-hidden />
+                              </button>
+                            </li>
+                          ))}
+                      </ul>
+                    </div>
+                  )}
                 </div>
               )}
+
+              {/* Subtle inline status & privacy note */}
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-1 text-2xs text-ink-500">
+                <span className="inline-flex items-center gap-1.5 font-medium text-ink-700">
+                  <FileCheck2 className="size-3.5 text-brand-600" aria-hidden />
+                  <span>
+                    <strong>{attachedFiles.length}</strong> digital {attachedFiles.length === 1 ? 'copy' : 'copies'} linked to request
+                  </span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Lock className="size-3 text-ink-400" aria-hidden />
+                  <span>Access-controlled: Viewable only by you and authorized reviewing offices</span>
+                </span>
+              </div>
             </div>
           </Card>
         )}
