@@ -104,7 +104,6 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
   const [attachedFiles, setAttachedFiles] = useState<SelectedFileItem[]>([])
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [fileErrors, setFileErrors] = useState<Record<string, string>>({})
-  const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [submissionError, setSubmissionError] = useState('')
   const [submittedDoc, setSubmittedDoc] = useState<DocRecord | null>(null)
@@ -145,7 +144,6 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
     setDraggingReqId(null)
     setErrors({})
     setFileErrors({})
-    setHasAttemptedSubmit(false)
   }
 
   // REQ-REQT-9: Download blank official form template for the chosen document type
@@ -348,7 +346,6 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
   const handleFormSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     if (isSubmitting || submittedDoc) return
-    setHasAttemptedSubmit(true)
     const newErrors: Record<string, string> = {}
     if (!selectedType) newErrors.typeId = 'Please select a document type.'
     if (customTypeError) newErrors.customTypeName = customTypeError
@@ -779,30 +776,6 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                 </div>
               )}
             </div>}
-
-            {/* Missing items listed explicitly when attempted or missing (Acceptance Criteria: missing items are listed) */}
-            {!isCustom && (hasAttemptedSubmit || mandatoryMissing.length > 0) && missingItemsSummary.length > 0 && (
-              <div className="mt-4 rounded-xl bg-danger-50 p-4 text-xs font-medium text-danger-900 ring-1 ring-inset ring-danger-200" role="alert">
-                <div className="flex items-start gap-2.5">
-                  <AlertCircle className="mt-0.5 size-4 shrink-0 text-danger-600" aria-hidden />
-                  <div className="flex-1 space-y-2">
-                    <div>
-                      <p className="inline-flex items-center gap-1.5 font-bold text-sm text-danger-900">
-                        <span>Missing Required Items Detected</span>
-                        <InfoTooltip content={`The system checks required fields and files against ${selectedType.name} before submission. Incomplete requests cannot advance to the College Secretary until all items are provided.`} />
-                      </p>
-                    </div>
-                    <ul className="list-inside list-disc space-y-1 rounded-lg bg-white/80 p-2.5 text-xs text-danger-800 border border-danger-200">
-                      {missingItemsSummary.map((item, idx) => (
-                        <li key={idx} className="font-medium">
-                          {item}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              </div>
-            )}
 
             <div className="mt-5 space-y-3.5">
               {requirements.map((req) => {
@@ -1454,7 +1427,6 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                     setAttachedFiles([])
                     setErrors({})
                     setFileErrors({})
-                    setHasAttemptedSubmit(false)
                     setSubmittedDoc(null)
                     setIsCertified(false)
                     setSubmissionError('')
