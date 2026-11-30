@@ -201,9 +201,9 @@ export function DocumentPreviewModal({
               <h2 className="truncate text-sm font-bold text-white max-w-[220px] sm:max-w-xs md:max-w-md">
                 {doc.title}
               </h2>
-              <span className="hidden items-center gap-1 rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 ring-1 ring-emerald-400/30 md:inline-flex">
+              {user && user.role !== 'student' && <span className="hidden items-center gap-1 rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 ring-1 ring-emerald-400/30 md:inline-flex">
                 <ShieldCheck className="size-3 text-emerald-300" /> Non-Public Verified
-              </span>
+              </span>}
             </div>
             <p className="truncate text-[11px] text-white/80">
               {docType?.name ?? doc.typeId} · {revisionLabel(doc.revision)} · {doc.origin}
@@ -247,7 +247,7 @@ export function DocumentPreviewModal({
 
         {/* Right Action Buttons */}
         <div className="flex items-center gap-2">
-          <button
+          {user && user.role !== 'student' && <button
             type="button"
             onClick={handleCopySecureLink}
             className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-3 py-1.5 text-xs font-semibold text-white ring-1 ring-white/20 hover:bg-white/25 transition active:scale-95"
@@ -265,7 +265,7 @@ export function DocumentPreviewModal({
                 <span className="sm:hidden">Link</span>
               </>
             )}
-          </button>
+          </button>}
           <button
             type="button"
             onClick={handlePrint}

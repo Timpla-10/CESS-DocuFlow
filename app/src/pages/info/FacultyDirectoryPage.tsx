@@ -168,7 +168,7 @@ export function FacultyDirectoryPage() {
     <div className="space-y-6">
       <PageHeader
         eyebrow="Academic Directory"
-        title="Faculty Members, Subjects & Course Syllabi"
+        title={isStudent ? 'CESS Faculty' : 'Faculty Members, Subjects & Course Syllabi'}
         description="Browse College of Education and Social Sciences faculty members, their assigned teaching subjects, and official course syllabi."
       />
 

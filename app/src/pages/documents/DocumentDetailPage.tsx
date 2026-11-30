@@ -76,6 +76,7 @@ export function DocumentDetailPage() {
   const { id } = useParams<{ id: string }>()
   const [searchParams] = useSearchParams()
   const user = useUser()
+  const isStudent = user.role === 'student'
   const db = useDb()
   const toast = useToast()
   const navigate = useNavigate()
@@ -576,7 +577,7 @@ export function DocumentDetailPage() {
               {feedbackForDocument(db, user.id, doc.id) ? 'View evaluation receipt' : 'Evaluate this service'}
             </ButtonLink>
           )}
-          <Button
+          {!isStudent && <Button
             size="sm"
             variant="secondary"
             icon={Link2}
@@ -584,13 +585,13 @@ export function DocumentDetailPage() {
             title="View & copy non-public authenticated link"
           >
             Non-Public Link
-          </Button>
+          </Button>}
           <span className="text-xs text-ink-500 font-mono">Control Ref: {controlNumber(doc)}</span>
         </div>
       </div>
 
       {/* Permission Verification & Non-Public Access Indicator Banner */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-slate-900 px-4 py-3 text-white shadow-xs">
+      {!isStudent && <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-slate-900 px-4 py-3 text-white shadow-xs">
         <div className="flex items-center gap-3 min-w-0">
           <div className="flex size-8 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/30 shrink-0">
             <Lock className="size-4" />
@@ -615,10 +616,10 @@ export function DocumentDetailPage() {
           <Link2 className="size-3.5 text-emerald-300" />
           Get Non-Public Link
         </button>
-      </div>
+      </div>}
 
       {/* Submission Confirmation Banner (REQ-SUB-5, REQ-SUB-6, REQ-REC-1, REQ-REC-2) */}
-      {searchParams.get('submitted') === 'true' && (
+      {!isStudent && searchParams.get('submitted') === 'true' && (
         <div className="rounded-2xl border-2 border-success-200 bg-gradient-to-r from-success-50/90 to-emerald-50/50 p-5 shadow-xs">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="flex items-start gap-3.5">
@@ -827,7 +828,7 @@ export function DocumentDetailPage() {
                     Archived (Read-Only)
                   </Badge>
                 )}
-                {isReqUser && doc.requesterId === user.id && doc.status !== 'returned' && doc.status !== 'rejected' && (
+                {!isStudent && isReqUser && doc.requesterId === user.id && doc.status !== 'returned' && doc.status !== 'rejected' && (
                   <span className="inline-flex items-center gap-1 rounded-md bg-ink-100 px-2.5 py-0.5 text-xs font-semibold text-ink-800 ring-1 ring-inset ring-ink-200">
                     <Lock className="size-3 text-ink-600" aria-hidden />
                     Locked during routing
@@ -866,8 +867,8 @@ export function DocumentDetailPage() {
         </div>
 
         {/* Human-Centered Guidance Callout */}
-        <div className="p-6">
-          <Callout
+        <div className="p-6 empty:hidden">
+          {(!isStudent || doc.status !== 'submitted') && <Callout
             tone={
               doc.status === 'returned' || doc.status === 'rejected'
                 ? 'danger'
@@ -921,10 +922,10 @@ export function DocumentDetailPage() {
                 </div>
               </div>
             )}
-          </Callout>
+          </Callout>}
 
           {/* Strict Edit Lock Notice for Requesters (REQ-SUB-LOCK) */}
-          {isReqUser && doc.requesterId === user.id && doc.status !== 'returned' && doc.status !== 'rejected' && (
+          {!isStudent && isReqUser && doc.requesterId === user.id && doc.status !== 'returned' && doc.status !== 'rejected' && (
             <div className="mt-4 flex items-start gap-3 rounded-xl border border-ink-200 bg-ink-50/80 p-4 shadow-2xs">
               <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-ink-200 text-ink-800">
                 <Lock className="size-4.5 text-ink-700" aria-hidden="true" />
@@ -1041,7 +1042,7 @@ export function DocumentDetailPage() {
 
           {/* Automatic Completeness & Content Verification Status Strip (REQ-REQT-3, REQ-REQT-4) */}
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            <div className="flex items-start gap-3 rounded-xl bg-success-50/50 p-3.5 ring-1 ring-inset ring-success-100">
+            {!isStudent && <div className="flex items-start gap-3 rounded-xl bg-success-50/50 p-3.5 ring-1 ring-inset ring-success-100">
               <FileCheck2 className="mt-0.5 size-4 shrink-0 text-success-600" aria-hidden />
               <div className="text-xs">
                 <p className="font-bold text-ink-900">Completeness Check: Passed</p>
@@ -1049,7 +1050,7 @@ export function DocumentDetailPage() {
                   All required forms are attached ({currentAttachments.length} file{currentAttachments.length === 1 ? '' : 's'}).
                 </p>
               </div>
-            </div>
+            </div>}
 
             <div className="flex items-start gap-3 rounded-xl bg-ink-50/70 p-3.5 ring-1 ring-inset ring-ink-100">
               <CheckCircle2
@@ -1230,7 +1231,7 @@ export function DocumentDetailPage() {
                   value: <span className="font-mono font-bold text-brand-900">{controlNumber(doc)}</span>,
                   hint: `Revision ${String(doc.revision).padStart(2, '0')}${doc.encodedBySecretary ? ' · Walk-in encoded by College Secretary' : ''}`,
                 },
-                {
+                ...(!isStudent ? [{
                   label: 'Repository Folder',
                   value: (
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1260,7 +1261,7 @@ export function DocumentDetailPage() {
                     </div>
                   ),
                   hint: currentFolder?.purpose || 'Custom repository folder classification',
-                },
+                }] : []),
                 {
                   label: 'Document Type',
                   value: <span className="wrap-anywhere">{docType?.name ?? '—'}</span>,
@@ -1342,7 +1343,7 @@ export function DocumentDetailPage() {
         </div>
 
         {/* Automated Checklist Verification Result (REQ-REQT-2, REQ-REQT-3) */}
-        {docType && docType.requirements.length > 0 && (
+        {!isStudent && docType && docType.requirements.length > 0 && (
           <div className="mb-5 rounded-xl border border-brand-200 bg-brand-50/30 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-brand-100 pb-2.5">
               <div className="flex items-center gap-2">
@@ -2204,7 +2205,7 @@ export function DocumentDetailPage() {
       </Dialog>
 
       {/* Non-Public Secure Link Dialog */}
-      <Dialog
+      {!isStudent && isSecureLinkDialogOpen && <Dialog
         open={isSecureLinkDialogOpen}
         onClose={() => setIsSecureLinkDialogOpen(false)}
         title="Non-Public Authenticated Link"
@@ -2257,7 +2258,7 @@ export function DocumentDetailPage() {
             <p>• Access Policy: <strong>Permission-checked upon each view & download</strong></p>
           </div>
         </div>
-      </Dialog>
+      </Dialog>}
 
       {isSignatureOpen && <SignDocumentDialog key={doc.id} doc={doc} user={user} onClose={() => setIsSignatureOpen(false)} />}
 

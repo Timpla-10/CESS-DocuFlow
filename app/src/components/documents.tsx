@@ -1131,16 +1131,16 @@ export function AttachmentList({ db, doc }: { db: Database; doc: DocRecord }) {
                           Final Signed Copy
                         </Badge>
                       )}
-                      <span className="inline-flex items-center gap-1 rounded bg-ink-50 px-2 py-0.5 text-[10px] font-semibold text-ink-600 ring-1 ring-inset ring-ink-200">
+                      {user.role !== 'student' && <span className="inline-flex items-center gap-1 rounded bg-ink-50 px-2 py-0.5 text-[10px] font-semibold text-ink-600 ring-1 ring-inset ring-ink-200">
                         <Lock className="size-2.5 text-ink-500" /> Non-Public Protected
-                      </span>
+                      </span>}
                     </div>
                     <p className="truncate text-xs text-ink-500">
                       {a.isSignedCopy ? 'Scanned signed document attached upon release' : (req ? req.label : 'Additional file')} · {formatSize(a.sizeKb)} · added {timeAgo(a.uploadedAt)} by {a.uploadedBy}
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <Tooltip content="Copy authenticated non-public link (15-min token)">
+                    {user.role !== 'student' && <Tooltip content="Copy authenticated non-public link (15-min token)">
                       <button
                         type="button"
                         onClick={() => handleCopyLink(a)}
@@ -1149,7 +1149,7 @@ export function AttachmentList({ db, doc }: { db: Database; doc: DocRecord }) {
                       >
                         <Link2 className="size-3.5 text-brand-600" aria-hidden />
                       </button>
-                    </Tooltip>
+                    </Tooltip>}
                     <Tooltip content="Preview this document on screen">
                       <button
                         type="button"

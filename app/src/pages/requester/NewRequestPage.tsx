@@ -24,7 +24,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { DocumentNumberField } from '../../components/DocumentNumberField'
-import { Checkbox, Field, Input, Select, Textarea } from '../../components/form'
+import { Checkbox, Field, InfoTooltip, Input, Select, Textarea } from '../../components/form'
 import { useToast } from '../../components/Toast'
 import { Badge, Button, ButtonLink, Card, CardHeader, PageHeader } from '../../components/ui'
 import { controlNumber, formatRoleTitle } from '../../content/language'
@@ -50,6 +50,7 @@ export function NewRequestPage() {
 
 function NewRequestForm({ initialType }: { initialType: string | null }) {
   const user = useUser()
+  const isStudent = user.role === 'student'
   const db = useDb()
   const toast = useToast()
   const navigate = useNavigate()
@@ -288,7 +289,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
     missingItemsSummary.push(`Required form: ${m.label}`)
   })
 
-  const handleProceedToReview = (e: FormEvent<HTMLFormElement>) => {
+  const handleFormSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     setHasAttemptedSubmit(true)
     const newErrors: Record<string, string> = {}
@@ -308,7 +309,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
 
     // Automatic completeness check before submission reaches the College Secretary (REQ-REQT-3)
     if (mandatoryMissing.length > 0) {
-      newErrors.attachments = `Automatic completeness check failed: ${mandatoryMissing.length} required form(s) missing (${mandatoryMissing.map((m) => m.label).join(', ')}). Incomplete requests cannot advance.`
+      newErrors.attachments = `Please attach the required forms: ${mandatoryMissing.map((m) => m.label).join(', ')}.`
     }
 
     setErrors(newErrors)
@@ -321,6 +322,10 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
       return
     }
 
+    if (isStudent) {
+      void handleConfirmedSubmit()
+      return
+    }
     setSubmissionStep('review')
     requestAnimationFrame(() => stepHeading.current?.querySelector('h1')?.focus())
     toast.info('Review Your Request', 'Please verify all request information and check the certification box before confirming submission.')
@@ -363,6 +368,11 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
       })
 
       setSubmittedDoc(doc)
+      if (isStudent) {
+        toast.success('Request submitted', controlNumber(doc))
+        navigate(`/app/documents/${doc.id}`, { replace: true })
+        return
+      }
       setIsConfirmModalOpen(true)
       toast.success(
         'Request Submitted Successfully',
@@ -375,6 +385,77 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
     } finally {
       setIsSubmitting(false)
     }
+  }
+
+  if (isStudent) {
+    return (
+      <div className="mx-auto max-w-3xl space-y-6">
+        <PageHeader title="Submit Document Request" eyebrow="Student Workspace" />
+        <form onSubmit={handleFormSubmit} noValidate className="space-y-5">
+          <Card className="space-y-5 p-5 sm:p-6">
+            <Field label="Document type" required error={errors.typeId} hint={selectedType?.summary}>
+              <Select name="typeId" value={selectedTypeId} onChange={(e) => handleTypeChange(e.target.value)}>
+                {types.map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}
+              </Select>
+            </Field>
+            {isCustom && (
+              <Field label="Custom document type" required error={errors.customTypeName}>
+                <Input name="customTypeName" value={customTypeName} maxLength={CUSTOM_DOCUMENT_TYPE_LIMIT}
+                  onChange={(e) => { setCustomTypeName(e.target.value); clearError('customTypeName') }} />
+              </Field>
+            )}
+            {selectedType?.templateUrl && (
+              <div className="flex items-center gap-2">
+                <Button type="button" variant="secondary" size="sm" icon={Download}
+                  onClick={() => handleDownloadTemplate(selectedType)}>Download Form Template</Button>
+                <InfoTooltip content={`${selectedType.templateName || selectedType.name}. Standard processing time is ${selectedType.processingDays.join('–')} working days. Request origin is ${derivedOrigin}.`} />
+              </div>
+            )}
+            {selectedType && numberField}
+            <Field label="Title or Subject" required error={errors.title} hint="Give your request a short, descriptive title.">
+              <Input name="title" value={title} onChange={(e) => { setTitle(e.target.value); clearError('title') }} />
+            </Field>
+            <Field label="Description / Purpose of Request" required error={errors.description} hint="Explain why you need this document and include any details the College Secretary should know.">
+              <Textarea name="description" rows={3} value={description} onChange={(e) => { setDescription(e.target.value); clearError('description') }} />
+            </Field>
+          </Card>
+          {!!selectedType?.requirements.length && (
+            <Card className="space-y-4 p-5 sm:p-6">
+              <div className="flex items-center gap-2">
+                <h2 className="font-bold text-ink-950">Form attachments</h2>
+                <InfoTooltip content="Attach a PDF, JPG, or PNG up to 20 MB for each form." />
+              </div>
+              {selectedType.requirements.map((req) => {
+                const attachment = attachedFiles.find((file) => file.requirementId === req.id)
+                const hint = [req.why, req.source && `Available from ${req.source}.`].filter(Boolean).join(' ')
+                return (
+                  <div key={req.id} className="space-y-1">
+                    <Field label={req.label} required={req.required} optional={!req.required} hint={hint}
+                      error={fileErrors[req.id] || (errors.attachments && req.required && !attachment ? 'Please attach this form.' : undefined)}>
+                      <Input type="file" accept=".pdf,.jpg,.jpeg,.png" data-missing-required={req.required && !attachment ? '' : undefined}
+                        onChange={(e) => handleFileChosen(e, req)} />
+                    </Field>
+                    {attachment && (
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="break-all">{attachment.name}</span>
+                        <button type="button" className="text-brand-700 hover:underline" onClick={() => setAttachedFiles((files) => files.filter((file) => file.requirementId !== req.id))}>Remove</button>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </Card>
+          )}
+          <Checkbox checked={isCertified} onChange={(e) => setIsCertified(e.target.checked)}
+            label="I certify that my request details and attachments are accurate and complete." />
+          {submissionError && <p role="alert" tabIndex={-1} ref={submitAlert} className="text-sm text-danger-700">{submissionError}</p>}
+          <div className="flex flex-wrap justify-end gap-3">
+            <ButtonLink to="/app/my-documents" variant="secondary">Cancel</ButtonLink>
+            <Button type="submit" icon={Send} disabled={!isCertified || !!submittedDoc} loading={isSubmitting} loadingText="Submitting…">Submit request</Button>
+          </div>
+        </form>
+      </div>
+    )
   }
 
   return (
@@ -447,7 +528,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
       </div>
 
       {submissionStep === 'fill' ? (
-        <form onSubmit={handleProceedToReview} noValidate className="space-y-6">
+        <form onSubmit={handleFormSubmit} noValidate className="space-y-6">
         <div className="grid items-start gap-6 lg:grid-cols-12">
           {/* Main 8-Column Form Stream */}
           <div className="min-w-0 space-y-6 lg:col-span-7 xl:col-span-8">
