@@ -499,9 +499,18 @@ Mindanao State University at Naawan
         },
       },
     },
+    '/api/auth/password-policy': {
+      get: {
+        summary: 'Retrieve public password limitation rules (8-64 chars, upper, lower, number; special optional)',
+        tags: ['Auth'],
+        responses: {
+          200: { description: 'Active password limitation policy and requirements list' },
+        },
+      },
+    },
     '/api/auth/register': {
       post: {
-        summary: 'Register a new account (subject to whitelist verification)',
+        summary: 'Register a new account with automatic Masterlist scanning and password validation',
         tags: ['Auth'],
         requestBody: {
           required: true,
@@ -509,14 +518,17 @@ Mindanao State University at Naawan
             'application/json': {
               schema: {
                 type: 'object',
-                required: ['email', 'password', 'firstName', 'lastName'],
+                required: ['email', 'password'],
                 properties: {
-                  email: { type: 'string', format: 'email', example: 'newstudent@msunaawan.edu.ph' },
-                  password: { type: 'string', example: 'Pass1234!' },
+                  name: { type: 'string', example: 'Juan Dela Cruz' },
                   firstName: { type: 'string', example: 'Juan' },
                   lastName: { type: 'string', example: 'Dela Cruz' },
-                  idNumber: { type: 'string', example: '2023-0123' },
-                  role: { type: 'string', example: 'student' },
+                  email: { type: 'string', format: 'email', example: 'newstudent@msunaawan.edu.ph' },
+                  password: { type: 'string', example: 'StudentPass2026' },
+                  confirmPassword: { type: 'string', example: 'StudentPass2026' },
+                  idNumber: { type: 'string', example: '2026-0123' },
+                  requestedRole: { type: 'string', example: 'student' },
+                  department: { type: 'string', example: 'BSEd English' },
                   origin: { type: 'string', enum: ['CESS', 'IDS'], example: 'CESS' },
                 },
               },
@@ -524,8 +536,58 @@ Mindanao State University at Naawan
           },
         },
         responses: {
-          201: { description: 'Registered or pending secretary approval' },
-          400: { description: 'Validation error' },
+          201: { description: 'Matched on official masterlist — automatically verified and activated' },
+          202: { description: 'Not found on masterlist — queued for College Secretary verification' },
+          400: { description: 'Validation error (invalid @msunaawan.edu.ph email, password policy violation, or masterlist ID mismatch)' },
+          409: { description: 'Conflict: email already registered or ID number linked to another email on masterlist' },
+        },
+      },
+    },
+    '/api/auth/masterlist': {
+      get: {
+        summary: 'List official masterlist & whitelisted accounts with registration status (Secretary only)',
+        tags: ['Auth'],
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'role', in: 'query', schema: { type: 'string' } },
+          { name: 'origin', in: 'query', schema: { type: 'string', enum: ['CESS', 'IDS'] } },
+          { name: 'registrationStatus', in: 'query', schema: { type: 'string', enum: ['Registered', 'Unclaimed'] } },
+          { name: 'search', in: 'query', schema: { type: 'string' } },
+        ],
+        responses: {
+          200: { description: 'Masterlist entries' },
+          403: { description: 'Forbidden: College Secretary only' },
+        },
+      },
+      post: {
+        summary: 'Add a single institutional masterlist entry (Secretary only - Alias: /api/auth/whitelist)',
+        tags: ['Auth'],
+        security: [{ bearerAuth: [] }],
+        responses: {
+          201: { description: 'Masterlist entry added' },
+          409: { description: 'Duplicate entry prevented' },
+        },
+      },
+    },
+    '/api/auth/masterlist/import': {
+      post: {
+        summary: 'Bulk import masterlist entries and auto-verify any matching pending registrations (Secretary only)',
+        tags: ['Auth'],
+        security: [{ bearerAuth: [] }],
+        responses: {
+          201: { description: 'Masterlist imported with created/updated/autoVerifiedPending/duplicate stats' },
+          403: { description: 'Forbidden: College Secretary only' },
+        },
+      },
+    },
+    '/api/auth/masterlist/scan': {
+      post: {
+        summary: 'Scan official masterlist by email and/or ID number (Secretary only)',
+        tags: ['Auth'],
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: { description: 'Masterlist scan result (matched / id_mismatch / email_id_conflict / not_found)' },
+          403: { description: 'Forbidden: College Secretary only' },
         },
       },
     },

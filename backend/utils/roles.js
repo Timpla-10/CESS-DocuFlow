@@ -127,7 +127,39 @@ function getRoleLabel(role, origin) {
 
 function isInstitutionalEmail(email) {
   if (!email || typeof email !== 'string') return false;
-  return /^[^@\s]+@msunaawan\.edu\.ph$/i.test(email.trim());
+  const trimmed = email.trim();
+  if (!/^[a-z0-9](?:[a-z0-9._+-]{0,62}[a-z0-9])?@msunaawan\.edu\.ph$/i.test(trimmed)) {
+    return false;
+  }
+  const localPart = trimmed.split('@')[0];
+  if (!localPart || localPart.includes('..')) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Returns the authorized landing route for each role after Sign In
+ * so users always land directly on their allowed workspace (never "Access Denied").
+ */
+function getDefaultRouteForRole(role) {
+  const normalized = String(role || '').trim().toLowerCase();
+  if (normalized === ROLES.SECRETARY) {
+    return '/app/overview';
+  }
+  if (
+    normalized === ROLES.STUDENT ||
+    normalized === ROLES.FACULTY ||
+    normalized === ROLES.CHAIRPERSON ||
+    normalized === ROLES.IDS_PRINCIPAL ||
+    normalized === ROLES.DEAN ||
+    normalized === ROLES.OVCAA ||
+    normalized === ROLES.VCAF ||
+    normalized === ROLES.CHANCELLOR
+  ) {
+    return '/app/dashboard';
+  }
+  return '/app/dashboard';
 }
 
 /**
@@ -895,6 +927,7 @@ module.exports = {
   fromDbRoleName,
   getRoleLabel,
   isInstitutionalEmail,
+  getDefaultRouteForRole,
   isCurrentHoldingOffice,
   hasParticipatedInDocument,
   canViewDocument,

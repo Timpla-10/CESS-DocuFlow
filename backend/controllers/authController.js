@@ -1,9 +1,14 @@
 const AuthService = require('../services/authService');
 const UserModel = require('../models/userModel');
 const { isHeaderAuthAllowed } = require('../middleware/authMiddleware');
-const { getRoleLabel } = require('../utils/roles');
+const { getRoleLabel, getDefaultRouteForRole } = require('../utils/roles');
 
 const AuthController = {
+  /** GET /api/auth/password-policy — Public password limitation rules for Sign Up / Reset UI */
+  async getPasswordPolicy(req, res) {
+    res.json({ policy: AuthService.getPasswordPolicy() });
+  },
+
   /** POST /api/auth/login — Sign In with Email & Password */
   async login(req, res, next) {
     try {
@@ -50,11 +55,21 @@ const AuthController = {
     }
   },
 
-  /** GET /api/auth/me — Verify current user session, role, and permissions */
+  /** GET /api/auth/me — Verify current user session, role, default landing route & Remember-Me metadata */
   async me(req, res) {
     res.json({
       verified: true,
       user: req.user,
+      defaultRoute: getDefaultRouteForRole(req.user.role),
+      session: req.session
+        ? {
+            sessionId: req.session.sessionId,
+            rememberMe: Boolean(req.session.rememberMe),
+            expiresAt: req.session.expiresAt,
+            lastActiveAt: req.session.lastActiveAt,
+            ttlMs: req.session.ttlMs,
+          }
+        : null,
     });
   },
 
@@ -81,11 +96,12 @@ const AuthController = {
     }
   },
 
-  /** GET /api/auth/whitelist — List pre-registered / activated whitelist with optional filters (Secretary only, PB-43) */
+  /** GET /api/auth/whitelist or /api/auth/masterlist — List official masterlist & whitelisted users (Secretary only, PB-43) */
   async getWhitelist(req, res, next) {
     try {
-      let list = await UserModel.getAllWhitelist();
-      const { role, origin, status, search } = req.query || {};
+      const includeInactive = req.query?.includeInactive === 'true';
+      let list = await AuthService.getMergedMasterlist({ includeInactive });
+      const { role, origin, status, search, registrationStatus } = req.query || {};
       if (role && role !== 'all') {
         list = list.filter((u) => u.role === String(role).toLowerCase());
       }
@@ -98,6 +114,10 @@ const AuthController = {
           s === 'active' ? u.active : s === 'inactive' ? !u.active : String(u.account_status || '').toLowerCase() === s
         );
       }
+      if (registrationStatus && registrationStatus !== 'all') {
+        const regTarget = String(registrationStatus).toLowerCase();
+        list = list.filter((u) => String(u.registrationStatus || '').toLowerCase() === regTarget);
+      }
       if (search && String(search).trim()) {
         const q = String(search).trim().toLowerCase();
         list = list.filter(
@@ -108,7 +128,17 @@ const AuthController = {
             String(u.department || '').toLowerCase().includes(q)
         );
       }
-      res.json({ count: list.length, whitelist: list });
+      res.json({ count: list.length, whitelist: list, masterlist: list });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /** POST /api/auth/masterlist/scan — Secretary preview scan against official masterlist */
+  async scanMasterlist(req, res, next) {
+    try {
+      const result = await AuthService.scanMasterlistForAdmin(req.user, req.body || {});
+      res.json(result);
     } catch (err) {
       next(err);
     }

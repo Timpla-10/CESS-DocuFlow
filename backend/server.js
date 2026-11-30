@@ -57,11 +57,13 @@ app.get('/', (req, res) => {
       health: '/api/health',
       login: 'POST /api/auth/login',
       register: 'POST /api/auth/register',
+      passwordPolicy: 'GET /api/auth/password-policy',
       forgotPassword: 'POST /api/auth/forgot-password',
       resetPassword: 'POST /api/auth/reset-password',
       changePassword: 'POST /api/auth/change-password',
       me: 'GET /api/auth/me',
       whitelist: 'GET /api/auth/whitelist',
+      masterlist: 'GET /api/auth/masterlist',
       pending: 'GET /api/auth/pending',
       documents: 'GET /api/documents',
       documentTypes: 'GET /api/document-types',
@@ -88,9 +90,14 @@ app.use((err, req, res, next) => {
     req.body?.confirmPassword,
   ].filter(Boolean);
   const safeMessage = sanitizeForLog(err.message || 'Internal Server Error', bodySecrets);
-  res.status(status).json({
-    error: safeMessage,
-  });
+  const errorPayload = { error: safeMessage };
+  if (err.code && typeof err.code === 'string' && !/^[0-9A-Z]{5}$/.test(err.code)) {
+    errorPayload.code = err.code;
+  }
+  if (Array.isArray(err.requirements)) {
+    errorPayload.requirements = err.requirements;
+  }
+  res.status(status).json(errorPayload);
 });
 
 if (require.main === module) {

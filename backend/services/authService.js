@@ -3,6 +3,7 @@ const supabase = require('../config/database');
 const { isProductionRuntime } = require('../config/server');
 const UserModel = require('../models/userModel');
 const SessionModel = require('../models/sessionModel');
+const MasterlistModel = require('../models/masterlistModel');
 const EmailService = require('./emailService');
 const {
   ROLES,
@@ -11,6 +12,7 @@ const {
   toDbRoleName,
   getRoleLabel,
   isInstitutionalEmail,
+  getDefaultRouteForRole,
   canPerformAction,
 } = require('../utils/roles');
 
@@ -22,11 +24,131 @@ const {
  */
 const RESET_TOKEN_TTL_MS = 15 * 60 * 1000; // 15 minutes
 const MIN_PASSWORD_LENGTH = 8;
+const MAX_PASSWORD_LENGTH = 64;
+const MAX_OTP_ATTEMPTS = 5;
+
+const PASSWORD_POLICY = {
+  minLength: MIN_PASSWORD_LENGTH,
+  maxLength: MAX_PASSWORD_LENGTH,
+  requireUppercase: true,
+  requireLowercase: true,
+  requireNumber: true,
+  requireSpecial: false,
+  disallowEmailMatch: true,
+  disallowCommonPasswords: true,
+  summary:
+    '8 to 64 characters with at least 1 uppercase letter, 1 lowercase letter, and 1 number (special characters are optional).',
+  requirements: [
+    `Must be between ${MIN_PASSWORD_LENGTH} and ${MAX_PASSWORD_LENGTH} characters long.`,
+    'Must include at least 1 uppercase letter (A–Z).',
+    'Must include at least 1 lowercase letter (a–z).',
+    'Must include at least 1 number (0–9).',
+    'Special characters are optional.',
+    'Cannot start or end with spaces, match your email, or use a common weak password.',
+  ],
+};
+
+const COMMON_WEAK_PASSWORDS = new Set([
+  'password',
+  'password1',
+  'password123',
+  'password1234',
+  '12345678',
+  '123456789',
+  '1234567890',
+  'qwerty123',
+  'qwerty1234',
+  'abc12345',
+  'letmein123',
+  'admin123',
+  'admin1234',
+  'student123',
+  'faculty123',
+  'secretary123',
+  'welcome123',
+  'changeme123',
+  'msunaawan123',
+  'docuflow123',
+]);
+
 const passwordResetTokens = new Map(); // tokenHash -> { email, userId, expiresAt, used, createdAt }
+const otpFailedAttempts = new Map(); // email -> failed wrong-OTP guess count for current OTP window
 const customPasswordHashes = new Map(); // email -> sha256(password)
 const securityAuditLogs = []; // Sanitized security event log entries
 const userManagementAuditLogs = []; // PB-43: Traceable user, role, & whitelist audit log entries
 const pendingRequestedRoles = new Map(); // email -> requestedRole captured during unapproved registration
+
+function createPolicyError(message) {
+  const err = new Error(message);
+  err.status = 400;
+  err.code = 'PASSWORD_POLICY_VIOLATION';
+  err.requirements = PASSWORD_POLICY.requirements;
+  return err;
+}
+
+/**
+ * Shared password limitation validator (8–64 chars, 1 uppercase, 1 lowercase, 1 number;
+ * special characters optional; blocks spaces-only, leading/trailing spaces, email matches,
+ * and common weak passwords).
+ */
+function validatePasswordPolicy(
+  password,
+  { confirmPassword = undefined, email = '', fieldLabel = 'password' } = {}
+) {
+  if (typeof password !== 'string' || !password.trim()) {
+    throw createPolicyError(`Please enter a ${fieldLabel}.`);
+  }
+
+  if (password !== password.trim()) {
+    throw createPolicyError(`Your ${fieldLabel} cannot begin or end with spaces.`);
+  }
+
+  if (/[\x00-\x1F\x7F]/.test(password)) {
+    throw createPolicyError(`Your ${fieldLabel} contains invalid control characters.`);
+  }
+
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    throw createPolicyError(
+      `Your ${fieldLabel} must be at least ${MIN_PASSWORD_LENGTH} characters long.`
+    );
+  }
+
+  if (password.length > MAX_PASSWORD_LENGTH) {
+    throw createPolicyError(
+      `Your ${fieldLabel} must not exceed ${MAX_PASSWORD_LENGTH} characters.`
+    );
+  }
+
+  const missing = [];
+  if (!/[A-Z]/.test(password)) missing.push('1 uppercase letter (A–Z)');
+  if (!/[a-z]/.test(password)) missing.push('1 lowercase letter (a–z)');
+  if (!/[0-9]/.test(password)) missing.push('1 number (0–9)');
+  if (missing.length > 0) {
+    throw createPolicyError(
+      `Your ${fieldLabel} must include at least ${missing.join(', ')}.`
+    );
+  }
+
+  const lower = password.toLowerCase();
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const emailPrefix = cleanEmail.includes('@') ? cleanEmail.split('@')[0] : '';
+  const compactPrefix = emailPrefix.replace(/[._+-]/g, '');
+
+  if (
+    COMMON_WEAK_PASSWORDS.has(lower) ||
+    (cleanEmail && lower === cleanEmail) ||
+    (emailPrefix.length >= 4 && (lower === emailPrefix || lower === `${emailPrefix}123`)) ||
+    (compactPrefix.length >= 4 && (lower === compactPrefix || lower === `${compactPrefix}123`))
+  ) {
+    throw createPolicyError(
+      `Please choose a stronger ${fieldLabel} that is not based on your email or a common weak password.`
+    );
+  }
+
+  if (confirmPassword !== undefined && password !== confirmPassword) {
+    throw createPolicyError(`The ${fieldLabel}s you entered do not match.`);
+  }
+}
 
 const PRIVILEGED_ROLES = new Set([
   ROLES.SECRETARY,
@@ -331,10 +453,12 @@ async function provisionVerifiedUser({
   department = 'CESS',
   accountStatus = 'Active',
   isWhitelisted = true,
+  accountClaimed = undefined,
 }) {
   const cleanEmail = email.trim().toLowerCase();
   const safeRole = ALL_ROLES.includes(role) ? role : ROLES.STUDENT;
   const safeOrigin = origin === 'IDS' ? 'IDS' : 'CESS';
+  const safeDepartment = String(department || 'CESS').trim().slice(0, 150) || 'CESS';
   const dbRoleName = toDbRoleName(safeRole, safeOrigin);
   const { primary: rolePassword, validSet } = getPasswordsForRole(safeRole, safeOrigin, cleanEmail);
   const hasExplicitPassword = typeof password === 'string' && password.length > 0;
@@ -358,11 +482,27 @@ async function provisionVerifiedUser({
       user_metadata: {
         name,
         role: safeRole,
-        department,
+        department: safeDepartment,
+        accountClaimed: accountClaimed !== undefined ? Boolean(accountClaimed) : true,
         ...(resolvedIdNumber ? { idNumber: resolvedIdNumber } : {}),
       },
     });
-    if (authErr) throw new Error(`Auth creation failed: ${authErr.message}`);
+    if (authErr) {
+      const msg = String(authErr.message || 'Unable to create authentication account.');
+      const err = new Error(
+        /already been registered|already exists/i.test(msg)
+          ? 'An account with this institutional email already exists. Please proceed to Sign In.'
+          : /password/i.test(msg)
+          ? 'Your password does not meet account security requirements. Please choose a stronger password.'
+          : `Account provisioning failed: ${msg}`
+      );
+      err.status = /already been registered|already exists/i.test(msg)
+        ? 409
+        : /password|email|invalid/i.test(msg)
+        ? 400
+        : 503;
+      throw err;
+    }
     authUserId = createdAuth.user.id;
 
     if (validSet.has(initialPassword)) {
@@ -375,8 +515,11 @@ async function provisionVerifiedUser({
       ...(existingAuthUser.user_metadata || {}),
       name,
       role: safeRole,
-      department,
+      department: safeDepartment,
     };
+    if (accountClaimed !== undefined) {
+      nextMetadata.accountClaimed = Boolean(accountClaimed);
+    }
     if (hasExplicitIdNumber) {
       nextMetadata.idNumber = resolvedIdNumber;
     } else if (resolvedIdNumber && !nextMetadata.idNumber) {
@@ -401,7 +544,12 @@ async function provisionVerifiedUser({
       authUserId,
       authUpdatePayload
     );
-    if (updateAuthErr) throw new Error(`Auth update failed: ${updateAuthErr.message}`);
+    if (updateAuthErr) {
+      const msg = String(updateAuthErr.message || 'Unable to update authentication account.');
+      const err = new Error(`Account update failed: ${msg}`);
+      err.status = /already|duplicate/i.test(msg) ? 409 : /password|email|invalid/i.test(msg) ? 400 : 503;
+      throw err;
+    }
 
     if (hasExplicitPassword) {
       if (validSet.has(password)) {
@@ -422,9 +570,9 @@ async function provisionVerifiedUser({
   const coreUserRecord = {
     user_id: authUserId,
     university_email: cleanEmail,
-    first_name: firstName,
-    last_name: lastName,
-    department_or_office: department,
+    first_name: String(firstName || 'University').slice(0, 100),
+    last_name: String(lastName || 'User').slice(0, 100),
+    department_or_office: safeDepartment,
     account_status: accountStatus,
     is_whitelisted: isWhitelisted,
   };
@@ -604,6 +752,7 @@ const AuthService = {
     return {
       verified: true,
       user: profile,
+      defaultRoute: getDefaultRouteForRole(profile.role),
       token: session.token,
       rememberMe: session.rememberMe,
       session: {
@@ -719,7 +868,8 @@ const AuthService = {
     const scopedOtpHash = sha256(`${cleanEmail}:${otpCode}`);
     const expiresAt = Date.now() + RESET_TOKEN_TTL_MS;
 
-    // Invalidate any prior in-memory OTP/reset records for this user on resend
+    // Invalidate any prior in-memory OTP/reset records & reset brute-force counter on resend
+    otpFailedAttempts.delete(cleanEmail);
     for (const existingRecord of passwordResetTokens.values()) {
       if (existingRecord.email === cleanEmail) {
         existingRecord.used = true;
@@ -840,16 +990,31 @@ const AuthService = {
     const confirmPassword = input.confirmPassword;
     const secrets = [newPassword, confirmPassword, rawToken].filter(Boolean);
 
+    if (providedEmail && !isInstitutionalEmail(providedEmail)) {
+      recordSecurityEvent({
+        event: 'password_reset_confirm_failed',
+        email: providedEmail,
+        status: 'failure',
+        message: 'Password reset confirmation rejected: non-university email domain.',
+        secretsToRedact: secrets,
+      });
+      const err = new Error(
+        'Only official university Gmail accounts (@msunaawan.edu.ph) are accepted for password reset.'
+      );
+      err.status = 400;
+      throw err;
+    }
+
     if (!rawToken) {
       recordSecurityEvent({
         event: 'password_reset_confirm_failed',
         email: providedEmail,
         status: 'failure',
-        message: 'Password reset confirmation rejected: missing recovery token.',
+        message: 'Password reset confirmation rejected: missing verification code.',
         secretsToRedact: secrets,
       });
       const err = new Error(
-        'Password reset token is required. Please use the reset link sent to your registered university email.'
+        'A 6-digit verification code (OTP) is required. Please enter the code sent to your registered university email.'
       );
       err.status = 400;
       throw err;
@@ -895,18 +1060,54 @@ const AuthService = {
     }
 
     if (!tokenRecord || tokenRecord.used || Date.now() > tokenRecord.expiresAt) {
+      // Track failed OTP guesses per email to block 6-digit brute force (max 5 attempts per OTP)
+      const attemptEmail = providedEmail || tokenRecord?.email || null;
+      if (attemptEmail && (!tokenRecord || !tokenRecord.used)) {
+        const nextAttempts = (otpFailedAttempts.get(attemptEmail) || 0) + 1;
+        otpFailedAttempts.set(attemptEmail, nextAttempts);
+
+        if (nextAttempts >= MAX_OTP_ATTEMPTS) {
+          for (const rec of passwordResetTokens.values()) {
+            if (rec.email === attemptEmail) {
+              rec.used = true;
+            }
+          }
+          try {
+            const targetProfile = await UserModel.findByEmail(attemptEmail);
+            if (targetProfile?.id) {
+              await SessionModel.consumePasswordResetTokens(targetProfile.id);
+            }
+          } catch {
+            // Best-effort DB invalidation
+          }
+          recordSecurityEvent({
+            event: 'password_reset_otp_locked',
+            email: attemptEmail,
+            status: 'failure',
+            message: `Invalidated active password reset OTP after ${MAX_OTP_ATTEMPTS} failed verification attempts.`,
+            secretsToRedact: secrets,
+          });
+          const err = new Error(
+            'Too many incorrect verification code attempts. Your OTP has been invalidated — please request a new 6-digit OTP.'
+          );
+          err.status = 429;
+          err.code = 'OTP_MAX_ATTEMPTS_EXCEEDED';
+          throw err;
+        }
+      }
+
       recordSecurityEvent({
         event: 'password_reset_confirm_failed',
-        email: providedEmail || tokenRecord?.email || null,
+        email: attemptEmail,
         userId: tokenRecord?.userId || null,
         status: 'failure',
-        message: 'Password reset confirmation rejected: invalid, expired, or already-used recovery token.',
+        message: 'Password reset confirmation rejected: invalid, expired, or already-used verification code.',
         secretsToRedact: secrets,
       });
       const err = new Error(
         tokenRecord?.used
-          ? 'This password reset token has already been used. Please request a new password reset link.'
-          : 'Invalid or expired password reset token. Please request a new password reset link.'
+          ? 'This verification code (OTP) has already been used. Please request a new 6-digit OTP.'
+          : 'Invalid or expired 6-digit verification code (OTP). Please check your email or request a new code.'
       );
       err.status = 400;
       throw err;
@@ -930,46 +1131,22 @@ const AuthService = {
 
     const targetEmail = tokenRecord.email;
 
-    if (!newPassword || typeof newPassword !== 'string' || !newPassword.trim()) {
+    try {
+      validatePasswordPolicy(newPassword, {
+        confirmPassword,
+        email: targetEmail,
+        fieldLabel: 'new password',
+      });
+    } catch (policyErr) {
       recordSecurityEvent({
         event: 'password_reset_confirm_failed',
         email: targetEmail,
         userId: tokenRecord.userId,
         status: 'failure',
-        message: 'Password reset confirmation rejected: empty new password.',
+        message: `Password reset confirmation rejected: ${policyErr.message}`,
         secretsToRedact: secrets,
       });
-      const err = new Error('Please enter a new password.');
-      err.status = 400;
-      throw err;
-    }
-
-    if (newPassword.length < MIN_PASSWORD_LENGTH) {
-      recordSecurityEvent({
-        event: 'password_reset_confirm_failed',
-        email: targetEmail,
-        userId: tokenRecord.userId,
-        status: 'failure',
-        message: 'Password reset confirmation rejected: password shorter than minimum length.',
-        secretsToRedact: secrets,
-      });
-      const err = new Error(`Your new password must be at least ${MIN_PASSWORD_LENGTH} characters long.`);
-      err.status = 400;
-      throw err;
-    }
-
-    if (confirmPassword !== undefined && newPassword !== confirmPassword) {
-      recordSecurityEvent({
-        event: 'password_reset_confirm_failed',
-        email: targetEmail,
-        userId: tokenRecord.userId,
-        status: 'failure',
-        message: 'Password reset confirmation rejected: password confirmation mismatch.',
-        secretsToRedact: secrets,
-      });
-      const err = new Error('The new passwords you entered do not match.');
-      err.status = 400;
-      throw err;
+      throw policyErr;
     }
 
     const profile = await UserModel.findByEmail(targetEmail);
@@ -998,6 +1175,7 @@ const AuthService = {
     }
 
     // Invalidate token & OTP immediately (single-use — both in-memory and in PostgreSQL)
+    otpFailedAttempts.delete(targetEmail);
     tokenRecord.used = true;
     for (const rec of passwordResetTokens.values()) {
       if (rec.email === targetEmail) {
@@ -1067,43 +1245,35 @@ const AuthService = {
       throw err;
     }
 
-    if (!newPassword || typeof newPassword !== 'string' || !newPassword.trim()) {
-      const err = new Error('Please enter a new password.');
-      err.status = 400;
-      throw err;
-    }
+    const demoAuthEnabled = isDemoAuthEnabled();
+    const { validSet } = getPasswordsForRole(actor.role, actor.origin, cleanEmail);
+    const allowStagingRestore = !isProductionRuntime() && validSet.has(newPassword);
 
-    if (newPassword.length < MIN_PASSWORD_LENGTH) {
-      recordSecurityEvent({
-        event: 'password_change_failed',
-        email: cleanEmail,
-        userId: actor.id,
-        status: 'failure',
-        message: 'Password change rejected: new password shorter than minimum length.',
-        secretsToRedact: secrets,
-      });
-      const err = new Error(`Your new password must be at least ${MIN_PASSWORD_LENGTH} characters long.`);
-      err.status = 400;
-      throw err;
-    }
-
-    if (confirmPassword !== undefined && newPassword !== confirmPassword) {
-      recordSecurityEvent({
-        event: 'password_change_failed',
-        email: cleanEmail,
-        userId: actor.id,
-        status: 'failure',
-        message: 'Password change rejected: new password confirmation mismatch.',
-        secretsToRedact: secrets,
-      });
+    if (!allowStagingRestore) {
+      try {
+        validatePasswordPolicy(newPassword, {
+          confirmPassword,
+          email: cleanEmail,
+          fieldLabel: 'new password',
+        });
+      } catch (policyErr) {
+        recordSecurityEvent({
+          event: 'password_change_failed',
+          email: cleanEmail,
+          userId: actor.id,
+          status: 'failure',
+          message: `Password change rejected: ${policyErr.message}`,
+          secretsToRedact: secrets,
+        });
+        throw policyErr;
+      }
+    } else if (confirmPassword !== undefined && newPassword !== confirmPassword) {
       const err = new Error('The new passwords you entered do not match.');
       err.status = 400;
       throw err;
     }
 
     // Verify current password (always via Supabase Auth in production and by default)
-    const demoAuthEnabled = isDemoAuthEnabled();
-    const { validSet } = getPasswordsForRole(actor.role, actor.origin, cleanEmail);
     let currentValid = false;
 
     if (demoAuthEnabled && customPasswordHashes.has(cleanEmail)) {
@@ -1318,6 +1488,7 @@ const AuthService = {
     return {
       verified: true,
       user: profile,
+      defaultRoute: getDefaultRouteForRole(profile.role),
       token: session.token,
       rememberMe: session.rememberMe,
       session: {
@@ -1353,11 +1524,23 @@ const AuthService = {
   },
 
   /**
-   * PB-02: Registration with Whitelist Auto-Verification OR Admin Verification Queue
+   * PB-02 & PB-43: Self-Registration with Automatic Institutional Masterlist Scanning
+   * - Enforces strict @msunaawan.edu.ph institutional email & password limitation policy
+   * - Scans official masterlist (`masterlist_entry` + legacy unclaimed whitelisted records)
+   * - Match found -> auto-verifies & activates immediately with official masterlist role/origin/dept/idNumber
+   * - ID mismatch / conflict -> clear 400/409 guidance
+   * - Not on masterlist -> queues safely in Pending_Verification for College Secretary review
    */
-  async registerUser(input) {
-    const cleanName = (input.name || '').trim();
-    const cleanEmail = (input.email || '').trim().toLowerCase();
+  async registerUser(input = {}) {
+    const composedName =
+      input.name ||
+      [input.firstName ?? input.first_name, input.lastName ?? input.last_name]
+        .filter((part) => typeof part === 'string' && part.trim().length > 0)
+        .join(' ');
+    const cleanName = String(composedName || '').trim().slice(0, 200);
+    const cleanEmail = String(input.email || '').trim().toLowerCase();
+    const cleanIdNumber = normalizeIdNumber(input.idNumber ?? input.id_number);
+    const cleanDepartment = String(input.department || 'General').trim().slice(0, 150) || 'General';
 
     if (!cleanName) {
       const err = new Error('Please enter your full name.');
@@ -1366,80 +1549,21 @@ const AuthService = {
     }
 
     if (!isInstitutionalEmail(cleanEmail)) {
-      const err = new Error('Only official university Gmail accounts (@msunaawan.edu.ph) are accepted.');
+      const err = new Error(
+        'Only valid official university email accounts (@msunaawan.edu.ph) are accepted.'
+      );
       err.status = 400;
       throw err;
     }
 
     const rawPassword = typeof input.password === 'string' ? input.password : '';
-    if (!rawPassword.trim()) {
-      const err = new Error('Please choose a password for your account.');
-      err.status = 400;
-      throw err;
-    }
-
-    if (rawPassword.length < MIN_PASSWORD_LENGTH) {
-      const err = new Error(`Your password must be at least ${MIN_PASSWORD_LENGTH} characters long.`);
-      err.status = 400;
-      throw err;
-    }
+    validatePasswordPolicy(rawPassword, {
+      confirmPassword: input.confirmPassword,
+      email: cleanEmail,
+      fieldLabel: 'password',
+    });
 
     const existingUser = await UserModel.findByEmail(cleanEmail);
-
-    if (existingUser && existingUser.account_status === 'Active') {
-      recordUserManagementEvent({
-        action: 'duplicate_account_blocked',
-        targetUser: existingUser,
-        targetEmail: cleanEmail,
-        reason: 'Self-registration attempted for an already active account.',
-      });
-      const err = new Error('An account with this institutional email already exists. Please proceed to Sign In.');
-      err.status = 409;
-      throw err;
-    }
-
-    const cleanIdNumber = normalizeIdNumber(input.idNumber ?? input.id_number);
-
-    // 1. If already pre-registered in "User" with is_whitelisted = true -> Auto-Verify & Activate!
-    if (existingUser && existingUser.is_whitelisted && existingUser.account_status !== 'Inactive') {
-      const activated = await provisionVerifiedUser({
-        existingUserId: existingUser.id,
-        email: cleanEmail,
-        password: rawPassword,
-        name: existingUser.name || cleanName,
-        idNumber: existingUser.idNumber || cleanIdNumber || undefined,
-        role: existingUser.role,
-        origin: existingUser.origin || input.origin || 'CESS',
-        department: existingUser.department || input.department || 'CESS',
-        accountStatus: 'Active',
-        isWhitelisted: true,
-      });
-
-      recordUserManagementEvent({
-        action: 'whitelist_auto_activated',
-        targetUser: activated,
-        before: summarizeUserSnapshot(existingUser),
-        after: summarizeUserSnapshot(activated),
-        reason: 'Verified against approved whitelist during self-registration.',
-      });
-
-      // Send real email notification via Nodemailer (awaited safely for Vercel Serverless)
-      await EmailService.sendAccountActivatedEmail({
-        to: cleanEmail,
-        name: existingUser.name || cleanName,
-        role: existingUser.role,
-        department: existingUser.department || input.department || 'CESS',
-      }).catch((mailErr) => {
-        console.warn(`[Nodemailer] Warning: Could not deliver activation email to ${cleanEmail}:`, mailErr.message);
-      });
-
-      return {
-        status: 'activated',
-        verificationSource: 'whitelist',
-        message: 'Account verified against the official masterlist whitelist and activated immediately.',
-        user: activated,
-      };
-    }
 
     if (existingUser && existingUser.account_status === 'Pending_Verification') {
       recordUserManagementEvent({
@@ -1469,9 +1593,141 @@ const AuthService = {
       throw err;
     }
 
-    // 2. Not on Whitelist -> Create in "User" with account_status = 'Pending_Verification', is_whitelisted = false.
+    // Check if an existing Active account is already claimed vs a legacy pre-loaded unclaimed whitelist row
+    let isLegacyUnclaimedWhitelist = false;
+    if (existingUser && existingUser.account_status === 'Active') {
+      let existingAuth = null;
+      try {
+        existingAuth = await findSupabaseAuthUser({
+          existingUserId: existingUser.id,
+          email: cleanEmail,
+        });
+      } catch {
+        existingAuth = null;
+      }
+      const explicitlyUnclaimed = existingAuth?.user_metadata?.accountClaimed === false;
+      const masterEntryForActive = await MasterlistModel.findByEmail(cleanEmail, { includeInactive: false });
+      const unclaimedMasterlistLink = Boolean(masterEntryForActive && !masterEntryForActive.isClaimed);
+
+      if (existingUser.is_whitelisted && (explicitlyUnclaimed || unclaimedMasterlistLink)) {
+        isLegacyUnclaimedWhitelist = true;
+      } else {
+        recordUserManagementEvent({
+          action: 'duplicate_account_blocked',
+          targetUser: existingUser,
+          targetEmail: cleanEmail,
+          reason: 'Self-registration attempted for an already registered active account.',
+        });
+        const err = new Error(
+          'An account with this institutional email already exists. Please proceed to Sign In.'
+        );
+        err.status = 409;
+        throw err;
+      }
+    }
+
+    // 1. System automatically scans the official institutional Masterlist
+    const masterlistScan = await MasterlistModel.scanApplicant({
+      email: cleanEmail,
+      idNumber: cleanIdNumber,
+    });
+
+    if (masterlistScan.reason === 'id_mismatch') {
+      recordUserManagementEvent({
+        action: 'masterlist_id_mismatch',
+        targetEmail: cleanEmail,
+        reason: 'Applicant ID number did not match the official masterlist record for this email.',
+        metadata: { providedIdNumber: cleanIdNumber },
+      });
+      const err = new Error(
+        'The ID number you entered does not match the official masterlist record for this university email. Please double-check your ID number or contact the College Secretary.'
+      );
+      err.status = 400;
+      err.code = 'MASTERLIST_ID_MISMATCH';
+      throw err;
+    }
+
+    if (masterlistScan.reason === 'email_id_conflict') {
+      recordUserManagementEvent({
+        action: 'masterlist_id_conflict',
+        targetEmail: cleanEmail,
+        reason: 'Applicant ID number is already linked to a different email on the official masterlist.',
+        metadata: { providedIdNumber: cleanIdNumber },
+      });
+      const err = new Error(
+        'This ID number is registered to a different university email on the official masterlist. Please double-check your details or contact the College Secretary.'
+      );
+      err.status = 409;
+      err.code = 'MASTERLIST_ID_CONFLICT';
+      throw err;
+    }
+
+    // 2. Match found in Masterlist (or legacy unclaimed whitelisted row) -> Auto-Verify & Activate immediately!
+    if (masterlistScan.matched || isLegacyUnclaimedWhitelist) {
+      const matchedEntry = masterlistScan.entry;
+      const officialRole = matchedEntry?.role || existingUser?.role || ROLES.STUDENT;
+      const officialOrigin = matchedEntry?.origin || existingUser?.origin || (input.origin === 'IDS' ? 'IDS' : 'CESS');
+      const officialDepartment =
+        matchedEntry?.department || existingUser?.department || cleanDepartment || 'CESS';
+      const officialIdNumber =
+        matchedEntry?.idNumber || existingUser?.idNumber || cleanIdNumber || undefined;
+      const officialName = cleanName || matchedEntry?.name || existingUser?.name || cleanEmail;
+
+      const activated = await provisionVerifiedUser({
+        existingUserId: existingUser?.id || null,
+        email: cleanEmail,
+        password: rawPassword,
+        name: officialName,
+        idNumber: officialIdNumber,
+        role: officialRole,
+        origin: officialOrigin,
+        department: officialDepartment,
+        accountStatus: 'Active',
+        isWhitelisted: true,
+        accountClaimed: true,
+      });
+
+      if (matchedEntry?.entry_id) {
+        await MasterlistModel.markClaimed(matchedEntry.entry_id, activated.id);
+      }
+
+      recordUserManagementEvent({
+        action: 'whitelist_auto_activated',
+        targetUser: activated,
+        before: summarizeUserSnapshot(existingUser),
+        after: summarizeUserSnapshot(activated),
+        reason: 'Automatically verified against the official masterlist during self-registration.',
+        metadata: {
+          verificationSource: 'masterlist',
+          masterlistEntryId: matchedEntry?.entry_id || null,
+          academicTerm: matchedEntry?.academicTerm || null,
+        },
+      });
+
+      await EmailService.sendAccountActivatedEmail({
+        to: cleanEmail,
+        name: officialName,
+        role: officialRole,
+        department: officialDepartment,
+      }).catch((mailErr) => {
+        console.warn(`[Nodemailer] Warning: Could not deliver activation email to ${cleanEmail}:`, mailErr.message);
+      });
+
+      return {
+        status: 'activated',
+        verified: true,
+        masterlistMatched: true,
+        verificationSource: 'masterlist',
+        message:
+          'Account verified against the official masterlist and activated immediately. You can sign in now.',
+        user: activated,
+        defaultRoute: getDefaultRouteForRole(activated.role),
+      };
+    }
+
+    // 3. Not on Masterlist -> Queue safely in Pending_Verification for College Secretary review.
     // PB-43 Security Criterion: Unapproved users cannot self-assign privileged roles.
-    const claimedRole = String(input.requestedRole || ROLES.STUDENT).trim().toLowerCase();
+    const claimedRole = String(input.requestedRole || input.role || ROLES.STUDENT).trim().toLowerCase();
     const isPrivilegedClaim = PRIVILEGED_ROLES.has(claimedRole);
     const safePendingRole = claimedRole === ROLES.FACULTY ? ROLES.FACULTY : ROLES.STUDENT;
     pendingRequestedRoles.set(cleanEmail, claimedRole);
@@ -1483,9 +1739,10 @@ const AuthService = {
       idNumber: cleanIdNumber || undefined,
       role: safePendingRole,
       origin: input.origin === 'IDS' ? 'IDS' : 'CESS',
-      department: (input.department || 'General').trim(),
+      department: cleanDepartment,
       accountStatus: 'Pending_Verification',
       isWhitelisted: false,
+      accountClaimed: true,
     });
 
     if (isPrivilegedClaim) {
@@ -1502,24 +1759,26 @@ const AuthService = {
         action: 'registration_queued',
         targetUser: pendingUser,
         after: summarizeUserSnapshot(pendingUser),
-        reason: 'New unwhitelisted applicant queued for College Secretary verification.',
+        reason: 'Applicant not found on current masterlist; queued for College Secretary verification.',
       });
     }
 
-    // Send real email notification via Nodemailer (awaited safely for Vercel Serverless)
     await EmailService.sendRegistrationQueuedEmail({
       to: cleanEmail,
       name: cleanName,
       requestedRole: safePendingRole,
-      department: (input.department || 'General').trim(),
+      department: cleanDepartment,
     }).catch((mailErr) => {
       console.warn(`[Nodemailer] Warning: Could not deliver queued registration email to ${cleanEmail}:`, mailErr.message);
     });
 
     return {
       status: 'pending',
+      verified: false,
+      masterlistMatched: false,
       verificationSource: 'admin_verification_queue',
-      message: 'Email not found in pre-loaded whitelist. Registration queued for College Secretary verification.',
+      message:
+        'Your email was not found on the current official masterlist. Your registration has been queued for College Secretary verification.',
       pending: {
         ...pendingUser,
         claimedRole: isPrivilegedClaim ? claimedRole : safePendingRole,
@@ -1657,8 +1916,10 @@ const AuthService = {
   },
 
   /**
-   * PB-02 & PB-43: Admin (College Secretary) imports/updates Whitelist Masterlist into `"User"` + `user_role`
-   * Deduplicates batch entries and updates existing records in place without creating duplicates.
+   * PB-02 & PB-43: Admin (College Secretary) imports/updates Official Masterlist (`masterlist_entry`)
+   * - Deduplicates batch entries without creating fake Supabase Auth accounts for unregistered people
+   * - Automatically verifies & activates any already-queued Pending_Verification user matching an imported entry
+   * - Keeps active existing accounts synced and linked (`claimed_user_id`)
    */
   async importWhitelist(actor, entries, term = null) {
     if (!canPerformAction(actor, 'manage_whitelist')) {
@@ -1679,6 +1940,7 @@ const AuthService = {
     const invalidEntries = [];
     let createdCount = 0;
     let updatedCount = 0;
+    let autoVerifiedPendingCount = 0;
 
     for (const item of entries) {
       const cleanEmail = (item.email || '').trim().toLowerCase();
@@ -1699,37 +1961,89 @@ const AuthService = {
         continue;
       }
 
-      const existing = await UserModel.findByEmail(cleanEmail);
+      const existingMaster = await MasterlistModel.findByEmail(cleanEmail, { includeInactive: true });
+      const existingUser = await UserModel.findByEmail(cleanEmail);
       const entryIdNumber = normalizeIdNumber(item.idNumber ?? item.id_number);
-      const saved = await provisionVerifiedUser({
-        existingUserId: existing?.id || null,
+      const cleanOrigin = String(item.origin || 'CESS').toUpperCase() === 'IDS' ? 'IDS' : 'CESS';
+      const cleanName = String(item.name || existingUser?.name || existingMaster?.name || cleanEmail).trim();
+      const cleanDept = String(item.department || existingUser?.department || existingMaster?.department || 'CESS').trim();
+
+      let claimedUserId = existingMaster?.claimedUserId || null;
+      let claimedAt = existingMaster?.claimedAt || null;
+
+      // If an applicant is already waiting in Pending_Verification, auto-verify them immediately!
+      if (existingUser && existingUser.account_status === 'Pending_Verification') {
+        const activated = await provisionVerifiedUser({
+          existingUserId: existingUser.id,
+          email: cleanEmail,
+          name: existingUser.name || cleanName,
+          idNumber: entryIdNumber || existingUser.idNumber || undefined,
+          role: candidateRole,
+          origin: cleanOrigin,
+          department: cleanDept,
+          accountStatus: 'Active',
+          isWhitelisted: true,
+          accountClaimed: true,
+        });
+        claimedUserId = activated.id;
+        claimedAt = new Date().toISOString();
+        autoVerifiedPendingCount += 1;
+
+        await EmailService.sendAccountActivatedEmail({
+          to: cleanEmail,
+          name: activated.name || cleanName,
+          role: candidateRole,
+          department: cleanDept,
+        }).catch((mailErr) => {
+          console.warn(`[Nodemailer] Warning: Could not deliver activation email to ${cleanEmail}:`, mailErr.message);
+        });
+      } else if (existingUser && existingUser.account_status === 'Active') {
+        const synced = await provisionVerifiedUser({
+          existingUserId: existingUser.id,
+          email: cleanEmail,
+          name: cleanName,
+          idNumber: entryIdNumber || existingUser.idNumber || undefined,
+          role: candidateRole,
+          origin: cleanOrigin,
+          department: cleanDept,
+          accountStatus: 'Active',
+          isWhitelisted: true,
+        });
+        claimedUserId = synced.id;
+        claimedAt = claimedAt || new Date().toISOString();
+      }
+
+      const savedEntry = await MasterlistModel.upsertEntry({
         email: cleanEmail,
-        name: (item.name || existing?.name || '').trim(),
-        idNumber: entryIdNumber || existing?.idNumber || undefined,
+        name: cleanName,
+        idNumber: entryIdNumber || existingUser?.idNumber || null,
         role: candidateRole,
-        origin: item.origin === 'IDS' ? 'IDS' : 'CESS',
-        department: (item.department || existing?.department || 'CESS').trim(),
-        accountStatus: 'Active',
-        isWhitelisted: true,
+        origin: cleanOrigin,
+        department: cleanDept,
+        academicTerm: term || null,
+        claimedUserId,
+        claimedAt,
+        isActive: true,
       });
 
-      if (existing) {
+      if (existingMaster || existingUser) {
         updatedCount += 1;
       } else {
         createdCount += 1;
       }
-      results.push(saved);
+      results.push(savedEntry);
     }
 
     recordUserManagementEvent({
       action: 'whitelist_imported',
       actor,
-      reason: `Masterlist whitelist import${term ? ` (${term})` : ''}: ${createdCount} created, ${updatedCount} synced, ${skippedDuplicates.length} duplicate(s) skipped.`,
+      reason: `Masterlist import${term ? ` (${term})` : ''}: ${createdCount} added, ${updatedCount} updated, ${autoVerifiedPendingCount} pending auto-verified, ${skippedDuplicates.length} duplicate(s) skipped.`,
       metadata: {
         term: term || null,
         importedCount: results.length,
         createdCount,
         updatedCount,
+        autoVerifiedPendingCount,
         duplicateCount: skippedDuplicates.length,
         invalidCount: invalidEntries.length,
       },
@@ -1739,6 +2053,7 @@ const AuthService = {
       importedCount: results.length,
       createdCount,
       updatedCount,
+      autoVerifiedPendingCount,
       duplicateCount: skippedDuplicates.length,
       skippedDuplicates,
       invalidEntries,
@@ -1747,7 +2062,7 @@ const AuthService = {
   },
 
   /**
-   * PB-43: Admin adds a single whitelist entry with duplicate prevention
+   * PB-43: Admin adds a single masterlist / whitelist entry with duplicate prevention
    */
   async addWhitelistEntry(actor, input = {}) {
     if (!canPerformAction(actor, 'manage_whitelist')) {
@@ -1758,87 +2073,215 @@ const AuthService = {
 
     const cleanEmail = (input.email || '').trim().toLowerCase();
     if (!isInstitutionalEmail(cleanEmail)) {
-      const err = new Error('Email must end with @msunaawan.edu.ph.');
+      const err = new Error('Only valid official university email accounts (@msunaawan.edu.ph) are accepted.');
       err.status = 400;
       throw err;
     }
 
     const safeRole = input.role ? assertValidRole(input.role) : ROLES.STUDENT;
-    const existing = await UserModel.findByEmail(cleanEmail);
-    if (existing && existing.is_whitelisted && existing.account_status === 'Active') {
+    const existingMaster = await MasterlistModel.findByEmail(cleanEmail, { includeInactive: false });
+    const existingUser = await UserModel.findByEmail(cleanEmail);
+    if (existingMaster || (existingUser && existingUser.is_whitelisted && existingUser.account_status === 'Active')) {
       recordUserManagementEvent({
         action: 'duplicate_account_blocked',
         actor,
-        targetUser: existing,
+        targetUser: existingUser || existingMaster,
         targetEmail: cleanEmail,
         reason: 'Attempted to add an already whitelisted active email entry.',
       });
-      const err = new Error(`Duplicate whitelist entry prevented: '${cleanEmail}' is already whitelisted.`);
+      const err = new Error(`Duplicate whitelist entry prevented: '${cleanEmail}' is already on the masterlist.`);
       err.status = 409;
       throw err;
     }
 
     const entryIdNumber = normalizeIdNumber(input.idNumber ?? input.id_number);
-    const saved = await provisionVerifiedUser({
-      existingUserId: existing?.id || null,
+    const cleanOrigin = String(input.origin || 'CESS').toUpperCase() === 'IDS' ? 'IDS' : 'CESS';
+    const cleanName = String(input.name || existingUser?.name || 'University User').trim();
+    const cleanDept = String(input.department || existingUser?.department || 'CESS').trim();
+
+    let claimedUserId = null;
+    let claimedAt = null;
+    if (existingUser && existingUser.account_status === 'Pending_Verification') {
+      const activated = await provisionVerifiedUser({
+        existingUserId: existingUser.id,
+        email: cleanEmail,
+        name: existingUser.name || cleanName,
+        idNumber: entryIdNumber || existingUser.idNumber || undefined,
+        role: safeRole,
+        origin: cleanOrigin,
+        department: cleanDept,
+        accountStatus: 'Active',
+        isWhitelisted: true,
+        accountClaimed: true,
+      });
+      claimedUserId = activated.id;
+      claimedAt = new Date().toISOString();
+    }
+
+    const saved = await MasterlistModel.upsertEntry({
       email: cleanEmail,
-      name: (input.name || existing?.name || 'University User').trim(),
-      idNumber: entryIdNumber || existing?.idNumber || undefined,
+      name: cleanName,
+      idNumber: entryIdNumber || existingUser?.idNumber || null,
       role: safeRole,
-      origin: input.origin === 'IDS' ? 'IDS' : 'CESS',
-      department: (input.department || existing?.department || 'CESS').trim(),
-      accountStatus: 'Active',
-      isWhitelisted: true,
+      origin: cleanOrigin,
+      department: cleanDept,
+      academicTerm: input.academicTerm || input.term || null,
+      claimedUserId,
+      claimedAt,
+      isActive: true,
     });
 
     recordUserManagementEvent({
       action: 'whitelist_entry_added',
       actor,
       targetUser: saved,
-      before: summarizeUserSnapshot(existing),
+      before: summarizeUserSnapshot(existingUser),
       after: summarizeUserSnapshot(saved),
-      reason: input.reason || 'Added to approved institutional whitelist.',
+      reason: input.reason || 'Added to approved institutional masterlist.',
     });
 
     return saved;
   },
 
   /**
-   * PB-43: Admin removes a user from the approved whitelist and revokes active access
+   * PB-43: Admin removes a user/entry from the approved masterlist / whitelist and revokes active access if claimed
    */
-  async removeWhitelistEntry(actor, userId, reason = null) {
+  async removeWhitelistEntry(actor, entryOrUserId, reason = null) {
     if (!canPerformAction(actor, 'manage_whitelist')) {
       const err = new Error('Forbidden: Only the College Secretary can manage the whitelist.');
       err.status = 403;
       throw err;
     }
 
-    if (actor.id === userId) {
+    if (actor.id === entryOrUserId) {
       const err = new Error('You cannot remove your own active administrator account from the whitelist.');
       err.status = 400;
       throw err;
     }
 
-    const before = await UserModel.findById(userId);
-    if (!before) {
-      const err = new Error('Whitelist user record not found.');
+    const masterBefore =
+      (await MasterlistModel.findById(entryOrUserId)) ||
+      (await MasterlistModel.findByClaimedUserId(entryOrUserId));
+    let userBefore = await UserModel.findById(entryOrUserId);
+    if (!userBefore && masterBefore?.claimedUserId) {
+      userBefore = await UserModel.findById(masterBefore.claimedUserId);
+    }
+    if (!userBefore && masterBefore?.email) {
+      userBefore = await UserModel.findByEmail(masterBefore.email);
+    }
+
+    if (!masterBefore && !userBefore) {
+      const err = new Error('Whitelist / masterlist record not found.');
       err.status = 404;
       throw err;
     }
 
-    const updated = await UserModel.deleteWhitelistById(userId);
-    await SessionModel.revokeAllUserSessions(userId);
+    if (userBefore && userBefore.id === actor.id) {
+      const err = new Error('You cannot remove your own active administrator account from the whitelist.');
+      err.status = 400;
+      throw err;
+    }
+
+    let updatedMaster = null;
+    if (masterBefore) {
+      updatedMaster = await MasterlistModel.deactivateByIdOrEmail(masterBefore.entry_id);
+    } else if (userBefore?.email) {
+      updatedMaster = await MasterlistModel.deactivateByIdOrEmail(userBefore.email);
+    }
+
+    let updatedUser = null;
+    if (userBefore) {
+      updatedUser = await UserModel.deleteWhitelistById(userBefore.id);
+      await SessionModel.revokeAllUserSessions(userBefore.id);
+    }
+
+    const result = updatedUser || updatedMaster;
 
     recordUserManagementEvent({
       action: 'whitelist_removed',
       actor,
-      targetUser: updated,
-      before: summarizeUserSnapshot(before),
-      after: summarizeUserSnapshot(updated),
-      reason: reason || 'Removed from approved whitelist by College Secretary.',
+      targetUser: result,
+      before: summarizeUserSnapshot(userBefore || masterBefore),
+      after: summarizeUserSnapshot(result),
+      reason: reason || 'Removed from approved masterlist / whitelist by College Secretary.',
     });
 
-    return updated;
+    return result;
+  },
+
+  /**
+   * Returns merged official Masterlist + legacy whitelisted accounts for Secretary management UI.
+   */
+  async getMergedMasterlist({ includeInactive = false } = {}) {
+    const [masterEntries, userWhitelist] = await Promise.all([
+      MasterlistModel.findAll({ includeInactive }),
+      UserModel.getAllWhitelist(),
+    ]);
+
+    const byEmail = new Map();
+    for (const u of userWhitelist) {
+      const key = String(u.email || '').trim().toLowerCase();
+      if (!key) continue;
+      byEmail.set(key, {
+        ...u,
+        isClaimed: true,
+        registrationStatus: 'Registered',
+        academicTerm: null,
+      });
+    }
+
+    for (const m of masterEntries) {
+      const key = String(m.email || '').trim().toLowerCase();
+      if (!key) continue;
+      const existing = byEmail.get(key);
+      if (existing) {
+        byEmail.set(key, {
+          ...existing,
+          entry_id: m.entry_id,
+          idNumber: existing.idNumber || m.idNumber || '',
+          id_number: existing.idNumber || m.idNumber || '',
+          academicTerm: m.academicTerm || null,
+          isClaimed: true,
+          registrationStatus: 'Registered',
+        });
+      } else {
+        byEmail.set(key, m);
+      }
+    }
+
+    return Array.from(byEmail.values());
+  },
+
+  /**
+   * Secretary-only diagnostic scan against the official masterlist.
+   */
+  async scanMasterlistForAdmin(actor, { email = '', idNumber = '' } = {}) {
+    if (!canPerformAction(actor, 'manage_whitelist')) {
+      const err = new Error('Forbidden: Only the College Secretary can scan the masterlist.');
+      err.status = 403;
+      throw err;
+    }
+
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (cleanEmail && !isInstitutionalEmail(cleanEmail)) {
+      const err = new Error('Only valid official university email accounts (@msunaawan.edu.ph) are accepted.');
+      err.status = 400;
+      throw err;
+    }
+
+    const scan = await MasterlistModel.scanApplicant({ email: cleanEmail, idNumber });
+    const existingUser = cleanEmail ? await UserModel.findByEmail(cleanEmail) : null;
+    return {
+      ...scan,
+      existingUser: existingUser ? summarizeUserSnapshot(existingUser) : null,
+    };
+  },
+
+  /**
+   * Public metadata describing active password limitations for client validation UX.
+   */
+  getPasswordPolicy() {
+    return { ...PASSWORD_POLICY };
   },
 
   /**
@@ -2126,6 +2569,8 @@ const AuthService = {
 
 module.exports = {
   ...AuthService,
+  PASSWORD_POLICY,
+  validatePasswordPolicy,
   provisionVerifiedUser,
   getPasswordsForRole,
   isDemoAuthEnabled,

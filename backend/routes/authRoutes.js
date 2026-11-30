@@ -4,7 +4,8 @@ const AuthController = require('../controllers/authController');
 const { verifyUser, requireRole } = require('../middleware/authMiddleware');
 const { ROLES } = require('../utils/roles');
 
-// Public endpoints: Login, University Google Login, Registration, and Password Reset (PB-03)
+// Public endpoints: Password Policy, Login, University Google Login, Registration, and Password Reset (PB-03)
+router.get('/password-policy', AuthController.getPasswordPolicy);
 router.post('/login', AuthController.login);
 router.post('/google', AuthController.loginGoogle);
 router.post('/register', AuthController.register);
@@ -27,6 +28,13 @@ router.get('/whitelist', verifyUser, requireRole(ROLES.SECRETARY), AuthControlle
 router.post('/whitelist', verifyUser, requireRole(ROLES.SECRETARY), AuthController.addWhitelistEntry);
 router.post('/whitelist/import', verifyUser, requireRole(ROLES.SECRETARY), AuthController.importWhitelist);
 router.delete('/whitelist/:id', verifyUser, requireRole(ROLES.SECRETARY), AuthController.deleteWhitelist);
+
+// Official Masterlist endpoints (synchronized with /whitelist)
+router.get('/masterlist', verifyUser, requireRole(ROLES.SECRETARY), AuthController.getWhitelist);
+router.post('/masterlist', verifyUser, requireRole(ROLES.SECRETARY), AuthController.addWhitelistEntry);
+router.post('/masterlist/import', verifyUser, requireRole(ROLES.SECRETARY), AuthController.importWhitelist);
+router.post('/masterlist/scan', verifyUser, requireRole(ROLES.SECRETARY), AuthController.scanMasterlist);
+router.delete('/masterlist/:id', verifyUser, requireRole(ROLES.SECRETARY), AuthController.deleteWhitelist);
 
 router.get('/pending', verifyUser, requireRole(ROLES.SECRETARY), AuthController.getPendingRegistrations);
 router.post('/pending/:id/approve', verifyUser, requireRole(ROLES.SECRETARY), AuthController.approveRegistration);
