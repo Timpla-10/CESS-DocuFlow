@@ -77,7 +77,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
   const defaultTypeId = types.find((t) => t.id === initialType)?.id ?? types[0]?.id ?? ''
 
   const [selectedTypeId, setSelectedTypeId] = useState<string>(defaultTypeId)
-  const repositoryPath = user.role !== 'student' && selectedTypeId
+  const repositoryPath = user.role !== 'student' && user.role !== 'faculty' && selectedTypeId
     ? `/app/my-documents?folder=${selectedTypeId}`
     : '/app/my-documents'
   const selectedType: DocumentType | undefined = types.find((t) => t.id === selectedTypeId)

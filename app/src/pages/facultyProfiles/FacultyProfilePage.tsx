@@ -1,10 +1,11 @@
 import { Award, BookOpen, FileText, Plus, Save, UserRound, X } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { Field, Input, Select, Textarea } from '../../components/form'
 import { useToast } from '../../components/Toast'
-import { Badge, Button, Card, Spinner } from '../../components/ui'
+import { Badge, Button, Card, Segmented, Spinner } from '../../components/ui'
 import { FriendlyError } from '../../content/language'
 import {
   CREDENTIAL_CATEGORIES, CREDENTIAL_FILE_LIMIT_MB, PROFILE_ENTRY_LIMIT, credentialFileError,
@@ -14,6 +15,7 @@ import {
 import type { User } from '../../data/types'
 import { formatDateTime } from '../../lib/time'
 import { CredentialPreview } from './CredentialPreview'
+import { FacultyDirectory } from '../info/FacultyDirectoryPage'
 
 export function FacultyProfilePage() {
   const user = useUser()
@@ -21,6 +23,8 @@ export function FacultyProfilePage() {
 }
 
 function FacultyProfileWorkspace({ user }: { user: User }) {
+  const [params, setParams] = useSearchParams()
+  const view = params.get('view') === 'directory' ? 'directory' : 'profile'
   const [profile, setProfile] = useState<FacultyProfile | null>(null)
   const [failure, setFailure] = useState('')
   const [retry, setRetry] = useState(0)
@@ -38,12 +42,17 @@ function FacultyProfileWorkspace({ user }: { user: User }) {
       <header className="flex items-start gap-4 rounded-2xl border border-brand-200/70 bg-brand-50 p-4 sm:items-center sm:p-6">
         <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-brand-600 text-white"><UserRound className="size-5" aria-hidden /></span>
         <div className="min-w-0">
-          <h1 className="text-xl font-extrabold text-brand-900 sm:text-2xl">My Faculty Profile</h1>
-          <p className="mt-1 text-sm text-ink-600">Maintain the details and credentials available to authorized college personnel.</p>
+          <h1 className="text-xl font-extrabold text-brand-900 sm:text-2xl">Faculty Profile</h1>
         </div>
       </header>
-      {failure ? <Card className="space-y-3 p-4"><p role="alert" className="text-sm text-danger-800">{failure}</p><Button variant="secondary" onClick={() => { setFailure(''); setRetry((value) => value + 1) }}>Try again</Button></Card> :
+      <Segmented label="Faculty profile sections" value={view}
+        onChange={(next) => setParams(next === 'directory' ? { view: 'directory' } : {})}
+        options={[{ value: 'profile', label: 'My profile' }, { value: 'directory', label: 'Faculty directory' }]} />
+      <div hidden={view !== 'profile'}>
+        {failure ? <Card className="space-y-3 p-4"><p role="alert" className="text-sm text-danger-800">{failure}</p><Button variant="secondary" onClick={() => { setFailure(''); setRetry((value) => value + 1) }}>Try again</Button></Card> :
         !profile ? <Spinner label="Loading your faculty profile…" /> : <ProfileEditor initial={profile} user={user} />}
+      </div>
+      {view === 'directory' && <FacultyDirectory />}
     </div>
   )
 }

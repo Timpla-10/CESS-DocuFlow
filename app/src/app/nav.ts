@@ -70,7 +70,7 @@ const consultations: NavItem = {
 const syllabiNav: NavItem = { to: '/app/syllabi', label: 'Course Syllabi', icon: BookOpen }
 const tosNav: NavItem = { to: '/app/tos', label: 'Table of Specifications', icon: FileSpreadsheet }
 const classRecords: NavItem = { to: '/app/class-records', label: 'Faculty Class Records', icon: ClipboardList }
-const facultyProfile: NavItem = { to: '/app/faculty-profile', label: 'My Faculty Profile', icon: UserRound }
+const facultyProfile: NavItem = { to: '/app/faculty-profile', label: 'Faculty Profile', icon: UserRound }
 const serviceFeedback: NavItem = { to: '/app/service-feedback', label: 'Service Feedback', icon: MessageSquare }
 const feedbackResults: NavItem = { to: '/app/feedback-results', label: 'Service Feedback Results', icon: BarChart3 }
 const notices: NavItem = {
@@ -121,32 +121,13 @@ export function navFor(role: Role): NavSection[] {
               to: '/app/my-documents',
               label: 'My Documents',
               icon: FolderOpen,
-              count: (db, u) => visibleDocuments(db, u).filter((d) => d.status === 'ready').length,
-              countTone: 'brand',
             },
             consultations,
-            {
-              to: '/app/syllabi',
-              label: 'Course Syllabi',
-              icon: BookOpen,
-              count: (db, u) => {
-                const myFac = db.faculty.find(
-                  (f) =>
-                    f.userId === u.id ||
-                    f.name.toLowerCase() === u.name.toLowerCase(),
-                )
-                if (!myFac) return 0
-                return myFac.subjects.filter((s) => !s.syllabusFile).length
-              },
-              countTone: 'warning',
-            },
-            tosNav,
-            classRecords,
           ],
         },
         {
           heading: 'College information',
-          items: [notices, directory, facultyProfile, serviceFeedback],
+          items: [notices, facultyProfile],
         },
       ]
     case 'secretary':

@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { useState, type ChangeEvent } from 'react'
 import { useUser } from '../../app/session'
+import { Navigate } from 'react-router-dom'
 import { Input } from '../../components/form'
 import { SyllabusPreviewModal } from '../../components/SyllabusPreviewModal'
 import { useToast } from '../../components/Toast'
@@ -19,6 +20,13 @@ import { api, useDb } from '../../data/store'
 import type { FacultyEntry, Subject } from '../../data/types'
 
 export function FacultyDirectoryPage() {
+  const user = useUser()
+  return user.role === 'faculty'
+    ? <Navigate to="/app/faculty-profile?view=directory" replace />
+    : <FacultyDirectory />
+}
+
+export function FacultyDirectory() {
   const user = useUser()
   const db = useDb()
   const toast = useToast()
@@ -166,11 +174,11 @@ export function FacultyDirectoryPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader
+      {!isFacultyUser && <PageHeader
         eyebrow="Academic Directory"
         title={isStudent ? 'CESS Faculty' : 'Faculty Members, Subjects & Course Syllabi'}
         description="Browse College of Education and Social Sciences faculty members, their assigned teaching subjects, and official course syllabi."
-      />
+      />}
 
       {/* Official Syllabus Template Card (Hidden from students) */}
       {!isStudent && (

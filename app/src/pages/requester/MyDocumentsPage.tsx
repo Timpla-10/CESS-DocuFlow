@@ -64,11 +64,13 @@ import { api, useDb } from '../../data/store'
 import type { DocRecord, DocumentFolder, DocumentType, FolderCategory } from '../../data/types'
 import { fetchRequesterDocumentRequests } from '../../lib/supabase'
 import { formatDate, formatDateTime, timeAgo } from '../../lib/time'
-import { StudentDocumentsPage } from './StudentDocumentsPage'
+import { SubmittedDocumentsPage } from './SubmittedDocumentsPage'
 
 export function MyDocumentsPage() {
   const user = useUser()
-  return user.role === 'student' ? <StudentDocumentsPage /> : <StaffDocumentsPage />
+  return user.role === 'student' || user.role === 'faculty'
+    ? <SubmittedDocumentsPage audience={user.role} />
+    : <StaffDocumentsPage />
 }
 
 function StaffDocumentsPage() {

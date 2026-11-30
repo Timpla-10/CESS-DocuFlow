@@ -6,15 +6,15 @@ import { DocumentViewToggle, FilterBar, useDocumentFilters, type DocumentViewMod
 import { Button, ButtonLink, Card, EmptyState, PageHeader } from '../../components/ui'
 import { controlNumber } from '../../content/language'
 import { lastSubmittedAt } from '../../data/engine'
-import { typeOf, visibleDocuments } from '../../data/selectors'
+import { typeOf } from '../../data/selectors'
 import { useDb } from '../../data/store'
 import { formatDate } from '../../lib/time'
 
-export function StudentDocumentsPage() {
+export function SubmittedDocumentsPage({ audience }: { audience: 'faculty' | 'student' }) {
   const user = useUser()
   const db = useDb()
   const [viewMode, setViewMode] = useState<DocumentViewMode>('cards')
-  const docs = visibleDocuments(db, user)
+  const docs = db.documents.filter((doc) => doc.requesterId === user.id)
   const { filters, setFilters, result, active, clear } = useDocumentFilters(db, docs, 'newest')
   const records = result.map((doc) => ({
     id: doc.id,
@@ -27,7 +27,7 @@ export function StudentDocumentsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow="Student Workspace"
+        eyebrow={audience === 'faculty' ? 'Faculty Workspace' : 'Student Workspace'}
         title="My Documents"
         description="Find and open your submitted document requests."
         actions={<ButtonLink to="/app/requests/new" icon={FilePlus2}>Submit Document Request</ButtonLink>}
@@ -41,7 +41,7 @@ export function StudentDocumentsPage() {
           db={db}
           filters={filters}
           setFilters={setFilters}
-          audience="student"
+          audience={audience}
           statuses={[]}
           searchLabel="Search by title, control number, or type…"
         />

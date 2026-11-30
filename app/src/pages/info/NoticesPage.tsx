@@ -154,14 +154,15 @@ export function NoticesPage() {
       })
     }
 
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase()
+    const q = searchQuery.trim().toLowerCase()
+    if (q) {
       list = list.filter(
         (n) =>
           n.title.toLowerCase().includes(q) ||
           n.summary.toLowerCase().includes(q) ||
           n.postedBy.toLowerCase().includes(q) ||
-          n.postedByOffice.toLowerCase().includes(q),
+          n.postedByOffice.toLowerCase().includes(q) ||
+          n.content?.toLowerCase().includes(q),
       )
     }
 
@@ -371,7 +372,7 @@ export function NoticesPage() {
               { value: 'draft', label: `Drafts (${draftCount})` },
             ]}
           />
-        ) : (
+        ) : user.role !== 'faculty' ? (
           <Segmented
             label="Notice Category Filter"
             value={recipientTab}
@@ -382,20 +383,21 @@ export function NoticesPage() {
               { value: 'minutes', label: 'Minutes of Meetings' },
             ]}
           />
-        )}
+        ) : null}
 
-        <div className="relative w-full sm:w-72 md:w-80">
-          <Search
-            className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-ink-400"
-            aria-hidden
-          />
-          <Input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search announcements..."
-            className="h-10 pl-10 pr-4 text-sm"
-          />
+        <div role="search" aria-label="Announcements" className="w-full rounded-xl border border-brand-200 bg-brand-50 p-4">
+          <label htmlFor="announcement-search" className="mb-2 block text-sm font-bold text-brand-950">Search announcements</label>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 size-5 -translate-y-1/2 text-brand-700" aria-hidden />
+            <Input
+              id="announcement-search"
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search by keyword, author, or office"
+              className="h-12 pl-11 pr-4 ring-brand-300"
+            />
+          </div>
         </div>
       </div>
 
@@ -404,9 +406,10 @@ export function NoticesPage() {
         <Card className="p-8">
           <EmptyState
             icon={Megaphone}
-            title={canPublish ? 'No announcements match filter' : 'No announcements for your role'}
+            title={searchQuery.trim() ? 'No announcements match your search' : canPublish ? 'No announcements match filter' : 'No announcements for your role'}
+            action={searchQuery.trim() && <Button variant="secondary" size="sm" onClick={() => setSearchQuery('')}>Clear search</Button>}
           >
-            {canPublish
+            {searchQuery.trim() ? 'Try another keyword, author, or office.' : canPublish
               ? 'Try switching tabs or creating a new announcement.'
               : 'Official notices, meeting minutes, and circulars targeted to your academic program or office will appear here when published.'}
           </EmptyState>
