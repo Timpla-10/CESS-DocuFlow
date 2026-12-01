@@ -42,12 +42,16 @@ function load(): Database {
     const raw = localStorage.getItem(KEY)
     if (raw) {
       const parsed = JSON.parse(raw) as Database
-      if ([11, 12, 13, 14, 15, 16, DB_VERSION].includes(parsed.version)) {
+      if ([11, 12, 13, 14, 15, 16, 17, DB_VERSION].includes(parsed.version)) {
         if (!Array.isArray(parsed.whitelist)) parsed.whitelist = []
         if (!Array.isArray(parsed.pendingRegistrations)) parsed.pendingRegistrations = []
         if (!Array.isArray(parsed.notifications)) parsed.notifications = []
         if (!Array.isArray(parsed.notices)) parsed.notices = []
         if (typeof parsed.counter !== 'number') parsed.counter = 0
+        if (parsed.version < 18) {
+          parsed.documentTypes = createCustomDocumentTypes()
+          parsed.folders = []
+        }
         if (parsed.version !== DB_VERSION) removeLegacyDemoData(parsed)
         for (const u of parsed.users) {
           if (u.role === 'ids_principal' && !u.origin) {
