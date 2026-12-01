@@ -7,6 +7,7 @@ import { Avatar, Badge, Button, Card, EmptyState, Spinner, cn } from '../../comp
 import { FriendlyError } from '../../content/language'
 import { canReviewAcademicUnit } from '../../data/academicScopes'
 import { listFacultyProfiles, type Credential, type FacultyProfileSummary, type ProfileEntry } from '../../data/facultyProfiles'
+import { useDb } from '../../data/store'
 import { formatDateTime } from '../../lib/time'
 import { CredentialPreview } from './CredentialPreview'
 
@@ -14,6 +15,7 @@ const OVERVIEW = '/app/faculty-profiles'
 
 export function FacultyProfilesOverviewPage() {
   const user = useUser()
+  const db = useDb()
   const { ownerId } = useParams()
   const [profiles, setProfiles] = useState<FacultyProfileSummary[] | null>(null)
   const [failure, setFailure] = useState('')
@@ -88,9 +90,11 @@ export function FacultyProfilesOverviewPage() {
               {visible.length ? <>
                 <p role="status" className="px-4 pt-3 text-sm text-ink-600 sm:px-5">{visible.length} {visible.length === 1 ? 'profile' : 'profiles'}</p>
                 <ul className="divide-y divide-ink-100 px-2 py-2" aria-label="Faculty profiles">
-                  {visible.map((profile) => <li key={profile.ownerId}>
+                  {visible.map((profile) => {
+                    const owner = db.users.find((u) => u.id === profile.ownerId)
+                    return <li key={profile.ownerId}>
                     <Link to={`${OVERVIEW}/${profile.ownerId}`} aria-current={profile.ownerId === ownerId ? 'page' : undefined} className={cn('flex min-w-0 items-start gap-3 rounded-lg p-3 hover:bg-brand-50', profile.ownerId === ownerId && 'bg-brand-50')}>
-                      <Avatar name={profile.name} className="shrink-0" />
+                      <Avatar name={profile.name} src={owner?.avatarUrl} className="shrink-0" />
                       <div className="min-w-0 flex-1 space-y-1">
                         <h2 className="wrap-anywhere text-sm font-bold">{profile.name}</h2>
                         <p className="wrap-anywhere text-sm text-ink-700">{profile.title}</p>
@@ -98,7 +102,8 @@ export function FacultyProfilesOverviewPage() {
                       </div>
                       <ArrowRight className="mt-2 size-4 shrink-0 text-brand-600" aria-hidden />
                     </Link>
-                  </li>)}
+                  </li>
+                  })}
                 </ul>
               </> : <EmptyState icon={UsersRound} title={accessibleProfiles.length ? 'No matching faculty profiles' : 'No faculty profiles available'}>{accessibleProfiles.length ? 'Try a different search or filter.' : 'Saved profiles in your unit will appear here.'}</EmptyState>}
             </Card>

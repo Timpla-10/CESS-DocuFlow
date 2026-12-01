@@ -38,7 +38,7 @@ import {
   Tooltip,
   cn,
 } from '../../components/ui'
-import { downloadStoredFile, saveUploadedFile } from '../../lib/storedFiles'
+import { downloadStoredFile, saveUploadedFile, uploadDocumentTypeFile } from '../../lib/storedFiles'
 import { api, useDb } from '../../data/store'
 import type { FacultyEntry, Subject, SyllabusVersion } from '../../data/types'
 import { fetchSupabaseSyllabi } from '../../lib/supabase'
@@ -135,6 +135,10 @@ export function SyllabusManagementPage() {
   const [templateBusy, setTemplateBusy] = useState(false)
 
   const syllabusTemplate = db.syllabusTemplate
+
+  useEffect(() => {
+    void api.refreshSyllabusTemplate()
+  }, [])
 
   // Compile full course catalog and syllabus status
   // Syllabi records come from db.syllabi or are derived from db.faculty.subjects
@@ -378,11 +382,13 @@ export function SyllabusManagementPage() {
     if (!newTemplateFile) return
     setTemplateBusy(true)
     try {
+      const uploaded = await uploadDocumentTypeFile(newTemplateFile, 'template')
       await api.updateSyllabusTemplate(user, {
-        fileName: newTemplateFileName,
-        fileUrl: await saveUploadedFile(newTemplateFile),
+        fileName: uploaded.fileName,
+        fileUrl: uploaded.fileUrl,
         updatedAt: new Date().toISOString(),
         uploadedBy: `${user.name} (College Secretary)`,
+        fileSize: `${Math.max(1, Math.round(newTemplateFile.size / 1024))} KB`,
       })
       toast.success(
         'Template Updated',

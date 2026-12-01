@@ -1,14 +1,5 @@
-import {
-  BookOpen,
-  Download,
-  Eye,
-  FileText,
-  Info,
-  Search,
-  Trash2,
-  UploadCloud,
-} from 'lucide-react'
-import { useState, type ChangeEvent } from 'react'
+import { Award, BookOpen, Download, Eye, FileText, Info, Search, Trash2, UploadCloud } from 'lucide-react'
+import { useEffect, useState, type ChangeEvent } from 'react'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { Navigate } from 'react-router-dom'
@@ -16,11 +7,18 @@ import { Input } from '../../components/form'
 import { SyllabusPreviewModal } from '../../components/SyllabusPreviewModal'
 import { useToast } from '../../components/Toast'
 import { Avatar, Badge, Button, Card, EmptyState, PageHeader, Segmented } from '../../components/ui'
-import { downloadStoredFile, saveUploadedFile } from '../../lib/storedFiles'
+import { downloadStoredFile, saveUploadedFile, uploadDocumentTypeFile } from '../../lib/storedFiles'
 import { api, useDb } from '../../data/store'
 import type { FacultyEntry, Subject } from '../../data/types'
 import { directorySyllabus, facultyDirectoryEntries, teachingAssignment } from '../../data/facultyDirectory'
-import type { FacultyProfileFields } from '../../data/facultyProfiles'
+import {
+  canReadFacultyProfile,
+  loadDirectoryProfilesForView,
+  type Credential,
+  type FacultyProfile,
+  type FacultyProfileFields,
+} from '../../data/facultyProfiles'
+import { CredentialPreview } from '../facultyProfiles/CredentialPreview'
 
 export function FacultyDirectoryPage() {
   const user = useUser()
@@ -52,6 +50,27 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
   const [previewTemplate, setPreviewTemplate] = useState(false)
   const [deleteSyllabusTarget, setDeleteSyllabusTarget] = useState<{ facultyId: string; subjectCode: string } | null>(null)
   const [deleteSyllabusBusy, setDeleteSyllabusBusy] = useState(false)
+  const [directoryProfiles, setDirectoryProfiles] = useState<Map<string, FacultyProfile>>(new Map())
+  const [viewingFaculty, setViewingFaculty] = useState<FacultyEntry | null>(null)
+  const [previewCredential, setPreviewCredential] = useState<{ ownerId: string; credential: Credential } | null>(null)
+
+  useEffect(() => {
+    void api.refreshSyllabusTemplate()
+  }, [])
+
+  useEffect(() => {
+    let mounted = true
+    loadDirectoryProfilesForView(user)
+      .then((map) => {
+        if (mounted) setDirectoryProfiles(map)
+      })
+      .catch(() => {
+        // Silently ignore if IndexedDB is unavailable; card falls back to directory user fields
+      })
+    return () => {
+      mounted = false
+    }
+  }, [user, profiles])
 
   // Determine scoped faculty list by role (PM-FEEDBACK-3, 4, 5)
   const scopedFaculty = (() => {
@@ -122,9 +141,10 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
     if (!file) return
     setIsUploadingTemplate(true)
     try {
+      const uploaded = await uploadDocumentTypeFile(file, 'template')
       await api.updateSyllabusTemplate(user, {
-        fileName: file.name,
-        fileUrl: await saveUploadedFile(file),
+        fileName: uploaded.fileName,
+        fileUrl: uploaded.fileUrl,
         updatedAt: new Date().toISOString(),
         uploadedBy: `${user.name} (${user.position || 'College Secretary'})`,
         fileSize: `${Math.max(1, Math.round(file.size / 1024))} KB`,
@@ -190,7 +210,7 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
     <div className={isFacultyUser ? 'flex flex-col gap-6' : 'space-y-6'}>
       {!isFacultyUser && <PageHeader
         eyebrow="Academic Directory"
-        title={isStudent ? 'CESS Faculty' : 'Faculty Members, Subjects & Course Syllabi'}
+        title="CESS Faculty Directory"
         description="Browse College of Education and Social Sciences faculty members, their assigned teaching subjects, and official course syllabi."
       />}
 
@@ -350,8 +370,9 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
         <div className="grid gap-6 md:grid-cols-2">
           {facultyList.map((fac) => {
             const isMyProfile = isFacultyUser && fac.userId === user.id
-            const account = isFacultyUser ? db.users.find((member) => member.id === fac.userId) : undefined
-            const profile = fac.userId ? profiles?.get(fac.userId) : undefined
+            const account = db.users.find((member) => member.id === fac.userId)
+            const storedProfile = fac.userId ? directoryProfiles.get(fac.userId) : undefined
+            const profile = (fac.userId ? profiles?.get(fac.userId) : undefined) ?? storedProfile
             const displayName = profile?.name ?? account?.name ?? fac.name
 
             return (
@@ -364,7 +385,7 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
               >
                 <div className="flex items-start justify-between gap-3 border-b border-ink-100 bg-brand-50/40 p-5">
                   <div className="flex min-w-0 items-center gap-3">
-                    <Avatar name={displayName} size="lg" />
+                    <Avatar name={displayName} src={account?.avatarUrl} size="lg" />
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <h3 className="font-bold text-ink-900 wrap-anywhere">{displayName}</h3>
@@ -377,7 +398,13 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
                       <p className="mt-0.5 text-xs text-ink-600">{[profile?.title ?? account?.position, fac.department].filter(Boolean).join(' · ')}</p>
                     </div>
                   </div>
-                  {isMyProfile && <Button size="sm" variant="secondary" onClick={onEditProfile}>Edit profile</Button>}
+                  {isMyProfile ? (
+                    <Button size="sm" variant="secondary" onClick={onEditProfile}>Edit profile</Button>
+                  ) : (
+                    <Button size="sm" variant="secondary" icon={Eye} onClick={() => setViewingFaculty(fac)}>
+                      View profile
+                    </Button>
+                  )}
                 </div>
 
                 {isFacultyUser && <div className="space-y-2 border-b border-ink-100 p-5 text-sm text-ink-700 empty:hidden">
@@ -560,6 +587,237 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
           The uploaded syllabus document will be removed from this course entry. You can upload a new or updated syllabus file at any time.
         </p>
       </Dialog>
+
+      {/* Read-only View Profile Dialog (mirrors Edit Profile fields) */}
+      {(() => {
+        if (!viewingFaculty) return null
+        const owner = viewingFaculty.userId
+          ? db.users.find((member) => member.id === viewingFaculty.userId)
+          : undefined
+        const stored = viewingFaculty.userId ? directoryProfiles.get(viewingFaculty.userId) : undefined
+        const fields = (viewingFaculty.userId ? profiles?.get(viewingFaculty.userId) : undefined) ?? stored
+        const fullName = fields?.name ?? owner?.name ?? viewingFaculty.name
+        const profTitle = fields?.title ?? owner?.position ?? ''
+        const contactEmail = fields?.email ?? owner?.email ?? ''
+        const specialties = fields?.specialties ?? ''
+        const biography = fields?.biography ?? ''
+        const education = fields?.education ?? []
+        const accomplishments = fields?.accomplishments ?? []
+        const credentials = stored?.credentials ?? []
+        const canOpenCredential = !!(owner && canReadFacultyProfile(user, owner))
+
+        return (
+          <Dialog
+            open
+            onClose={() => setViewingFaculty(null)}
+            size="lg"
+            title={fullName}
+            description={[profTitle, viewingFaculty.department].filter(Boolean).join(' · ') || 'Faculty Profile'}
+            footer={
+              <Button variant="secondary" onClick={() => setViewingFaculty(null)}>
+                Close
+              </Button>
+            }
+          >
+            <div className="space-y-5">
+              {/* Personal and professional details */}
+              <div className="rounded-xl border border-ink-100 bg-ink-50/60 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Avatar name={fullName} src={owner?.avatarUrl} size="lg" />
+                    <h3 className="text-sm font-bold text-ink-900">Personal and professional details</h3>
+                  </div>
+                  <Badge tone="neutral" dot={false}>Read-only</Badge>
+                </div>
+                <dl className="grid gap-3 text-sm sm:grid-cols-2">
+                  <div>
+                    <dt className="text-xs font-semibold text-ink-500">Full name</dt>
+                    <dd className="mt-0.5 font-medium text-ink-900 wrap-anywhere">{fullName}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs font-semibold text-ink-500">Professional title</dt>
+                    <dd className="mt-0.5 text-ink-800 wrap-anywhere">{profTitle || 'Not specified'}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs font-semibold text-ink-500">Profile contact email</dt>
+                    <dd className="mt-0.5 text-ink-800 wrap-anywhere">{contactEmail || 'Not provided'}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs font-semibold text-ink-500">Department</dt>
+                    <dd className="mt-0.5 text-ink-800 wrap-anywhere">{viewingFaculty.department || 'Not specified'}</dd>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <dt className="text-xs font-semibold text-ink-500">Areas of expertise</dt>
+                    <dd className="mt-0.5 text-ink-800 wrap-anywhere">{specialties || 'Not specified'}</dd>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <dt className="text-xs font-semibold text-ink-500">Professional biography</dt>
+                    <dd className="mt-0.5 whitespace-pre-wrap text-ink-800 wrap-anywhere">
+                      {biography || 'No biography provided yet.'}
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+
+              {/* Educational background & Accomplishments */}
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="rounded-xl border border-ink-100 p-4 space-y-2.5">
+                  <h3 className="flex items-center gap-2 text-sm font-bold text-ink-900">
+                    <BookOpen className="size-4 text-brand-600" aria-hidden />
+                    Educational background
+                  </h3>
+                  {education.length === 0 ? (
+                    <p className="text-xs text-ink-500">No education entries added.</p>
+                  ) : (
+                    <ul className="space-y-2 text-sm">
+                      {education.map((entry) => (
+                        <li key={entry.id} className="rounded-lg bg-ink-50/70 p-2.5">
+                          <p className="font-semibold text-ink-900 wrap-anywhere">{entry.title}</p>
+                          {(entry.institution || entry.year) && (
+                            <p className="mt-0.5 text-xs text-ink-600 wrap-anywhere">
+                              {[entry.institution, entry.year].filter(Boolean).join(' · ')}
+                            </p>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="rounded-xl border border-ink-100 p-4 space-y-2.5">
+                  <h3 className="flex items-center gap-2 text-sm font-bold text-ink-900">
+                    <Award className="size-4 text-brand-600" aria-hidden />
+                    Accomplishments
+                  </h3>
+                  {accomplishments.length === 0 ? (
+                    <p className="text-xs text-ink-500">No accomplishments added.</p>
+                  ) : (
+                    <ul className="space-y-2 text-sm">
+                      {accomplishments.map((entry) => (
+                        <li key={entry.id} className="rounded-lg bg-ink-50/70 p-2.5">
+                          <p className="font-semibold text-ink-900 wrap-anywhere">{entry.title}</p>
+                          {(entry.institution || entry.year) && (
+                            <p className="mt-0.5 text-xs text-ink-600 wrap-anywhere">
+                              {[entry.institution, entry.year].filter(Boolean).join(' · ')}
+                            </p>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+
+              {/* Credentials */}
+              <div className="rounded-xl border border-ink-100 p-4 space-y-2.5">
+                <h3 className="flex items-center gap-2 text-sm font-bold text-ink-900">
+                  <FileText className="size-4 text-brand-600" aria-hidden />
+                  Credentials
+                </h3>
+                {credentials.length === 0 ? (
+                  <p className="text-xs text-ink-500">No credentials added.</p>
+                ) : (
+                  <ul className="divide-y divide-ink-100">
+                    {credentials.map((item) => (
+                      <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-ink-900 wrap-anywhere">{item.title}</p>
+                          <p className="text-xs text-ink-500 wrap-anywhere">{item.category} · {item.fileName}</p>
+                        </div>
+                        {canOpenCredential && viewingFaculty.userId && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => setPreviewCredential({ ownerId: viewingFaculty.userId!, credential: item })}
+                          >
+                            View
+                          </Button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              {/* Subjects Handled & Course Syllabi (viewable by others) */}
+              <div className="rounded-xl border border-ink-100 p-4 space-y-2.5">
+                <h3 className="flex items-center gap-2 text-sm font-bold text-ink-900">
+                  <BookOpen className="size-4 text-brand-600" aria-hidden />
+                  Subjects Handled &amp; Course Syllabi
+                </h3>
+                {(() => {
+                  const profileSubjects = fields?.subjects ?? []
+                  const list =
+                    profileSubjects.length > 0
+                      ? profileSubjects.map((s) => ({
+                          code: s.code,
+                          title: s.title,
+                          term: [s.semester, s.academicYear].filter(Boolean).join(' · '),
+                          syllabusFile: s.syllabusFile,
+                        }))
+                      : viewingFaculty.subjects.map((s) => ({
+                          code: s.code,
+                          title: s.title,
+                          term: [s.semester, s.academicYear].filter(Boolean).join(' · '),
+                          syllabusFile: s.syllabusFile,
+                        }))
+                  if (list.length === 0) {
+                    return <p className="text-xs text-ink-500">No subjects assigned yet.</p>
+                  }
+                  return (
+                    <ul className="divide-y divide-ink-100">
+                      {list.map((subj) => (
+                        <li key={`${subj.code}-${subj.title}`} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded bg-brand-50 px-2 py-0.5 text-xs font-bold text-brand-700 ring-1 ring-inset ring-brand-200">
+                                {subj.code}
+                              </span>
+                              <span className="text-sm font-semibold text-ink-900 wrap-anywhere">{subj.title}</span>
+                            </div>
+                            {subj.term && <p className="mt-0.5 text-xs text-ink-500">{subj.term}</p>}
+                            {!isStudent && subj.syllabusFile && (
+                              <p className="mt-1 flex items-center gap-1.5 text-xs text-ink-600 wrap-anywhere">
+                                <FileText className="size-3.5 shrink-0 text-ink-400" aria-hidden />
+                                <span>{subj.syllabusFile}</span>
+                              </p>
+                            )}
+                          </div>
+                          {!isStudent && subj.syllabusFile && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              icon={Eye}
+                              onClick={() =>
+                                setPreviewSyllabus({
+                                  faculty: viewingFaculty,
+                                  subject: { code: subj.code, title: subj.title, syllabusFile: subj.syllabusFile },
+                                })
+                              }
+                            >
+                              Preview Syllabus
+                            </Button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )
+                })()}
+              </div>
+            </div>
+          </Dialog>
+        )
+      })()}
+
+      {previewCredential && (
+        <CredentialPreview
+          key={previewCredential.credential.id}
+          user={user}
+          ownerId={previewCredential.ownerId}
+          credential={previewCredential.credential}
+          onClose={() => setPreviewCredential(null)}
+        />
+      )}
     </div>
   )
 }

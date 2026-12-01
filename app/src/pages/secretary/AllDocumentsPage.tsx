@@ -1,9 +1,11 @@
 import { downloadStoredFile, uploadDocumentTypeFile } from '../../lib/storedFiles'
 import {
   AlertTriangle,
+  Archive,
   ArrowLeft,
   ArrowRight,
   Building2,
+  CheckSquare,
   Download,
   Edit3,
   FilePlus2,
@@ -16,9 +18,11 @@ import {
   Info,
   MapPin,
   School,
+  Square,
   Trash2,
   UploadCloud,
   Users,
+  X,
 } from 'lucide-react'
 import { useEffect, useState, useRef, type ChangeEvent, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
@@ -30,7 +34,6 @@ import {
   FilterBar,
   StatusBadge,
   WaitingTime,
-  exportDocumentsCsv,
   useDocumentFilters,
   type Filters,
 } from '../../components/documents'
@@ -39,10 +42,13 @@ import { useToast } from '../../components/Toast'
 import { Badge, Button, Card, EmptyState, PageHeader, Segmented, Tooltip, cn } from '../../components/ui'
 import {
   OFFICE_LABEL,
+  SHORT_OFFICE_LABEL,
   controlNumber,
+  currentFiscalYear,
   docAcademicYear,
   revisionLabel,
 } from '../../content/language'
+import { isCustomDocumentType } from '../../data/customDocumentTypes'
 import { availableInUnit } from '../../data/documentTypeUnit'
 import { MAX_FILE_MB } from '../../data/engine'
 import { isDelayed, userById, visibleDocuments } from '../../data/selectors'
@@ -80,6 +86,7 @@ export function AllDocumentsPage() {
   // Secondary view: Folders vs Table
   const [viewMode, setViewMode] = useState<'folders' | 'table'>('folders')
   const [selectedFolderTypeId, setSelectedFolderTypeId] = useState<string | null>(null)
+  const [folderDetailTab, setFolderDetailTab] = useState<'submissions' | 'setup'>('submissions')
 
   // FilterBar state for Table View
   const { filters, setFilters, result, active, clear } = useDocumentFilters(db, unitDocs, 'oldest')
@@ -133,6 +140,103 @@ export function AllDocumentsPage() {
   // Delete folder state
   const [deletingFolder, setDeletingFolder] = useState<DocumentFolder | null>(null)
   const [deleteFolderBusy, setDeleteFolderBusy] = useState(false)
+
+  // Multi-select folder management state (Archive or Remove selected folders)
+  const [isFolderSelectMode, setIsFolderSelectMode] = useState(false)
+  const [selectedFolderIds, setSelectedFolderIds] = useState<string[]>([])
+  const [confirmFolderAction, setConfirmFolderAction] = useState<'archive' | 'remove' | null>(null)
+  const [archiveFiscalYearMode, setArchiveFiscalYearMode] = useState<'auto' | 'current'>('auto')
+  const [folderActionBusy, setFolderActionBusy] = useState(false)
+
+  const currentFY = currentFiscalYear()
+  const selectedFolderSet = new Set(selectedFolderIds)
+  const activeDocsInSelectedFolders = db.documents.filter((doc) => {
+    if (doc.archived || selectedFolderSet.size === 0) return false
+    if (folderSubTab === 'categories') {
+      return selectedFolderSet.has(doc.typeId) && (doc.origin ?? 'CESS') === unitTab
+    }
+    return !!doc.folderId && selectedFolderSet.has(doc.folderId)
+  })
+  const mismatchedYearDocs = activeDocsInSelectedFolders.filter((doc) => docAcademicYear(doc) !== currentFY)
+  const detectedArchiveYears = Array.from(new Set(activeDocsInSelectedFolders.map((doc) => docAcademicYear(doc))))
+    .sort()
+    .reverse()
+
+  const activeFolderIds =
+    folderSubTab === 'categories'
+      ? displayedTypes.filter((t) => !isCustomDocumentType(t.id)).map((t) => t.id)
+      : customFolders.map((f) => f.id)
+
+  const allVisibleFoldersSelected =
+    activeFolderIds.length > 0 && activeFolderIds.every((id) => selectedFolderIds.includes(id))
+
+  const toggleFolderSelection = (id: string) => {
+    setSelectedFolderIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    )
+  }
+
+  const toggleSelectAllFolders = () => {
+    if (allVisibleFoldersSelected) {
+      setSelectedFolderIds([])
+    } else {
+      setSelectedFolderIds(activeFolderIds)
+    }
+  }
+
+  const handleConfirmFolderAction = async () => {
+    if (!confirmFolderAction || selectedFolderIds.length === 0) return
+    setFolderActionBusy(true)
+    try {
+      if (confirmFolderAction === 'archive') {
+        const { count, fiscalYears } = api.archiveFolderDocuments(
+          user,
+          folderSubTab === 'categories'
+            ? { typeIds: selectedFolderIds, origin: unitTab, fiscalYearMode: archiveFiscalYearMode }
+            : { folderIds: selectedFolderIds, fiscalYearMode: archiveFiscalYearMode },
+        )
+        const fyLabel = fiscalYears.length > 0 ? fiscalYears.map((y) => `AY ${y}`).join(', ') : `AY ${currentFY}`
+        toast.success(
+          'Folders Archived',
+          count > 0
+            ? `Archived ${count} active record(s) from ${selectedFolderIds.length} selected folder(s) under ${fyLabel}.`
+            : `No active records were found in the ${selectedFolderIds.length} selected folder(s).`,
+        )
+      } else {
+        if (folderSubTab === 'categories') {
+          const protectedCount = selectedFolderIds.filter((id) => isCustomDocumentType(id)).length
+          const removed = await api.removeDocumentTypeFolders(user, selectedFolderIds)
+          if (removed > 0) {
+            toast.success(
+              'Folders Removed',
+              `Removed ${removed} folder(s)${protectedCount > 0 ? ' (the system "Others" folder was kept)' : ''}.`,
+            )
+          } else {
+            toast.info('Protected Folder', 'The system "Others" folder cannot be removed.')
+          }
+        } else {
+          let removed = 0
+          for (const id of selectedFolderIds) {
+            const folder = customFolders.find((f) => f.id === id)
+            if (folder && !folder.isSystem) {
+              await api.deleteDocumentFolder(user, id)
+              removed++
+            }
+          }
+          toast.success('Folders Removed', `Removed ${removed} custom repository folder(s).`)
+        }
+      }
+      setConfirmFolderAction(null)
+      setArchiveFiscalYearMode('auto')
+      setIsFolderSelectMode(false)
+      setSelectedFolderIds([])
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Folder action failed.'
+      toast.error('Action Failed', msg)
+    } finally {
+      setFolderActionBusy(false)
+    }
+  }
 
   // Assign document to folder state
   const [isAssignDocOpen, setIsAssignDocOpen] = useState(false)
@@ -293,25 +397,13 @@ export function AllDocumentsPage() {
         title="All Documents"
         description="Browse document folders and active requests by unit."
         actions={
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="secondary"
-              icon={Download}
-              onClick={() => {
-                exportDocumentsCsv(db, unitDocs, `${unitTab}_DocuFlow_Records`)
-                toast.info('Records Exported', `Exported ${unitDocs.length} ${unitTab} record(s) to CSV.`)
-              }}
-            >
-              Export {unitTab} CSV ({unitDocs.length})
-            </Button>
-            <Button
-              variant="primary"
-              onClick={() => setIsCreateDocFolderOpen(true)}
-              icon={FolderPlus}
-            >
-              Create Folder
-            </Button>
-          </div>
+          <Button
+            variant="primary"
+            onClick={() => setIsCreateDocFolderOpen(true)}
+            icon={FolderPlus}
+          >
+            Create Folder
+          </Button>
         }
       />
 
@@ -325,6 +417,8 @@ export function AllDocumentsPage() {
             setFilters({ ...filters, type: '' })
             setSelectedFolderTypeId(null) // reset folder drill-down when switching unit
             setSelectedCustomFolderId(null)
+            setIsFolderSelectMode(false)
+            setSelectedFolderIds([])
           }}
           options={[
             {
@@ -703,7 +797,72 @@ export function AllDocumentsPage() {
                 {selectedFolderType.summary}
               </p>
 
-              <div className="mt-4 space-y-2.5">
+              {/* Clear Division: Documents Inside vs Folder Setup */}
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-brand-100/70 pt-4">
+                <Segmented<'submissions' | 'setup'>
+                  label="Inside Folder View"
+                  value={folderDetailTab}
+                  onChange={setFolderDetailTab}
+                  options={[
+                    {
+                      value: 'submissions',
+                      label: 'Documents Inside',
+                      count: unitDocs.filter((d) => d.typeId === selectedFolderType.id).length,
+                    },
+                    {
+                      value: 'setup',
+                      label: 'Folder Setup (Forms, Template & Routing)',
+                      count: selectedFolderType.requirements.filter((r) => r.required).length,
+                    },
+                  ]}
+                />
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <Badge tone={selectedFolderType.audience === 'student' ? 'brand' : 'warning'} dot={false}>
+                    {selectedFolderType.audience === 'student' ? 'Students Only' : 'Faculty Only'}
+                  </Badge>
+                  <Badge tone="neutral" dot={false}>
+                    {isCustomDocumentType(selectedFolderType.id) ? 'Built-in Fallback' : 'Database Folder'}
+                  </Badge>
+                </div>
+              </div>
+            </div>
+          </Card>
+
+          {folderDetailTab === 'setup' ? (
+            <Card className="p-5 sm:p-6 space-y-6">
+              {/* Document Routing Sequence */}
+              {(() => {
+                const routeSteps =
+                  (unitTab === 'IDS' ? selectedFolderType.idsRoute : selectedFolderType.cessRoute) ??
+                  (unitTab === 'IDS' ? ['chairperson', 'ids_principal', 'dean'] : ['chairperson', 'dean'])
+                return (
+                  <div className="space-y-2">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-ink-600">
+                      Configured Document Routing Sequence
+                    </h3>
+                    <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-ink-200/80 bg-ink-50/70 p-3 text-xs font-semibold">
+                      <span className="rounded-md bg-white px-2 py-1 text-ink-800 ring-1 ring-ink-200">
+                        Secretary Check
+                      </span>
+                      {routeSteps.map((office, idx) => (
+                        <span key={`${office}-${idx}`} className="inline-flex items-center gap-1.5">
+                          <ArrowRight className="size-3.5 text-ink-400" aria-hidden />
+                          <span className="rounded-md bg-brand-100/90 px-2 py-1 text-brand-950 ring-1 ring-brand-200">
+                            {OFFICE_LABEL[office]}
+                          </span>
+                        </span>
+                      ))}
+                      <ArrowRight className="size-3.5 text-ink-400" aria-hidden />
+                      <span className="rounded-md bg-emerald-100/80 px-2 py-1 text-emerald-900 ring-1 ring-emerald-200">
+                        Release
+                      </span>
+                    </div>
+                  </div>
+                )
+              })()}
+
+              {/* Required Forms */}
+              <div className="space-y-2.5">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-ink-600">Required Forms</h3>
                 {selectedFolderType.requirements.filter((item) => item.required).length > 0 ? (
                   <div className="grid gap-2.5 sm:grid-cols-2">
@@ -758,7 +917,8 @@ export function AllDocumentsPage() {
                 )}
               </div>
 
-              <div className="mt-5 flex flex-wrap items-center gap-2.5 border-t border-brand-100/60 pt-4">
+              {/* Official Template Actions */}
+              <div className="flex flex-wrap items-center gap-2.5 border-t border-ink-100 pt-4">
                 {selectedFolderType.templateUrl ? (
                   <Button
                     variant="secondary"
@@ -800,32 +960,31 @@ export function AllDocumentsPage() {
                   onChange={(e) => handleUploadTemplate(e, selectedFolderType)}
                 />
               </div>
-            </div>
-          </Card>
-
-          {/* Submissions inside this Folder */}
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <Tooltip content="List of active submissions filed under this specific document category and academic unit" placement="top">
-                  <h3 className="inline-block cursor-help text-base font-bold text-ink-900 transition-colors hover:text-brand-700">
-                    {unitTab} Submissions in this Folder
-                  </h3>
-                </Tooltip>
-                <p className="text-xs text-ink-500">
-                  All active requests under {selectedFolderType.name} from {unitTab}
-                </p>
+            </Card>
+          ) : (
+            /* Submissions inside this Folder */
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <Tooltip content="List of active submissions filed under this specific document category and academic unit" placement="top">
+                    <h3 className="inline-block cursor-help text-base font-bold text-ink-900 transition-colors hover:text-brand-700">
+                      {unitTab} Submissions Inside This Folder
+                    </h3>
+                  </Tooltip>
+                  <p className="text-xs text-ink-500">
+                    Active requests filed under {selectedFolderType.name} ({unitTab})
+                  </p>
+                </div>
+                <span className="rounded-full bg-ink-100 px-3 py-1 text-xs font-semibold text-ink-700">
+                  {unitDocs.filter((d) => d.typeId === selectedFolderType.id).length} record(s)
+                </span>
               </div>
-              <span className="rounded-full bg-ink-100 px-3 py-1 text-xs font-semibold text-ink-700">
-                {unitDocs.filter((d) => d.typeId === selectedFolderType.id).length} record(s)
-              </span>
-            </div>
 
-            {(() => {
-              const typeDocs = unitDocs.filter((d) => d.typeId === selectedFolderType.id)
-              if (typeDocs.length === 0) {
-                return (
-                  <Card className="p-8">
+              {(() => {
+                const typeDocs = unitDocs.filter((d) => d.typeId === selectedFolderType.id)
+                if (typeDocs.length === 0) {
+                  return (
+                    <Card className="p-8">
                     <EmptyState
                       icon={FolderOpen}
                       title={`No active ${selectedFolderType.name} records for ${unitTab}`}
@@ -915,6 +1074,7 @@ export function AllDocumentsPage() {
               )
             })()}
           </div>
+          )}
         </div>
       ) : (
         /* ------------------------------------------------------------------ */
@@ -995,13 +1155,65 @@ export function AllDocumentsPage() {
                 {user.role !== 'student' && (
                   <Button
                     size="sm"
-                    icon={FolderPlus}
-                    onClick={() => setIsCreateDocFolderOpen(true)}
+                    variant={isFolderSelectMode ? 'secondary' : 'primary'}
+                    icon={isFolderSelectMode ? X : CheckSquare}
+                    onClick={() => {
+                      if (isFolderSelectMode) {
+                        setIsFolderSelectMode(false)
+                        setSelectedFolderIds([])
+                      } else {
+                        setIsFolderSelectMode(true)
+                        setSelectedFolderIds([])
+                      }
+                    }}
                   >
-                    + Create Folder
+                    {isFolderSelectMode ? 'Cancel Selection' : 'Select Folders'}
                   </Button>
                 )}
               </div>
+
+              {isFolderSelectMode && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-200 bg-brand-50/70 px-4 py-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={toggleSelectAllFolders}
+                      className="inline-flex items-center gap-2 rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-brand-800 shadow-2xs ring-1 ring-brand-200 hover:bg-brand-50"
+                    >
+                      {allVisibleFoldersSelected ? (
+                        <CheckSquare className="size-4 text-brand-700" />
+                      ) : (
+                        <Square className="size-4 text-ink-400" />
+                      )}
+                      <span>{allVisibleFoldersSelected ? 'Deselect All' : `Select All (${activeFolderIds.length})`}</span>
+                    </button>
+                    <span className="text-xs font-semibold text-brand-900">
+                      {selectedFolderIds.length} {selectedFolderIds.length === 1 ? 'folder' : 'folders'} selected
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      icon={Archive}
+                      disabled={selectedFolderIds.length === 0}
+                      onClick={() => setConfirmFolderAction('archive')}
+                    >
+                      Archive Selected ({selectedFolderIds.length})
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger-soft"
+                      icon={Trash2}
+                      disabled={selectedFolderIds.length === 0}
+                      onClick={() => setConfirmFolderAction('remove')}
+                    >
+                      Remove Selected ({selectedFolderIds.length})
+                    </Button>
+                  </div>
+                </div>
+              )}
 
               {folderSubTab === 'categories' ? (
                 displayedTypes.length === 0 ? (
@@ -1024,30 +1236,66 @@ export function AllDocumentsPage() {
                     </EmptyState>
                   </Card>
                 ) : (
-                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-2">
-                    {displayedTypes.map((t) => {
+                  (() => {
+                    const dbFolders = displayedTypes.filter((t) => !isCustomDocumentType(t.id))
+                    const fallbackFolders = displayedTypes.filter((t) => isCustomDocumentType(t.id))
+
+                    const renderFolderCard = (t: DocumentType, isFallback: boolean) => {
                       const typeDocs = unitDocs.filter((d) => d.typeId === t.id)
                       const toCheckCount = typeDocs.filter((d) => d.status === 'submitted').length
                       const inReviewCount = typeDocs.filter((d) => d.status === 'with_office').length
                       const readyCount = typeDocs.filter((d) => d.status === 'ready').length
                       const returnedCount = typeDocs.filter((d) => d.status === 'returned').length
                       const rejectedCount = typeDocs.filter((d) => d.status === 'rejected').length
+                      const isSelected = selectedFolderIds.includes(t.id)
+                      const reqCount = t.requirements.filter((r) => r.required).length
+                      const routeSteps =
+                        (unitTab === 'IDS' ? t.idsRoute : t.cessRoute) ??
+                        (unitTab === 'IDS' ? ['chairperson', 'ids_principal', 'dean'] : ['chairperson', 'dean'])
 
                       return (
                         <Card
                           key={t.id}
-                          className="group flex flex-col justify-between overflow-hidden border-ink-200 transition-all duration-200 hover:-translate-y-0.5 hover:border-brand-400 hover:shadow-md"
+                          onClick={isFolderSelectMode && !isFallback ? () => toggleFolderSelection(t.id) : undefined}
+                          className={cn(
+                            'group flex flex-col justify-between overflow-hidden transition-all duration-200',
+                            isFolderSelectMode && !isFallback && 'cursor-pointer',
+                            isSelected
+                              ? 'border-brand-600 bg-brand-50/30 ring-2 ring-brand-600 shadow-md'
+                              : isFallback
+                              ? 'border-dashed border-ink-300 bg-ink-50/30 hover:border-brand-400 hover:bg-white hover:shadow-sm'
+                              : 'border-ink-200 hover:-translate-y-0.5 hover:border-brand-400 hover:shadow-md',
+                          )}
                         >
                           <div className="p-5 sm:p-6">
                             <div className="flex items-start justify-between gap-3">
-                              <div
-                                onClick={() => setSelectedFolderTypeId(t.id)}
-                                className="flex size-12 shrink-0 cursor-pointer items-center justify-center rounded-2xl bg-brand-50 text-brand-700 ring-1 ring-brand-200/60 transition-transform group-hover:scale-105 group-hover:bg-brand-600 group-hover:text-white"
-                              >
-                                <Folder className="size-6" />
+                              <div className="flex items-center gap-3">
+                                {isFolderSelectMode && !isFallback && (
+                                  <span className="shrink-0 text-brand-700">
+                                    {isSelected ? (
+                                      <CheckSquare className="size-5 text-brand-700" />
+                                    ) : (
+                                      <Square className="size-5 text-ink-400" />
+                                    )}
+                                  </span>
+                                )}
+                                <div
+                                  onClick={(e) => {
+                                    if (isFolderSelectMode) return
+                                    e.stopPropagation()
+                                    setFolderDetailTab('submissions')
+                                    setSelectedFolderTypeId(t.id)
+                                  }}
+                                  className="flex size-12 shrink-0 cursor-pointer items-center justify-center rounded-2xl bg-brand-50 text-brand-700 ring-1 ring-brand-200/60 transition-transform group-hover:scale-105 group-hover:bg-brand-600 group-hover:text-white"
+                                >
+                                  <Folder className="size-6" />
+                                </div>
                               </div>
 
                               <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                <Badge tone={t.audience === 'student' ? 'brand' : 'warning'} dot={false}>
+                                  {t.audience === 'student' ? 'Students Only' : 'Faculty Only'}
+                                </Badge>
                                 {toCheckCount > 0 && (
                                   <Badge tone="warning" dot={false}>
                                     {toCheckCount} To Check
@@ -1074,14 +1322,17 @@ export function AllDocumentsPage() {
                                   </Badge>
                                 )}
                                 <span className="rounded-full bg-ink-100 px-2.5 py-0.5 text-xs font-semibold text-ink-700">
-                                  {typeDocs.length === 1 ? '1 record' : `${typeDocs.length} records`}
+                                  {typeDocs.length === 1 ? '1 document' : `${typeDocs.length} documents`}
                                 </span>
                               </div>
                             </div>
 
                             <div className="mt-4">
                               <h3
-                                onClick={() => setSelectedFolderTypeId(t.id)}
+                                onClick={() => {
+                                  setFolderDetailTab('submissions')
+                                  setSelectedFolderTypeId(t.id)
+                                }}
                                 className="cursor-pointer text-base font-bold text-ink-950 transition-colors group-hover:text-brand-800"
                               >
                                 {t.name}
@@ -1090,23 +1341,102 @@ export function AllDocumentsPage() {
                                 {t.summary}
                               </p>
                             </div>
+
+                            {/* Inside-folder contents preview */}
+                            {!isFallback && (
+                              <div className="mt-3.5 flex flex-wrap items-center gap-1.5 border-t border-ink-100 pt-3 text-[11px] text-ink-600">
+                                <span className="rounded bg-ink-100/80 px-2 py-0.5 font-semibold text-ink-700">
+                                  {reqCount} {reqCount === 1 ? 'required form' : 'required forms'}
+                                </span>
+                                <span className="rounded bg-ink-100/80 px-2 py-0.5 font-semibold text-ink-700">
+                                  {t.templateUrl ? 'Template attached' : 'Blank template'}
+                                </span>
+                                <span className="rounded bg-brand-50 px-2 py-0.5 font-semibold text-brand-800">
+                                  Route: {routeSteps.map((o) => SHORT_OFFICE_LABEL[o]).join(' → ')}
+                                </span>
+                              </div>
+                            )}
                           </div>
 
                           {/* Folder Card Actions */}
-                          <div className="flex items-center justify-between border-t border-ink-100 bg-ink-50/50 px-5 py-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ink-100 bg-ink-50/50 px-5 py-3">
                             <button
                               type="button"
-                              onClick={() => setSelectedFolderTypeId(t.id)}
+                              onClick={() => {
+                                setFolderDetailTab('submissions')
+                                setSelectedFolderTypeId(t.id)
+                              }}
                               className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:text-brand-900"
                             >
-                              Open Folder <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
+                              View Documents ({typeDocs.length}) <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
                             </button>
-
+                            {!isFallback && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFolderDetailTab('setup')
+                                  setSelectedFolderTypeId(t.id)
+                                }}
+                                className="text-xs font-semibold text-ink-600 hover:text-brand-800 hover:underline"
+                              >
+                                Forms &amp; Routing
+                              </button>
+                            )}
                           </div>
                         </Card>
                       )
-                    })}
-                  </div>
+                    }
+
+                    return (
+                      <div className="space-y-6">
+                        {/* Section 1: Database Document Type Folders */}
+                        <div className="space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <h3 className="text-sm font-bold text-ink-900">
+                                {unitTab} Document Type Folders ({dbFolders.length})
+                              </h3>
+                              <p className="text-xs text-ink-500">
+                                Synced with database (<code className="font-mono text-[11px]">document_type</code>) — each folder holds its own checklist, template, routing sequence, and submitted documents.
+                              </p>
+                            </div>
+                          </div>
+
+                          {dbFolders.length === 0 ? (
+                            <Card className="p-6 text-center">
+                              <p className="text-sm font-semibold text-ink-700">
+                                No database folders yet for {folderAudienceTab === 'student' ? 'Students' : folderAudienceTab === 'faculty' ? 'Faculty' : 'this unit'} in {unitTab}.
+                              </p>
+                              <p className="mt-1 text-xs text-ink-500">
+                                Click <strong>Create Folder</strong> above to add a new document type folder.
+                              </p>
+                            </Card>
+                          ) : (
+                            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-2">
+                              {dbFolders.map((t) => renderFolderCard(t, false))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Section 2: Built-in System "Others" Fallback */}
+                        {fallbackFolders.length > 0 && (
+                          <div className="space-y-3 border-t border-ink-200/80 pt-5">
+                            <div>
+                              <h3 className="text-xs font-bold uppercase tracking-wider text-ink-500">
+                                Built-in System Fallback ({fallbackFolders.length})
+                              </h3>
+                              <p className="text-xs text-ink-500">
+                                Always available for unlisted custom requests (not stored as a deletable row in <code className="font-mono text-[11px]">document_type</code>).
+                              </p>
+                            </div>
+                            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-2">
+                              {fallbackFolders.map((t) => renderFolderCard(t, true))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })()
                 )
               ) : (
                 /* CUSTOM FOLDERS GRID (PB-58) */
@@ -1141,18 +1471,41 @@ export function AllDocumentsPage() {
                       {customFolders.map((f) => {
                         const folderDocs = unitDocs.filter((d) => d.folderId === f.id)
                         const catInfo = FOLDER_CATEGORY_LABELS[f.category] || { label: f.category, tone: 'brand' as const }
+                        const isSelected = selectedFolderIds.includes(f.id)
                         return (
                           <Card
                             key={f.id}
-                            className="group flex flex-col justify-between overflow-hidden border-ink-200 transition-all duration-200 hover:-translate-y-0.5 hover:border-brand-400 hover:shadow-md"
+                            onClick={isFolderSelectMode ? () => toggleFolderSelection(f.id) : undefined}
+                            className={cn(
+                              'group flex flex-col justify-between overflow-hidden transition-all duration-200',
+                              isFolderSelectMode && 'cursor-pointer',
+                              isSelected
+                                ? 'border-brand-600 bg-brand-50/30 ring-2 ring-brand-600 shadow-md'
+                                : 'border-ink-200 hover:-translate-y-0.5 hover:border-brand-400 hover:shadow-md',
+                            )}
                           >
                             <div className="p-5 sm:p-6">
                               <div className="flex items-start justify-between gap-3">
-                                <div
-                                  onClick={() => setSelectedCustomFolderId(f.id)}
-                                  className="flex size-12 shrink-0 cursor-pointer items-center justify-center rounded-2xl bg-brand-50 text-brand-700 ring-1 ring-brand-200/60 transition-transform group-hover:scale-105 group-hover:bg-brand-600 group-hover:text-white"
-                                >
-                                  <FolderOpen className="size-6" />
+                                <div className="flex items-center gap-3">
+                                  {isFolderSelectMode && (
+                                    <span className="shrink-0 text-brand-700">
+                                      {isSelected ? (
+                                        <CheckSquare className="size-5 text-brand-700" />
+                                      ) : (
+                                        <Square className="size-5 text-ink-400" />
+                                      )}
+                                    </span>
+                                  )}
+                                  <div
+                                    onClick={(e) => {
+                                      if (isFolderSelectMode) return
+                                      e.stopPropagation()
+                                      setSelectedCustomFolderId(f.id)
+                                    }}
+                                    className="flex size-12 shrink-0 cursor-pointer items-center justify-center rounded-2xl bg-brand-50 text-brand-700 ring-1 ring-brand-200/60 transition-transform group-hover:scale-105 group-hover:bg-brand-600 group-hover:text-white"
+                                  >
+                                    <FolderOpen className="size-6" />
+                                  </div>
                                 </div>
 
                                 <div className="flex flex-wrap items-center justify-end gap-1.5">
@@ -1481,6 +1834,7 @@ export function AllDocumentsPage() {
 
       {isCreateDocFolderOpen && <CreateDocumentFolderDialog
         defaultUnit={unitTab}
+        defaultAudience={folderAudienceTab === 'student' || folderAudienceTab === 'faculty' ? folderAudienceTab : undefined}
         onClose={() => setIsCreateDocFolderOpen(false)}
         onCreated={(type, unit) => {
           setUnitTab(unit)
@@ -1540,6 +1894,110 @@ export function AllDocumentsPage() {
             </Select>
           </Field>
         </form>
+      </Dialog>
+
+      {/* Confirm Archive or Remove Selected Folders Dialog */}
+      <Dialog
+        open={!!confirmFolderAction}
+        onClose={() => {
+          if (!folderActionBusy) {
+            setConfirmFolderAction(null)
+            setArchiveFiscalYearMode('auto')
+          }
+        }}
+        size="sm"
+        title={
+          confirmFolderAction === 'archive'
+            ? 'Archive Selected Folders?'
+            : 'Remove Selected Folders?'
+        }
+        description={
+          confirmFolderAction === 'archive'
+            ? `Move all active documents in the ${selectedFolderIds.length} selected folder(s) into the College Document Archive?`
+            : `Permanently remove the ${selectedFolderIds.length} selected folder(s) from the active folders list?`
+        }
+        busy={folderActionBusy}
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setConfirmFolderAction(null)
+                setArchiveFiscalYearMode('auto')
+              }}
+              disabled={folderActionBusy}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant={confirmFolderAction === 'remove' ? 'danger' : 'primary'}
+              onClick={handleConfirmFolderAction}
+              loading={folderActionBusy}
+              icon={confirmFolderAction === 'archive' ? Archive : Trash2}
+            >
+              {confirmFolderAction === 'archive' ? 'Archive Selected' : 'Remove Selected'}
+            </Button>
+          </>
+        }
+      >
+        {confirmFolderAction === 'archive' ? (
+          <div className="space-y-3">
+            <p className="text-xs leading-relaxed text-ink-600">
+              All active documents inside the selected folder(s) will be marked as archived and filed into the College Document Archive under their proper fiscal year.
+            </p>
+            {activeDocsInSelectedFolders.length === 0 ? (
+              <div className="rounded-xl bg-ink-50 p-3 text-xs text-ink-600 ring-1 ring-inset ring-ink-200">
+                No active documents found in the selected folder(s). Current fiscal year: <strong className="text-ink-900">AY {currentFY}</strong>.
+              </div>
+            ) : mismatchedYearDocs.length === 0 ? (
+              <div className="rounded-xl bg-brand-50/70 p-3 text-xs text-brand-900 ring-1 ring-inset ring-brand-200">
+                All <strong>{activeDocsInSelectedFolders.length}</strong> active document(s) match the current date&apos;s fiscal year (<strong>AY {currentFY}</strong>) and will be archived under <strong>AY {currentFY}</strong>.
+              </div>
+            ) : (
+              <div className="space-y-2.5 rounded-xl bg-amber-50/80 p-3 text-xs text-amber-950 ring-1 ring-inset ring-amber-200">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden />
+                  <div>
+                    <p className="font-semibold">
+                      {mismatchedYearDocs.length} of {activeDocsInSelectedFolders.length} document(s) do not match the current fiscal year (AY {currentFY})
+                    </p>
+                    <p className="mt-0.5 text-amber-800">
+                      Detected fiscal year(s): {detectedArchiveYears.map((y) => `AY ${y}`).join(', ')}.
+                    </p>
+                  </div>
+                </div>
+                <div className="space-y-1.5 pt-1">
+                  <label className="flex cursor-pointer items-center gap-2 rounded-lg bg-white/80 px-2.5 py-2 ring-1 ring-amber-200/80">
+                    <input
+                      type="radio"
+                      name="archive-fy-mode"
+                      checked={archiveFiscalYearMode === 'auto'}
+                      onChange={() => setArchiveFiscalYearMode('auto')}
+                      className="accent-brand-700"
+                    />
+                    <span>
+                      Archive under each document&apos;s proper fiscal year ({detectedArchiveYears.map((y) => `AY ${y}`).join(', ')})
+                    </span>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 rounded-lg bg-white/80 px-2.5 py-2 ring-1 ring-amber-200/80">
+                    <input
+                      type="radio"
+                      name="archive-fy-mode"
+                      checked={archiveFiscalYearMode === 'current'}
+                      onChange={() => setArchiveFiscalYearMode('current')}
+                      className="accent-brand-700"
+                    />
+                    <span>File all under current fiscal year (AY {currentFY})</span>
+                  </label>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <p className="text-xs leading-relaxed text-ink-600">
+            Selected folders will be removed from the repository. System-protected folders (such as &quot;Others&quot;) will remain intact.
+          </p>
+        )}
       </Dialog>
     </div>
   )

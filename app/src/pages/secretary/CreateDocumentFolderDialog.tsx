@@ -1,9 +1,13 @@
 import {
   AlertCircle,
+  ArrowDown,
+  ArrowRight,
+  ArrowUp,
   Building2,
   Check,
   FileText,
   FolderPlus,
+  GitBranch,
   GraduationCap,
   MapPin,
   Paperclip,
@@ -21,10 +25,16 @@ import { Dialog } from '../../components/Dialog'
 import { Field, Input } from '../../components/form'
 import { useToast } from '../../components/Toast'
 import { Badge, Button, cn } from '../../components/ui'
+import { OFFICE_LABEL, SHORT_OFFICE_LABEL } from '../../content/language'
 import { MAX_FILE_MB } from '../../data/engine'
 import { api } from '../../data/store'
-import type { DocumentType, Origin } from '../../data/types'
+import type { DocumentType, OfficeId, Origin } from '../../data/types'
 import { uploadDocumentTypeFile } from '../../lib/storedFiles'
+
+const ROUTABLE_OFFICES: OfficeId[] = ['dean', 'chairperson', 'ids_principal', 'ovcaa', 'vcaf', 'ovcsas', 'chancellor']
+const FULL_UNIVERSITY_ROUTE: OfficeId[] = ['dean', 'chairperson', 'vcaf', 'ovcsas', 'chancellor']
+const STANDARD_CESS_ROUTE: OfficeId[] = ['chairperson', 'dean']
+const STANDARD_IDS_ROUTE: OfficeId[] = ['chairperson', 'ids_principal', 'dean']
 
 interface RequiredFormDraft {
   id: string
@@ -53,10 +63,12 @@ export function CreateDocumentFolderDialog({
   onClose,
   onCreated,
   defaultUnit,
+  defaultAudience,
 }: {
   onClose: () => void
   onCreated: (type: DocumentType, unit: Origin) => void
   defaultUnit?: Origin
+  defaultAudience?: DocumentType['audience']
 }) {
   const user = useUser()
   const toast = useToast()
@@ -66,10 +78,12 @@ export function CreateDocumentFolderDialog({
   // 2. Document Unit (CESS / IDS)
   const [unit, setUnit] = useState<Origin | undefined>(defaultUnit)
   // 3. Document Audience (Student / Faculty)
-  const [audience, setAudience] = useState<DocumentType['audience'] | undefined>(undefined)
-  // 4. Document Template (.doc / .docx)
+  const [audience, setAudience] = useState<DocumentType['audience'] | undefined>(defaultAudience)
+  // 4. Document Routing Sequence (default: COLLEGE DEAN → DEPARTMENT CHAIRPERSON → OVCAF → OVCSAS → OC)
+  const [routingSteps, setRoutingSteps] = useState<OfficeId[]>(() => [...FULL_UNIVERSITY_ROUTE])
+  // 5. Document Template (.doc / .docx)
   const [templateFile, setTemplateFile] = useState<File | undefined>(undefined)
-  // 5. Dynamic Required Forms
+  // 6. Dynamic Required Forms
   const [forms, setForms] = useState<RequiredFormDraft[]>(() => [createBlankForm()])
 
   const [busy, setBusy] = useState(false)
@@ -163,6 +177,9 @@ export function CreateDocumentFolderDialog({
     if (!audience) {
       nextErrors.audience = 'Please select the Document Audience (Student or Faculty).'
     }
+    if (routingSteps.length === 0) {
+      nextErrors.routing = 'Please select at least one office in the document routing sequence.'
+    }
 
     if (templateFile) {
       if (!TEMPLATE_EXT_RE.test(templateFile.name)) {
@@ -233,8 +250,8 @@ export function CreateDocumentFolderDialog({
         requirements,
         processingDays: [3, 5],
         higherApproval: [],
-        cessRoute: unit === 'CESS' ? ['chairperson', 'dean'] : [],
-        idsRoute: unit === 'IDS' ? ['chairperson', 'ids_principal', 'dean'] : [],
+        cessRoute: unit === 'CESS' ? [...routingSteps] : [],
+        idsRoute: unit === 'IDS' ? [...routingSteps] : [],
         templateName: uploadedTemplate?.fileName,
         templateUrl: uploadedTemplate?.fileUrl,
       })
@@ -446,14 +463,14 @@ export function CreateDocumentFolderDialog({
                 [
                   {
                     value: 'student' as const,
-                    title: 'Student',
-                    subtitle: 'Visible and accessible to enrolled students',
+                    title: 'Student Folder',
+                    subtitle: 'Only students can view and select this document type',
                     icon: GraduationCap,
                   },
                   {
                     value: 'faculty' as const,
-                    title: 'Faculty',
-                    subtitle: 'Visible and accessible to faculty members',
+                    title: 'Faculty Folder',
+                    subtitle: 'Only faculty members can view and select this document type',
                     icon: Users,
                   },
                 ]
@@ -526,7 +543,209 @@ export function CreateDocumentFolderDialog({
           </section>
 
           {/* ================================================================= */}
-          {/* 4. DOCUMENT TEMPLATE ATTACHMENT (.doc / .docx, Optional)          */}
+          {/* 4. DOCUMENT ROUTING PROCESS                                       */}
+          {/* ================================================================= */}
+          <section className="rounded-xl border border-ink-200/80 bg-white p-4 shadow-2xs sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3 className="flex items-center gap-1.5 text-sm font-bold text-ink-950">
+                  <GitBranch className="size-4 text-brand-700" aria-hidden />
+                  Document Routing Process
+                </h3>
+                <p className="mt-0.5 text-xs text-ink-500">
+                  Configure the exact offices and order to which requests in this folder will be forwarded.
+                </p>
+              </div>
+              <span
+                className={cn(
+                  'shrink-0 text-xs font-semibold',
+                  errors.routing ? 'font-bold text-danger-600' : 'text-brand-700',
+                )}
+              >
+                Required
+              </span>
+            </div>
+
+            {/* Quick Route Presets */}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-ink-500">Presets:</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setRoutingSteps([...FULL_UNIVERSITY_ROUTE])
+                  clearError('routing')
+                }}
+                className={cn(
+                  'rounded-lg px-2.5 py-1 text-xs font-semibold ring-1 transition-colors',
+                  routingSteps.join(',') === FULL_UNIVERSITY_ROUTE.join(',')
+                    ? 'bg-brand-700 text-white ring-brand-700'
+                    : 'bg-brand-50/70 text-brand-800 ring-brand-200 hover:bg-brand-100',
+                )}
+              >
+                College Dean → Chair → OVCAF → OVCSAS → OC
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRoutingSteps([...STANDARD_CESS_ROUTE])
+                  clearError('routing')
+                }}
+                className={cn(
+                  'rounded-lg px-2.5 py-1 text-xs font-semibold ring-1 transition-colors',
+                  routingSteps.join(',') === STANDARD_CESS_ROUTE.join(',')
+                    ? 'bg-brand-700 text-white ring-brand-700'
+                    : 'bg-ink-50 text-ink-700 ring-ink-200 hover:bg-ink-100',
+                )}
+              >
+                Chair → Dean (CESS)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRoutingSteps([...STANDARD_IDS_ROUTE])
+                  clearError('routing')
+                }}
+                className={cn(
+                  'rounded-lg px-2.5 py-1 text-xs font-semibold ring-1 transition-colors',
+                  routingSteps.join(',') === STANDARD_IDS_ROUTE.join(',')
+                    ? 'bg-brand-700 text-white ring-brand-700'
+                    : 'bg-ink-50 text-ink-700 ring-ink-200 hover:bg-ink-100',
+                )}
+              >
+                Chair → IDS Principal → Dean
+              </button>
+            </div>
+
+            {/* Add Office Buttons */}
+            <div>
+              <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-ink-500">
+                Add Office to Route
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {ROUTABLE_OFFICES.map((office) => (
+                  <button
+                    key={office}
+                    type="button"
+                    onClick={() => {
+                      setRoutingSteps((prev) => [...prev, office])
+                      clearError('routing')
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-ink-200 bg-white px-2.5 py-1 text-xs font-semibold text-ink-800 transition-colors hover:border-brand-400 hover:bg-brand-50 hover:text-brand-900"
+                  >
+                    <Plus className="size-3 text-brand-700" aria-hidden />
+                    <span>{OFFICE_LABEL[office]}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Ordered Routing Sequence */}
+            <div className="rounded-xl border border-ink-100 bg-ink-50/70 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-ink-600">
+                  Forwarding Sequence ({routingSteps.length} {routingSteps.length === 1 ? 'stop' : 'stops'})
+                </span>
+                {routingSteps.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setRoutingSteps([])}
+                    className="text-[11px] font-semibold text-danger-700 hover:underline"
+                  >
+                    Clear route
+                  </button>
+                )}
+              </div>
+
+              {routingSteps.length === 0 ? (
+                <p className="text-xs text-ink-500 py-1">
+                  No reviewing offices added yet. Choose a preset above or click offices to build the route.
+                </p>
+              ) : (
+                <ol className="space-y-1.5">
+                  {routingSteps.map((office, idx) => (
+                    <li
+                      key={`${office}-${idx}`}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 text-xs shadow-2xs ring-1 ring-ink-200/70"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="grid size-5 shrink-0 place-items-center rounded-full bg-brand-700 text-[10px] font-bold text-white">
+                          {idx + 1}
+                        </span>
+                        <span className="font-bold text-ink-900 truncate">{OFFICE_LABEL[office]}</span>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() =>
+                            setRoutingSteps((prev) => {
+                              const next = [...prev]
+                              ;[next[idx - 1], next[idx]] = [next[idx], next[idx - 1]]
+                              return next
+                            })
+                          }
+                          aria-label={`Move ${OFFICE_LABEL[office]} up`}
+                          className="grid size-6 place-items-center rounded text-ink-500 hover:bg-ink-100 hover:text-ink-900 disabled:opacity-30"
+                        >
+                          <ArrowUp className="size-3.5" aria-hidden />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === routingSteps.length - 1}
+                          onClick={() =>
+                            setRoutingSteps((prev) => {
+                              const next = [...prev]
+                              ;[next[idx], next[idx + 1]] = [next[idx + 1], next[idx]]
+                              return next
+                            })
+                          }
+                          aria-label={`Move ${OFFICE_LABEL[office]} down`}
+                          className="grid size-6 place-items-center rounded text-ink-500 hover:bg-ink-100 hover:text-ink-900 disabled:opacity-30"
+                        >
+                          <ArrowDown className="size-3.5" aria-hidden />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRoutingSteps((prev) => prev.filter((_, i) => i !== idx))}
+                          aria-label={`Remove ${OFFICE_LABEL[office]}`}
+                          className="grid size-6 place-items-center rounded text-ink-400 hover:bg-danger-50 hover:text-danger-700"
+                        >
+                          <X className="size-3.5" aria-hidden />
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              )}
+
+              {/* Live Flow Preview */}
+              {routingSteps.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1 pt-2 border-t border-ink-200/70 text-[11px] font-semibold text-brand-900">
+                  <span className="rounded bg-white px-1.5 py-0.5 ring-1 ring-ink-200">Secretary Check</span>
+                  {routingSteps.map((office, idx) => (
+                    <span key={`preview-${office}-${idx}`} className="inline-flex items-center gap-1">
+                      <ArrowRight className="size-3 text-ink-400" aria-hidden />
+                      <span className="rounded bg-brand-100/80 px-1.5 py-0.5 text-brand-900">
+                        {SHORT_OFFICE_LABEL[office]}
+                      </span>
+                    </span>
+                  ))}
+                  <ArrowRight className="size-3 text-ink-400" aria-hidden />
+                  <span className="rounded bg-emerald-100/80 px-1.5 py-0.5 text-emerald-900">Release</span>
+                </div>
+              )}
+            </div>
+
+            {errors.routing && (
+              <p role="alert" className="flex items-center gap-1.5 text-xs font-medium text-danger-700">
+                <AlertCircle className="size-3.5 shrink-0" aria-hidden />
+                <span>{errors.routing}</span>
+              </p>
+            )}
+          </section>
+
+          {/* ================================================================= */}
+          {/* 5. DOCUMENT TEMPLATE ATTACHMENT (.doc / .docx, Optional)          */}
           {/* ================================================================= */}
           <section className="rounded-xl border border-ink-200/80 bg-white p-4 shadow-2xs sm:p-5">
             <div className="mb-3 flex items-center justify-between gap-2">

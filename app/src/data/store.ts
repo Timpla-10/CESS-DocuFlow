@@ -2,8 +2,9 @@
  * Browser store for locally created records and cached server data.
  */
 import { useSyncExternalStore } from 'react'
-import { FriendlyError, MESSAGES } from '../content/language'
+import { FriendlyError, MESSAGES, docAcademicYear, fiscalYearForDate } from '../content/language'
 import { apiFetch, postJson, requestJson, storeAuthToken } from '../lib/authApi'
+import { syncFolderArchive, syncFolderCreate, syncFolderDelete, syncFolderUpdate, syncUserAvatar, syncUserSignature } from '../lib/supabase'
 import { respondToConsultation, submitConsultation } from './consultations'
 import { createCustomDocumentTypes, isCustomDocumentType } from './customDocumentTypes'
 import * as engine from './engine'
@@ -22,6 +23,7 @@ import type {
   NoticeAudience,
   NoticeStatus,
   NotificationPreference,
+  OfficeId,
   Origin,
   Role,
   SyllabusRecord,
@@ -41,12 +43,16 @@ function load(): Database {
     const raw = localStorage.getItem(KEY)
     if (raw) {
       const parsed = JSON.parse(raw) as Database
-      if ([11, 12, 13, 14, 15, 16, DB_VERSION].includes(parsed.version)) {
+      if ([11, 12, 13, 14, 15, 16, 17, DB_VERSION].includes(parsed.version)) {
         if (!Array.isArray(parsed.whitelist)) parsed.whitelist = []
         if (!Array.isArray(parsed.pendingRegistrations)) parsed.pendingRegistrations = []
         if (!Array.isArray(parsed.notifications)) parsed.notifications = []
         if (!Array.isArray(parsed.notices)) parsed.notices = []
         if (typeof parsed.counter !== 'number') parsed.counter = 0
+        if (parsed.version < 18) {
+          parsed.documentTypes = createCustomDocumentTypes()
+          parsed.folders = []
+        }
         if (parsed.version !== DB_VERSION) removeLegacyDemoData(parsed)
         for (const u of parsed.users) {
           if (u.role === 'ids_principal' && !u.origin) {
@@ -136,12 +142,17 @@ async function mutate<T>(fn: (draft: Database, at: string) => T, requirePersiste
 interface CatalogType {
   id: string | number
   name: string
-  audience: DocumentType['audience']
+  audience?: DocumentType['audience'] | 'all'
+  target_audience?: DocumentType['audience'] | 'all'
+  configured_audience?: DocumentType['audience'] | 'all'
   origin?: Origin | 'ALL'
   summary: string
   standard_processing_days: number
   template_url?: string | null
   template_name?: string | null
+  cess_route?: OfficeId[]
+  ids_route?: OfficeId[]
+  routing_steps?: OfficeId[]
   requirements?: {
     id?: string | number | null
     form_id?: string | number | null
@@ -155,19 +166,34 @@ interface CatalogType {
   }[]
 }
 
+function resolveCatalogAudience(type: CatalogType, existing?: DocumentType): DocumentType['audience'] {
+  if (existing?.audience === 'student' || existing?.audience === 'faculty') {
+    const serverExplicit = type.configured_audience ?? type.target_audience
+    if (serverExplicit === 'student' || serverExplicit === 'faculty') return serverExplicit
+    return existing.audience
+  }
+  const candidate = type.configured_audience ?? type.target_audience ?? type.audience
+  if (candidate === 'faculty') return 'faculty'
+  return 'student'
+}
+
 function mapCatalogType(type: CatalogType, existing?: DocumentType): DocumentType {
   const id = String(type.id)
   const rawDays = Number(type.standard_processing_days) || 3
   const seenReqIds = new Set<string>()
+  const serverRoute = Array.isArray(type.routing_steps) && type.routing_steps.length > 0 ? type.routing_steps : undefined
+  const unit = type.origin === 'ALL' ? undefined : type.origin ?? existing?.unit
   return {
     ...existing,
     id,
     name: type.name,
-    audience: type.audience,
+    audience: resolveCatalogAudience(type, existing),
     summary: type.summary,
-    unit: type.origin === 'ALL' ? undefined : type.origin ?? existing?.unit,
+    unit,
     templateUrl: type.template_url ?? existing?.templateUrl,
     templateName: type.template_name ?? existing?.templateName,
+    cessRoute: type.cess_route ?? (unit === 'CESS' ? serverRoute : undefined) ?? existing?.cessRoute,
+    idsRoute: type.ids_route ?? (unit === 'IDS' ? serverRoute : undefined) ?? existing?.idsRoute,
     processingDays: existing?.processingDays ?? [rawDays, Math.max(rawDays, rawDays + 2)],
     higherApproval: existing?.higherApproval ?? [],
     requirements: (type.requirements ?? []).map((item, idx) => {
@@ -195,6 +221,10 @@ function mapCatalogType(type: CatalogType, existing?: DocumentType): DocumentTyp
 async function syncDocumentCatalog() {
   const { documentTypes } = await requestJson<{ documentTypes: CatalogType[] }>('/api/document-types')
   await mutate((draft) => {
+    const incomingIds = new Set(documentTypes.map((type) => String(type.id)))
+    draft.documentTypes = draft.documentTypes.filter(
+      (item) => incomingIds.has(item.id) || isCustomDocumentType(item.id),
+    )
     for (const type of documentTypes) {
       const id = String(type.id)
       const index = draft.documentTypes.findIndex((item) => item.id === id)
@@ -318,7 +348,16 @@ export const api = {
   checkRequirements: (user: User, docId: string, input: { decision?: 'complete' | 'return' | 'reject'; missing: string[]; reasons: string }) =>
     mutate((d, at) => engine.checkRequirements(d, user, docId, input, at)),
 
-  recordReview: (user: User, docId: string, input: { kind: engine.ReviewKind; remarks: string }) =>
+  recordReview: (
+    user: User,
+    docId: string,
+    input: {
+      kind: engine.ReviewKind
+      remarks: string
+      signatureMethod?: 'wet' | 'electronic'
+      signatureImage?: string
+    },
+  ) =>
     mutate((d, at) => engine.recordReview(d, user, docId, input, at)),
 
   sendToExternal: (
@@ -404,6 +443,38 @@ export const api = {
       u.notificationPreference = preference
       return u
     }),
+
+  /** Save or remove the signed-in user's profile picture and sync to backend/Supabase. */
+  updateProfilePicture: (user: User, avatarUrl: string | null) => {
+    const updated = mutate((d) => {
+      const u = d.users.find((x) => x.id === user.id)
+      if (!u) throw new FriendlyError('Account not found.')
+      if (avatarUrl) {
+        u.avatarUrl = avatarUrl
+      } else {
+        delete u.avatarUrl
+      }
+      return u
+    }, true)
+    void syncUserAvatar(user.id, avatarUrl)
+    return updated
+  },
+
+  /** Save or remove an approver's or faculty member's electronic signature and sync to backend/Supabase. */
+  updateUserSignature: (user: User, signatureImage: string | null) => {
+    const updated = mutate((d) => {
+      const u = d.users.find((x) => x.id === user.id)
+      if (!u) throw new FriendlyError('Account not found.')
+      if (signatureImage) {
+        u.signatureImage = signatureImage
+      } else {
+        delete u.signatureImage
+      }
+      return u
+    }, true)
+    void syncUserSignature(user.id, signatureImage)
+    return updated
+  },
 
   /** REQ-AUTH-3: Create or edit user account and assign role. */
   async refreshAccountManagement() {
@@ -575,8 +646,13 @@ export const api = {
               name: normalizedInput.name,
               origin: normalizedInput.unit || 'CESS',
               audience: normalizedInput.audience,
+              target_audience: normalizedInput.audience,
+              configured_audience: normalizedInput.audience,
               summary: normalizedInput.summary,
               standard_processing_days: normalizedInput.processingDays[0] || 3,
+              cess_route: normalizedInput.cessRoute,
+              ids_route: normalizedInput.idsRoute,
+              routing_steps: normalizedInput.unit === 'IDS' ? normalizedInput.idsRoute : normalizedInput.cessRoute,
               template_url: normalizedInput.templateUrl || null,
               template_name: normalizedInput.templateName || null,
             }),
@@ -586,6 +662,7 @@ export const api = {
           syncedFromServer = {
             ...normalizedInput,
             ...mapCatalogType(res.documentType, normalizedInput),
+            audience: normalizedInput.audience,
             requirements: normalizedInput.requirements,
             cessRoute: normalizedInput.cessRoute,
             idsRoute: normalizedInput.idsRoute,
@@ -599,8 +676,13 @@ export const api = {
           name: normalizedInput.name,
           origin: normalizedInput.unit || 'CESS',
           audience: normalizedInput.audience,
+          target_audience: normalizedInput.audience,
+          configured_audience: normalizedInput.audience,
           summary: normalizedInput.summary,
           standard_processing_days: normalizedInput.processingDays[0] || 3,
+          cess_route: normalizedInput.cessRoute,
+          ids_route: normalizedInput.idsRoute,
+          routing_steps: normalizedInput.unit === 'IDS' ? normalizedInput.idsRoute : normalizedInput.cessRoute,
           template_url: normalizedInput.templateUrl || null,
           template_name: normalizedInput.templateName || null,
           requirements: normalizedInput.requirements.map((r) => ({
@@ -615,6 +697,7 @@ export const api = {
           syncedFromServer = {
             ...normalizedInput,
             ...mapCatalogType(res.documentType, normalizedInput),
+            audience: normalizedInput.audience,
             cessRoute: normalizedInput.cessRoute,
             idsRoute: normalizedInput.idsRoute,
             higherApproval: normalizedInput.higherApproval,
@@ -640,6 +723,99 @@ export const api = {
       }
       return finalRecord
     }, true)
+  },
+
+  /** Archive all active documents inside one or more category folders or custom folders, filing each under the proper fiscal year. */
+  archiveFolderDocuments: (
+    actor: User,
+    payload: {
+      typeIds?: string[]
+      folderIds?: string[]
+      origin?: Origin
+      fiscalYearMode?: 'auto' | 'current'
+    },
+  ) => {
+    let archivedCount = 0
+    let mismatchedCount = 0
+    let archivedAt = ''
+    const fiscalYears = new Set<string>()
+    mutate((d, at) => {
+      archivedAt = at
+      if (actor.role !== 'secretary' && actor.role !== 'dean') {
+        throw new FriendlyError('Only the College Secretary or Dean can archive folder records.')
+      }
+      const currentFY = fiscalYearForDate(at)
+      const typeSet = new Set(payload.typeIds ?? [])
+      const folderSet = new Set(payload.folderIds ?? [])
+      for (const doc of d.documents) {
+        if (doc.archived) continue
+        const matchesType = typeSet.size > 0 && typeSet.has(doc.typeId) && (!payload.origin || (doc.origin ?? 'CESS') === payload.origin)
+        const matchesFolder = folderSet.size > 0 && !!doc.folderId && folderSet.has(doc.folderId)
+        if (matchesType || matchesFolder) {
+          const docFY = docAcademicYear(doc)
+          const matchesCurrent = docFY === currentFY
+          if (!matchesCurrent) mismatchedCount++
+          const targetFY = payload.fiscalYearMode === 'current' ? currentFY : docFY
+          doc.academicYear = targetFY
+          doc.archived = true
+          doc.updatedAt = at
+          fiscalYears.add(targetFY)
+          archivedCount++
+        }
+      }
+    }, true)
+    const fyList = Array.from(fiscalYears).sort().reverse()
+    if (archivedCount > 0) {
+      void syncFolderArchive({
+        typeIds: payload.typeIds,
+        folderIds: payload.folderIds,
+        origin: payload.origin,
+        fiscalYears: fyList,
+        fiscalYearMode: payload.fiscalYearMode ?? 'auto',
+        archivedAt: archivedAt || new Date().toISOString(),
+      })
+    }
+    return {
+      count: archivedCount,
+      mismatchedCount,
+      fiscalYears: fyList,
+    }
+  },
+
+  /** Remove one or more document category folders (DocumentTypes) both locally and on the backend DB. */
+  removeDocumentTypeFolders: async (actor: User, typeIds: string[]) => {
+    if (actor.role !== 'secretary') {
+      throw new FriendlyError('Only the College Secretary (System Admin) can remove document folders.')
+    }
+    const targetIds = typeIds.filter((id) => !isCustomDocumentType(id))
+    const failed: string[] = []
+    for (const id of targetIds) {
+      try {
+        const res = await apiFetch(`/api/document-types/${encodeURIComponent(id)}`, { method: 'DELETE' })
+        if (!res.ok && res.status !== 404) {
+          const payload = await res.json().catch(() => null)
+          failed.push(payload?.error ? `${id}: ${payload.error}` : `${id} (HTTP ${res.status})`)
+        }
+      } catch {
+        failed.push(`${id} (network error)`)
+      }
+    }
+    if (failed.length > 0) {
+      throw new FriendlyError(`Could not remove folder(s) on server: ${failed.join(', ')}`)
+    }
+    let removedCount = 0
+    mutate((d) => {
+      const removeSet = new Set(targetIds)
+      const before = d.documentTypes.length
+      d.documentTypes = d.documentTypes.filter((t) => !removeSet.has(t.id))
+      removedCount = before - d.documentTypes.length
+    }, true)
+    try {
+      await syncDocumentCatalog()
+    } catch {
+      // Keep local removal if follow-up refresh fails
+    }
+    return removedCount
   },
 
   /** REQ-EXT-1: Add, edit, or remove external offices. */
@@ -708,21 +884,130 @@ export const api = {
       d.faculty = d.faculty.filter((f) => f.id !== id)
     }),
 
-  /** College Secretary: Upload or replace official institutional course syllabus template. */
-  updateSyllabusTemplate: (actor: User, template: SyllabusTemplate) =>
+  /** College Secretary: Upload or replace official institutional course syllabus template and sync to server. */
+  updateSyllabusTemplate: async (actor: User, template: SyllabusTemplate) => {
+    if (actor.role !== 'secretary')
+      throw new FriendlyError('Only the College Secretary can upload or update the official syllabus template.')
+    if (!template.fileName.trim())
+      throw new FriendlyError('Please provide a valid template file name.')
+    const nextTemplate: SyllabusTemplate = {
+      fileName: template.fileName.trim(),
+      fileUrl: template.fileUrl,
+      updatedAt: new Date().toISOString(),
+      uploadedBy: template.uploadedBy || actor.name,
+      fileSize: template.fileSize,
+    }
     mutate((d) => {
-      if (actor.role !== 'secretary')
-        throw new FriendlyError('Only the College Secretary can upload or update the official syllabus template.')
-      if (!template.fileName.trim())
-        throw new FriendlyError('Please provide a valid template file name.')
-      d.syllabusTemplate = {
-        fileName: template.fileName.trim(),
-        fileUrl: template.fileUrl,
-        updatedAt: new Date().toISOString(),
-        uploadedBy: actor.name,
-        fileSize: template.fileSize,
+      d.syllabusTemplate = nextTemplate
+    }, true)
+    try {
+      await apiFetch('/api/directory/template', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fileName: nextTemplate.fileName,
+          fileUrl: nextTemplate.fileUrl,
+          fileSize: nextTemplate.fileSize,
+        }),
+      })
+    } catch {
+      // Offline/local fallback: keep local template
+    }
+    return nextTemplate
+  },
+
+  /** Fetch the latest official syllabus template from the backend so all faculty see updates. */
+  refreshSyllabusTemplate: async () => {
+    try {
+      const res = await requestJson<{ template?: SyllabusTemplate | null }>('/api/directory/template')
+      if (res?.template?.fileName) {
+        mutate((d) => {
+          d.syllabusTemplate = {
+            fileName: res.template!.fileName,
+            fileUrl: res.template!.fileUrl,
+            updatedAt: res.template!.updatedAt || new Date().toISOString(),
+            uploadedBy: res.template!.uploadedBy,
+            fileSize: res.template!.fileSize,
+          }
+        })
       }
-    }),
+    } catch {
+      // Offline/local mode
+    }
+  },
+
+  /** Faculty self-service: Sync subjects & syllabi edited in Faculty Profile into directory & syllabus catalog. */
+  syncOwnFacultySubjects: (
+    actor: User,
+    subjects: Array<{
+      code: string
+      title: string
+      semester?: string
+      academicYear?: string
+      syllabusFile?: string
+      syllabusUrl?: string
+    }>,
+  ) =>
+    mutate((d, at) => {
+      if (actor.role !== 'faculty') return
+      let fac = d.faculty.find((f) => f.userId === actor.id || f.name.toLowerCase() === actor.name.toLowerCase())
+      if (!fac) {
+        fac = {
+          id: engine.nextId(d, 'fac-'),
+          userId: actor.id,
+          name: actor.name,
+          department: actor.department || 'CESS',
+          subjects: [],
+        }
+        d.faculty.push(fac)
+      }
+      fac.subjects = subjects
+        .filter((s) => s.code.trim() && s.title.trim())
+        .map((s) => ({
+          code: s.code.trim().toUpperCase(),
+          title: s.title.trim(),
+          semester: s.semester?.trim() || undefined,
+          academicYear: s.academicYear?.trim() || undefined,
+          syllabusFile: s.syllabusFile?.trim() || undefined,
+        }))
+
+      if (!d.syllabi) d.syllabi = []
+      for (const s of subjects) {
+        const code = s.code.trim().toUpperCase()
+        const title = s.title.trim()
+        if (!code || !title || !s.syllabusFile || !s.syllabusUrl) continue
+        const existing = d.syllabi.find(
+          (rec) =>
+            (rec.facultyId === fac!.id || rec.facultyUserId === actor.id) &&
+            rec.subjectCode.trim().toUpperCase() === code,
+        )
+        if (existing) {
+          existing.subjectTitle = title
+          existing.fileName = s.syllabusFile.trim()
+          existing.fileUrl = s.syllabusUrl
+          existing.semester = s.semester?.trim() || existing.semester
+          existing.academicYear = s.academicYear?.trim() || existing.academicYear
+          existing.uploadedAt = at
+        } else {
+          d.syllabi.push({
+            id: engine.nextId(d, 'syl-'),
+            subjectCode: code,
+            subjectTitle: title,
+            facultyId: fac.id,
+            facultyName: actor.name,
+            facultyUserId: actor.id,
+            department: actor.department || fac.department,
+            academicYear: s.academicYear?.trim() || '2026-2027',
+            semester: s.semester?.trim() || '1st Semester',
+            fileName: s.syllabusFile.trim(),
+            fileUrl: s.syllabusUrl,
+            uploadedAt: at,
+            status: 'active',
+            version: 1,
+          })
+        }
+      }
+    }, true),
 
   /** Faculty self-service: Upload or update syllabus for own subject. */
   uploadFacultySyllabus: (actor: User, facultyId: string, subjectCode: string, fileName: string, fileUrl: string, fileSizeKb: number) =>
@@ -1184,6 +1469,7 @@ export const api = {
       }
 
       d.folders.push(folder)
+      void syncFolderCreate(folder)
       return folder
     }),
 
@@ -1229,6 +1515,12 @@ export const api = {
       if (payload.category) folder.category = payload.category
       if (payload.purpose !== undefined) folder.purpose = payload.purpose.trim()
       folder.updatedAt = new Date().toISOString()
+      void syncFolderUpdate(folderId, {
+        name,
+        description: folder.description,
+        category: folder.category,
+        purpose: folder.purpose,
+      })
     }),
 
   /**
@@ -1259,6 +1551,7 @@ export const api = {
           delete doc.folderId
         }
       })
+      void syncFolderDelete(folderId)
     }),
 
   /**

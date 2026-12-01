@@ -15,6 +15,7 @@ import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
+import { SignatureMethodSelector, UploadUserSignatureButton } from '../../components/DocumentSignatures'
 import {
   DelayedBadge,
   DocumentPreviewModal,
@@ -76,9 +77,10 @@ export function ForReviewPage() {
   // PB-27: Allowed action controls dialog state
   const [actionDoc, setActionDoc] = useState<DocRecord | null>(null)
   const [actionKind, setActionKind] = useState<ReviewKind>('endorse')
+  const [actionSignatureMethod, setActionSignatureMethod] = useState<'wet' | 'electronic'>('wet')
   const [actionRemarks, setActionRemarks] = useState('')
   const [actionBusy, setActionBusy] = useState(false)
-  const [actionErrors, setActionErrors] = useState<{ remarks?: string }>({})
+  const [actionErrors, setActionErrors] = useState<{ remarks?: string; signature?: string }>({})
 
   const handleOpenAction = (doc: DocRecord, initialKind?: ReviewKind) => {
     if (!userOffice) return
@@ -89,6 +91,7 @@ export function ForReviewPage() {
         : allowed[0]?.kind ?? 'endorse'
     setActionDoc(doc)
     setActionKind(chosen)
+    setActionSignatureMethod(user.signatureImage ? 'electronic' : 'wet')
     setActionRemarks('')
     setActionErrors({})
   }
@@ -110,11 +113,20 @@ export function ForReviewPage() {
       return
     }
 
+    const isPositiveAction = actionKind === 'approve' || actionKind === 'endorse' || actionKind === 'endorse_higher'
+    if (isPositiveAction && actionSignatureMethod === 'electronic' && !user.signatureImage) {
+      setActionErrors({ signature: 'Please upload your e-signature above or switch to Wet Signature.' })
+      toast.error('E-Signature Required', 'Upload your electronic signature before approving with e-signature.')
+      return
+    }
+
     setActionBusy(true)
     try {
       await api.recordReview(user, actionDoc.id, {
         kind: actionKind,
         remarks: actionRemarks.trim(),
+        signatureMethod: isPositiveAction ? actionSignatureMethod : undefined,
+        signatureImage: isPositiveAction && actionSignatureMethod === 'electronic' ? user.signatureImage : undefined,
       })
       toast.success(
         actionKind === 'return'
@@ -145,7 +157,9 @@ export function ForReviewPage() {
       : user.role === 'ovcaa'
       ? 'OVCAA Workspace'
       : user.role === 'vcaf'
-      ? 'VCAF Workspace'
+      ? 'OVCAF Workspace'
+      : user.role === 'ovcsas'
+      ? 'OVCSAS Workspace'
       : user.role === 'chancellor'
       ? 'Chancellor Workspace'
       : user.role === 'dean'
@@ -160,6 +174,7 @@ export function ForReviewPage() {
         eyebrow={eyebrow}
         title={`Documents Awaiting ${officeName} Action`}
         description={`Review, inspect files, endorse, approve, return for correction, or disapprove document requests assigned to your office. Requests are prioritized by date submitted (oldest first).`}
+        actions={<UploadUserSignatureButton user={user} />}
       />
 
       {/* Turnaround / Delay Alert */}
@@ -600,6 +615,19 @@ export function ForReviewPage() {
                 })}
               </div>
             </div>
+
+            {/* Wet Signature vs Electronic Signature Choice */}
+            {(actionKind === 'approve' || actionKind === 'endorse' || actionKind === 'endorse_higher') && (
+              <SignatureMethodSelector
+                user={user}
+                method={actionSignatureMethod}
+                onMethodChange={(next) => {
+                  setActionSignatureMethod(next)
+                  if (actionErrors.signature) setActionErrors((prev) => ({ ...prev, signature: undefined }))
+                }}
+                error={actionErrors.signature}
+              />
+            )}
 
             {/* Remarks Field */}
             <Field
