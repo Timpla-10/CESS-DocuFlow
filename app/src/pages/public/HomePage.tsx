@@ -433,7 +433,7 @@ export function HomePage() {
         <div className="max-w-2xl">
           <p className="text-xs font-bold uppercase tracking-[0.1em] text-brand-600">College Directory &amp; Syllabi</p>
           <h2 className="mt-2 text-2xl font-extrabold text-brand-900 sm:text-3xl">
-            CESS &amp; IDS Faculty, Subjects, and Course Syllabi
+            CESS &amp; IDS Faculty
           </h2>
           <p className="mt-3 text-ink-600">
             Browse faculty members across CESS and MSUN-IDS, view their assigned subjects, and sign in to access available course syllabi.
