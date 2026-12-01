@@ -43,6 +43,7 @@ import { Badge, Button, Card, EmptyState, PageHeader, Segmented, Tooltip, cn } f
 import {
   OFFICE_LABEL,
   controlNumber,
+  currentFiscalYear,
   docAcademicYear,
   revisionLabel,
 } from '../../content/language'
@@ -142,7 +143,22 @@ export function AllDocumentsPage() {
   const [isFolderSelectMode, setIsFolderSelectMode] = useState(false)
   const [selectedFolderIds, setSelectedFolderIds] = useState<string[]>([])
   const [confirmFolderAction, setConfirmFolderAction] = useState<'archive' | 'remove' | null>(null)
+  const [archiveFiscalYearMode, setArchiveFiscalYearMode] = useState<'auto' | 'current'>('auto')
   const [folderActionBusy, setFolderActionBusy] = useState(false)
+
+  const currentFY = currentFiscalYear()
+  const selectedFolderSet = new Set(selectedFolderIds)
+  const activeDocsInSelectedFolders = db.documents.filter((doc) => {
+    if (doc.archived || selectedFolderSet.size === 0) return false
+    if (folderSubTab === 'categories') {
+      return selectedFolderSet.has(doc.typeId) && (doc.origin ?? 'CESS') === unitTab
+    }
+    return !!doc.folderId && selectedFolderSet.has(doc.folderId)
+  })
+  const mismatchedYearDocs = activeDocsInSelectedFolders.filter((doc) => docAcademicYear(doc) !== currentFY)
+  const detectedArchiveYears = Array.from(new Set(activeDocsInSelectedFolders.map((doc) => docAcademicYear(doc))))
+    .sort()
+    .reverse()
 
   const activeFolderIds =
     folderSubTab === 'categories'
@@ -171,16 +187,17 @@ export function AllDocumentsPage() {
     setFolderActionBusy(true)
     try {
       if (confirmFolderAction === 'archive') {
-        const count = api.archiveFolderDocuments(
+        const { count, fiscalYears } = api.archiveFolderDocuments(
           user,
           folderSubTab === 'categories'
-            ? { typeIds: selectedFolderIds, origin: unitTab }
-            : { folderIds: selectedFolderIds },
+            ? { typeIds: selectedFolderIds, origin: unitTab, fiscalYearMode: archiveFiscalYearMode }
+            : { folderIds: selectedFolderIds, fiscalYearMode: archiveFiscalYearMode },
         )
+        const fyLabel = fiscalYears.length > 0 ? fiscalYears.map((y) => `AY ${y}`).join(', ') : `AY ${currentFY}`
         toast.success(
           'Folders Archived',
           count > 0
-            ? `Archived ${count} active record(s) from ${selectedFolderIds.length} selected folder(s) into the College Document Archive.`
+            ? `Archived ${count} active record(s) from ${selectedFolderIds.length} selected folder(s) under ${fyLabel}.`
             : `No active records were found in the ${selectedFolderIds.length} selected folder(s).`,
         )
       } else {
@@ -208,6 +225,7 @@ export function AllDocumentsPage() {
         }
       }
       setConfirmFolderAction(null)
+      setArchiveFiscalYearMode('auto')
       setIsFolderSelectMode(false)
       setSelectedFolderIds([])
     } catch (err: unknown) {
@@ -1717,7 +1735,12 @@ export function AllDocumentsPage() {
       {/* Confirm Archive or Remove Selected Folders Dialog */}
       <Dialog
         open={!!confirmFolderAction}
-        onClose={() => !folderActionBusy && setConfirmFolderAction(null)}
+        onClose={() => {
+          if (!folderActionBusy) {
+            setConfirmFolderAction(null)
+            setArchiveFiscalYearMode('auto')
+          }
+        }}
         size="sm"
         title={
           confirmFolderAction === 'archive'
@@ -1734,7 +1757,10 @@ export function AllDocumentsPage() {
           <>
             <Button
               variant="secondary"
-              onClick={() => setConfirmFolderAction(null)}
+              onClick={() => {
+                setConfirmFolderAction(null)
+                setArchiveFiscalYearMode('auto')
+              }}
               disabled={folderActionBusy}
             >
               Cancel
@@ -1750,11 +1776,64 @@ export function AllDocumentsPage() {
           </>
         }
       >
-        <p className="text-xs leading-relaxed text-ink-600">
-          {confirmFolderAction === 'archive'
-            ? 'All active documents inside the selected folder(s) will be marked as archived and moved to the College Document Archive.'
-            : 'Selected folders will be removed from the repository. System-protected folders (such as "Others") will remain intact.'}
-        </p>
+        {confirmFolderAction === 'archive' ? (
+          <div className="space-y-3">
+            <p className="text-xs leading-relaxed text-ink-600">
+              All active documents inside the selected folder(s) will be marked as archived and filed into the College Document Archive under their proper fiscal year.
+            </p>
+            {activeDocsInSelectedFolders.length === 0 ? (
+              <div className="rounded-xl bg-ink-50 p-3 text-xs text-ink-600 ring-1 ring-inset ring-ink-200">
+                No active documents found in the selected folder(s). Current fiscal year: <strong className="text-ink-900">AY {currentFY}</strong>.
+              </div>
+            ) : mismatchedYearDocs.length === 0 ? (
+              <div className="rounded-xl bg-brand-50/70 p-3 text-xs text-brand-900 ring-1 ring-inset ring-brand-200">
+                All <strong>{activeDocsInSelectedFolders.length}</strong> active document(s) match the current date&apos;s fiscal year (<strong>AY {currentFY}</strong>) and will be archived under <strong>AY {currentFY}</strong>.
+              </div>
+            ) : (
+              <div className="space-y-2.5 rounded-xl bg-amber-50/80 p-3 text-xs text-amber-950 ring-1 ring-inset ring-amber-200">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden />
+                  <div>
+                    <p className="font-semibold">
+                      {mismatchedYearDocs.length} of {activeDocsInSelectedFolders.length} document(s) do not match the current fiscal year (AY {currentFY})
+                    </p>
+                    <p className="mt-0.5 text-amber-800">
+                      Detected fiscal year(s): {detectedArchiveYears.map((y) => `AY ${y}`).join(', ')}.
+                    </p>
+                  </div>
+                </div>
+                <div className="space-y-1.5 pt-1">
+                  <label className="flex cursor-pointer items-center gap-2 rounded-lg bg-white/80 px-2.5 py-2 ring-1 ring-amber-200/80">
+                    <input
+                      type="radio"
+                      name="archive-fy-mode"
+                      checked={archiveFiscalYearMode === 'auto'}
+                      onChange={() => setArchiveFiscalYearMode('auto')}
+                      className="accent-brand-700"
+                    />
+                    <span>
+                      Archive under each document&apos;s proper fiscal year ({detectedArchiveYears.map((y) => `AY ${y}`).join(', ')})
+                    </span>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 rounded-lg bg-white/80 px-2.5 py-2 ring-1 ring-amber-200/80">
+                    <input
+                      type="radio"
+                      name="archive-fy-mode"
+                      checked={archiveFiscalYearMode === 'current'}
+                      onChange={() => setArchiveFiscalYearMode('current')}
+                      className="accent-brand-700"
+                    />
+                    <span>File all under current fiscal year (AY {currentFY})</span>
+                  </label>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <p className="text-xs leading-relaxed text-ink-600">
+            Selected folders will be removed from the repository. System-protected folders (such as &quot;Others&quot;) will remain intact.
+          </p>
+        )}
       </Dialog>
     </div>
   )

@@ -14,7 +14,7 @@ import { apiFetch } from './authApi'
 
 import { FriendlyError, controlNumber as getControlNumber } from '../content/language'
 import { getDb } from '../data/store'
-import type { Database, DocRecord, OfficeId, Status, SyllabusRecord, TosRecord, User } from '../data/types'
+import type { Database, DocRecord, DocumentFolder, FolderCategory, OfficeId, Origin, Role, Status, SyllabusRecord, TosRecord, User } from '../data/types'
 
 export interface SupabaseOffice {
   office_id: number
@@ -29,12 +29,34 @@ export interface SupabaseDocumentType {
   standard_processing_days: number
 }
 
+export interface SupabaseDocumentFolder {
+  folder_id: string
+  name: string
+  description: string | null
+  category: FolderCategory
+  purpose: string | null
+  origin: Origin
+  is_system: boolean
+  is_archived: boolean
+  academic_year: string | null
+  archived_at: string | null
+  archived_by: string | null
+  allowed_roles: Role[] | null
+  created_by: string | null
+  created_at: string
+  updated_at: string
+}
+
 export interface SupabaseDocumentRequest {
   document_id: string
   control_number: string
   current_revision_no: number
   requester_id: string
   doc_type_id: number | string
+  folder_id?: string | null
+  academic_year?: string | null
+  is_archived?: boolean
+  archived_at?: string | null
   title: string
   description: string | null
   origin: 'CESS' | 'IDS'
@@ -439,4 +461,73 @@ export async function fetchSupabaseTos(
   }
 
   return tosList
+}
+
+/**
+ * Sync helpers for Document_Folder and fiscal-year archiving in Supabase.
+ * Calls backend endpoints when available and silently falls back to local store if offline/unimplemented.
+ */
+export async function syncFolderCreate(folder: DocumentFolder): Promise<void> {
+  try {
+    await apiFetch('/api/folders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        folder_id: folder.id,
+        name: folder.name,
+        description: folder.description ?? null,
+        category: folder.category,
+        purpose: folder.purpose ?? null,
+        origin: folder.origin ?? 'CESS',
+        is_system: !!folder.isSystem,
+        allowed_roles: folder.allowedRoles ?? null,
+      }),
+    })
+  } catch {
+    // Backend endpoint optional — local store remains authoritative when offline
+  }
+}
+
+export async function syncFolderUpdate(
+  folderId: string,
+  payload: { name: string; description?: string; category?: FolderCategory; purpose?: string },
+): Promise<void> {
+  try {
+    await apiFetch(`/api/folders/${encodeURIComponent(folderId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+  } catch {
+    // Backend endpoint optional
+  }
+}
+
+export async function syncFolderDelete(folderId: string): Promise<void> {
+  try {
+    await apiFetch(`/api/folders/${encodeURIComponent(folderId)}`, {
+      method: 'DELETE',
+    })
+  } catch {
+    // Backend endpoint optional
+  }
+}
+
+export async function syncFolderArchive(payload: {
+  typeIds?: string[]
+  folderIds?: string[]
+  origin?: Origin
+  fiscalYears: string[]
+  fiscalYearMode: 'auto' | 'current'
+  archivedAt: string
+}): Promise<void> {
+  try {
+    await apiFetch('/api/documents/archive-folder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+  } catch {
+    // Backend endpoint optional
+  }
 }

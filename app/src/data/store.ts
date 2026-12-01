@@ -2,8 +2,9 @@
  * Browser store for locally created records and cached server data.
  */
 import { useSyncExternalStore } from 'react'
-import { FriendlyError, MESSAGES } from '../content/language'
+import { FriendlyError, MESSAGES, docAcademicYear, fiscalYearForDate } from '../content/language'
 import { apiFetch, postJson, requestJson, storeAuthToken } from '../lib/authApi'
+import { syncFolderArchive, syncFolderCreate, syncFolderDelete, syncFolderUpdate } from '../lib/supabase'
 import { respondToConsultation, submitConsultation } from './consultations'
 import { createCustomDocumentTypes, isCustomDocumentType } from './customDocumentTypes'
 import * as engine from './engine'
@@ -195,6 +196,10 @@ function mapCatalogType(type: CatalogType, existing?: DocumentType): DocumentTyp
 async function syncDocumentCatalog() {
   const { documentTypes } = await requestJson<{ documentTypes: CatalogType[] }>('/api/document-types')
   await mutate((draft) => {
+    const incomingIds = new Set(documentTypes.map((type) => String(type.id)))
+    draft.documentTypes = draft.documentTypes.filter(
+      (item) => incomingIds.has(item.id) || isCustomDocumentType(item.id),
+    )
     for (const type of documentTypes) {
       const id = String(type.id)
       const index = draft.documentTypes.findIndex((item) => item.id === id)
@@ -642,16 +647,26 @@ export const api = {
     }, true)
   },
 
-  /** Archive all active documents inside one or more category folders or custom folders. */
+  /** Archive all active documents inside one or more category folders or custom folders, filing each under the proper fiscal year. */
   archiveFolderDocuments: (
     actor: User,
-    payload: { typeIds?: string[]; folderIds?: string[]; origin?: Origin },
+    payload: {
+      typeIds?: string[]
+      folderIds?: string[]
+      origin?: Origin
+      fiscalYearMode?: 'auto' | 'current'
+    },
   ) => {
     let archivedCount = 0
+    let mismatchedCount = 0
+    let archivedAt = ''
+    const fiscalYears = new Set<string>()
     mutate((d, at) => {
+      archivedAt = at
       if (actor.role !== 'secretary' && actor.role !== 'dean') {
         throw new FriendlyError('Only the College Secretary or Dean can archive folder records.')
       }
+      const currentFY = fiscalYearForDate(at)
       const typeSet = new Set(payload.typeIds ?? [])
       const folderSet = new Set(payload.folderIds ?? [])
       for (const doc of d.documents) {
@@ -659,13 +674,34 @@ export const api = {
         const matchesType = typeSet.size > 0 && typeSet.has(doc.typeId) && (!payload.origin || (doc.origin ?? 'CESS') === payload.origin)
         const matchesFolder = folderSet.size > 0 && !!doc.folderId && folderSet.has(doc.folderId)
         if (matchesType || matchesFolder) {
+          const docFY = docAcademicYear(doc)
+          const matchesCurrent = docFY === currentFY
+          if (!matchesCurrent) mismatchedCount++
+          const targetFY = payload.fiscalYearMode === 'current' ? currentFY : docFY
+          doc.academicYear = targetFY
           doc.archived = true
           doc.updatedAt = at
+          fiscalYears.add(targetFY)
           archivedCount++
         }
       }
     }, true)
-    return archivedCount
+    const fyList = Array.from(fiscalYears).sort().reverse()
+    if (archivedCount > 0) {
+      void syncFolderArchive({
+        typeIds: payload.typeIds,
+        folderIds: payload.folderIds,
+        origin: payload.origin,
+        fiscalYears: fyList,
+        fiscalYearMode: payload.fiscalYearMode ?? 'auto',
+        archivedAt: archivedAt || new Date().toISOString(),
+      })
+    }
+    return {
+      count: archivedCount,
+      mismatchedCount,
+      fiscalYears: fyList,
+    }
   },
 
   /** Remove one or more document category folders (DocumentTypes). */
@@ -1225,6 +1261,7 @@ export const api = {
       }
 
       d.folders.push(folder)
+      void syncFolderCreate(folder)
       return folder
     }),
 
@@ -1270,6 +1307,12 @@ export const api = {
       if (payload.category) folder.category = payload.category
       if (payload.purpose !== undefined) folder.purpose = payload.purpose.trim()
       folder.updatedAt = new Date().toISOString()
+      void syncFolderUpdate(folderId, {
+        name,
+        description: folder.description,
+        category: folder.category,
+        purpose: folder.purpose,
+      })
     }),
 
   /**
@@ -1300,6 +1343,7 @@ export const api = {
           delete doc.folderId
         }
       })
+      void syncFolderDelete(folderId)
     }),
 
   /**

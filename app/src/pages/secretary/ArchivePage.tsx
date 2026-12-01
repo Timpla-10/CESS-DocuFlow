@@ -41,6 +41,7 @@ import {
 } from '../../components/ui'
 import {
   controlNumber,
+  currentFiscalYear,
   docAcademicYear,
   downloadGeneratedPdf,
   revisionLabel,
@@ -118,6 +119,7 @@ export function ArchivePage() {
   // Available Academic Years in the Archive Vault
   const availableAcademicYears = useMemo(() => {
     const years = new Set<string>()
+    years.add(currentFiscalYear())
     years.add('2026-2027')
     years.add('2025-2026')
     years.add('2024-2025')
