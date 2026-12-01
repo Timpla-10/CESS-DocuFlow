@@ -708,14 +708,20 @@ export const api = {
     }
   },
 
-  /** Remove one or more document category folders (DocumentTypes). */
-  removeDocumentTypeFolders: (actor: User, typeIds: string[]) => {
+  /** Remove one or more document category folders (DocumentTypes) both locally and on the backend DB. */
+  removeDocumentTypeFolders: async (actor: User, typeIds: string[]) => {
+    if (actor.role !== 'secretary') {
+      throw new FriendlyError('Only the College Secretary (System Admin) can remove document folders.')
+    }
+    const targetIds = typeIds.filter((id) => !isCustomDocumentType(id))
+    await Promise.allSettled(
+      targetIds.map((id) =>
+        apiFetch(`/api/document-types/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+      ),
+    )
     let removedCount = 0
     mutate((d) => {
-      if (actor.role !== 'secretary') {
-        throw new FriendlyError('Only the College Secretary (System Admin) can remove document folders.')
-      }
-      const removeSet = new Set(typeIds.filter((id) => !isCustomDocumentType(id)))
+      const removeSet = new Set(targetIds)
       const before = d.documentTypes.length
       d.documentTypes = d.documentTypes.filter((t) => !removeSet.has(t.id))
       removedCount = before - d.documentTypes.length

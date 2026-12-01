@@ -203,7 +203,7 @@ export function AllDocumentsPage() {
       } else {
         if (folderSubTab === 'categories') {
           const protectedCount = selectedFolderIds.filter((id) => isCustomDocumentType(id)).length
-          const removed = api.removeDocumentTypeFolders(user, selectedFolderIds)
+          const removed = await api.removeDocumentTypeFolders(user, selectedFolderIds)
           if (removed > 0) {
             toast.success(
               'Folders Removed',
