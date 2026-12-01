@@ -61,7 +61,7 @@ export function visibleNoticesCount(db: Database, u: User): number {
   }).length
 }
 
-const directory: NavItem = { to: '/app/faculty-directory', label: 'Faculty Directory', icon: GraduationCap }
+const directory: NavItem = { to: '/app/faculty-directory', label: 'CESS Faculty Directory', icon: GraduationCap }
 const consultations: NavItem = {
   to: '/app/consultations',
   label: 'Consultations',
@@ -69,8 +69,8 @@ const consultations: NavItem = {
 }
 const syllabiNav: NavItem = { to: '/app/syllabi', label: 'Course Syllabi', icon: BookOpen }
 const tosNav: NavItem = { to: '/app/tos', label: 'Table of Specifications', icon: FileSpreadsheet }
-const classRecords: NavItem = { to: '/app/class-records', label: 'Faculty Class Records', icon: ClipboardList }
-const facultyProfile: NavItem = { to: '/app/faculty-profile', label: 'Faculty Profile', icon: UserRound }
+const classRecords: NavItem = { to: '/app/class-records', label: 'CESS Faculty Class Records', icon: ClipboardList }
+const facultyProfile: NavItem = { to: '/app/faculty-profile', label: 'CESS Faculty Profile', icon: UserRound }
 const serviceFeedback: NavItem = { to: '/app/service-feedback', label: 'Service Feedback', icon: MessageSquare }
 const feedbackResults: NavItem = { to: '/app/feedback-results', label: 'Service Feedback Results', icon: BarChart3 }
 const notices: NavItem = {

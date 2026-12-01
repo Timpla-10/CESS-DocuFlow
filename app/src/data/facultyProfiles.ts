@@ -106,6 +106,13 @@ export async function loadFacultyDirectoryFields(viewer: User): Promise<Map<stri
     [ownerId, { name, title, email, specialties, biography, education, accomplishments }]))
 }
 
+/** Load read-only faculty profile summaries (without file blobs) for the View Profile dialog in the directory. */
+export async function loadDirectoryProfilesForView(viewer: User): Promise<Map<string, FacultyProfile>> {
+  activeUser(viewer.id)
+  const records = await browserRequest<StoredProfile[]>(profileStore, 'readonly', (store) => store.getAll())
+  return new Map(records.map((record) => [record.ownerId, stripFiles(record)]))
+}
+
 export async function listFacultyProfiles(viewer: User): Promise<FacultyProfileSummary[]> {
   const actor = activeUser(viewer.id)
   if (!canReviewAcademicUnit(actor, 'CESS') && !canReviewAcademicUnit(actor, 'IDS')) throw new FriendlyError('Your account cannot view the faculty profile overview.')
