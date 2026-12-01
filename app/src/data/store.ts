@@ -714,11 +714,21 @@ export const api = {
       throw new FriendlyError('Only the College Secretary (System Admin) can remove document folders.')
     }
     const targetIds = typeIds.filter((id) => !isCustomDocumentType(id))
-    await Promise.allSettled(
-      targetIds.map((id) =>
-        apiFetch(`/api/document-types/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-      ),
-    )
+    const failed: string[] = []
+    for (const id of targetIds) {
+      try {
+        const res = await apiFetch(`/api/document-types/${encodeURIComponent(id)}`, { method: 'DELETE' })
+        if (!res.ok && res.status !== 404) {
+          const payload = await res.json().catch(() => null)
+          failed.push(payload?.error ? `${id}: ${payload.error}` : `${id} (HTTP ${res.status})`)
+        }
+      } catch {
+        failed.push(`${id} (network error)`)
+      }
+    }
+    if (failed.length > 0) {
+      throw new FriendlyError(`Could not remove folder(s) on server: ${failed.join(', ')}`)
+    }
     let removedCount = 0
     mutate((d) => {
       const removeSet = new Set(targetIds)
@@ -726,6 +736,11 @@ export const api = {
       d.documentTypes = d.documentTypes.filter((t) => !removeSet.has(t.id))
       removedCount = before - d.documentTypes.length
     }, true)
+    try {
+      await syncDocumentCatalog()
+    } catch {
+      // Keep local removal if follow-up refresh fails
+    }
     return removedCount
   },
 
