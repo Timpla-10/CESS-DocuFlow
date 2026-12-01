@@ -2,13 +2,18 @@ import {
   ArrowRight,
   BellRing,
   BookOpen,
+  Building2,
   ClipboardCheck,
+  Compass,
   FileCheck2,
+  GraduationCap,
   Landmark,
   MapPin,
   Route,
   Send,
   ShieldCheck,
+  Sparkles,
+  Target,
   Users,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -31,9 +36,51 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { id: 'home', label: 'Home', href: '#' },
-  { id: 'how-it-works', label: 'How It Works', href: '#how-it-works' },
+  { id: 'how-it-works', label: 'How It Works', shortLabel: 'Steps', href: '#how-it-works' },
   { id: 'documents', label: 'Documents You Can Request', shortLabel: 'Documents', href: '#documents' },
   { id: 'faculty-syllabi', label: 'Faculty & Syllabi', shortLabel: 'Faculty', href: '#faculty-syllabi' },
+  { id: 'about-cess', label: 'About CESS', shortLabel: 'About', href: '#about-cess' },
+]
+
+type AboutTab = 'vmgo' | 'programs' | 'units'
+
+const CESS_CORE_VALUES = [
+  'Integrity',
+  'Creativity',
+  'Responsibility',
+  'Godliness',
+  'Socio-Cultural Sensitivity',
+  'Environmental Sustainability',
+]
+
+const CESS_UNDERGRADUATE_PROGRAMS = [
+  'Bachelor of Elementary Education',
+  'Bachelor of Secondary Education major in English',
+  'Bachelor of Secondary Education major in Mathematics',
+  'Bachelor of Secondary Education major in Sciences',
+]
+
+const CESS_GRADUATE_PROGRAMS = [
+  'Master of Science Education in General Science',
+  'Master of Science Education in Secondary Mathematics',
+]
+
+const CESS_UNITS = [
+  {
+    code: 'DSEE',
+    name: 'Department of Secondary and Elementary Education',
+    role: 'Degree-granting department overseeing pre-service teacher education programs.',
+  },
+  {
+    code: 'DSSH',
+    name: 'Department of Social Sciences and Humanities',
+    role: 'Service course-providing department supporting general education across the campus.',
+  },
+  {
+    code: 'MSUN-IDS',
+    name: 'MSUN-Integrated Developmental School',
+    role: 'Laboratory High School serving Junior and Senior High School learners.',
+  },
 ]
 
 export function HomePage() {
@@ -46,10 +93,11 @@ export function HomePage() {
   const [activeNav, setActiveNav] = useState<string>(() => {
     if (typeof window !== 'undefined' && window.location.hash) {
       const h = window.location.hash.replace('#', '')
-      if (['how-it-works', 'documents', 'faculty-syllabi'].includes(h)) return h
+      if (['how-it-works', 'documents', 'faculty-syllabi', 'about-cess'].includes(h)) return h
     }
     return 'home'
   })
+  const [aboutTab, setAboutTab] = useState<AboutTab>('vmgo')
 
   const itemRefs = useRef<Record<string, HTMLAnchorElement | null>>({})
   const [indicatorStyle, setIndicatorStyle] = useState<{ left: number; width: number; ready: boolean }>({
@@ -103,7 +151,7 @@ export function HomePage() {
         return
       }
 
-      const sections = ['faculty-syllabi', 'documents', 'how-it-works']
+      const sections = ['about-cess', 'faculty-syllabi', 'documents', 'how-it-works']
       for (const id of sections) {
         const el = document.getElementById(id)
         if (el) {
@@ -158,14 +206,14 @@ export function HomePage() {
                     }
                   }}
                   className={cn(
-                    'relative z-10 rounded-full px-3.5 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm font-semibold transition-colors duration-200 whitespace-nowrap',
+                    'relative z-10 rounded-full px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm font-semibold transition-colors duration-200 whitespace-nowrap',
                     isActive
                       ? 'text-white'
                       : 'text-slate-700 hover:text-slate-900 hover:bg-slate-100/60',
                   )}
                 >
-                  <span className={item.shortLabel ? 'hidden sm:inline' : ''}>{item.label}</span>
-                  {item.shortLabel && <span className="sm:hidden">{item.shortLabel}</span>}
+                  <span className={item.shortLabel ? 'hidden md:inline' : ''}>{item.label}</span>
+                  {item.shortLabel && <span className="md:hidden">{item.shortLabel}</span>}
                 </a>
               )
             })}
@@ -417,8 +465,228 @@ export function HomePage() {
         </div>
       </section>
 
+      {/* About CESS */}
+      <section id="about-cess" className="scroll-mt-20 sm:scroll-mt-24 bg-brand-50/70 py-20">
+        <div className="mx-auto max-w-6xl px-5 sm:px-8">
+          <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+            <div className="max-w-2xl">
+              <p className="text-xs font-bold uppercase tracking-[0.1em] text-brand-600">About CESS</p>
+              <h2 className="mt-2 text-balance text-2xl font-extrabold text-brand-900 sm:text-3xl">
+                College of Education and Social Sciences
+              </h2>
+              <p className="mt-3 text-ink-600 leading-relaxed">
+                Established in 2008 as a bold expansion of MSU at Naawan beyond its founding fisheries mandate, CESS advances
+                instruction, research, and extension—grounded in strong academic leadership, high licensure passing rates,
+                and sustained community service.
+              </p>
+            </div>
+
+            <div className="inline-flex items-center gap-3.5 self-start rounded-2xl bg-white px-4 py-3 shadow-card ring-1 ring-ink-100 lg:self-auto">
+              <img
+                src={cessLogo}
+                alt="CESS Official Seal"
+                className="size-11 shrink-0 rounded-full object-contain"
+              />
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-[0.1em] text-brand-600">Est. 2008 · MSU at Naawan</p>
+                <p className="mt-0.5 font-display text-sm font-bold text-brand-900">“Teach. Inspire. Transcend”</p>
+              </div>
+            </div>
+          </div>
+
+          {/* Clean Segmented Tabs to keep content breathable */}
+          <div
+            role="tablist"
+            aria-label="About CESS sections"
+            className="mt-8 inline-flex flex-wrap gap-1.5 rounded-2xl bg-white p-1.5 shadow-card ring-1 ring-ink-100"
+          >
+            {(
+              [
+                { id: 'vmgo' as const, label: 'Vision & Mission', icon: Compass },
+                { id: 'programs' as const, label: 'Academic Programs', icon: GraduationCap },
+                { id: 'units' as const, label: 'Departments & Goals', icon: Building2 },
+              ]
+            ).map(({ id, label, icon: Icon }) => {
+              const active = aboutTab === id
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setAboutTab(id)}
+                  className={cn(
+                    'inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold transition-all',
+                    active
+                      ? 'bg-[#191970] text-white shadow-sm'
+                      : 'text-ink-600 hover:bg-brand-50/70 hover:text-brand-900',
+                  )}
+                >
+                  <Icon className="size-4 shrink-0" aria-hidden />
+                  <span>{label}</span>
+                </button>
+              )
+            })}
+          </div>
+
+          {/* Tab Panel 1: Vision, Mission & Core Values */}
+          {aboutTab === 'vmgo' && (
+            <div role="tabpanel" className="mt-6 space-y-5">
+              <div className="grid gap-6 md:grid-cols-2">
+                <div className="rounded-2xl bg-white p-6 shadow-card ring-1 ring-ink-100">
+                  <div className="flex items-center gap-3">
+                    <span className="grid size-10 place-items-center rounded-xl bg-brand-600 text-white shadow-brand">
+                      <Compass className="size-5" aria-hidden />
+                    </span>
+                    <h3 className="text-lg font-bold text-brand-900">Vision</h3>
+                  </div>
+                  <p className="mt-4 text-sm sm:text-base leading-relaxed text-ink-700">
+                    A premier college in Northern Mindanao committed to the holistic development of professionals.
+                  </p>
+                </div>
+
+                <div className="rounded-2xl bg-white p-6 shadow-card ring-1 ring-ink-100">
+                  <div className="flex items-center gap-3">
+                    <span className="grid size-10 place-items-center rounded-xl bg-brand-600 text-white shadow-brand">
+                      <Target className="size-5" aria-hidden />
+                    </span>
+                    <h3 className="text-lg font-bold text-brand-900">Mission</h3>
+                  </div>
+                  <p className="mt-4 text-sm sm:text-base leading-relaxed text-ink-700">
+                    To produce graduates who are equipped with knowledge, skills, and competencies in quality teacher
+                    education imbued with the core values of godliness, socio-cultural sensitivity, and environmental
+                    sustainability.
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-2xl bg-white px-6 py-5 shadow-card ring-1 ring-ink-100">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-center gap-2 text-sm font-bold text-brand-900 shrink-0">
+                    <Sparkles className="size-4 text-brand-600" aria-hidden />
+                    <span>Core Values</span>
+                  </div>
+                  <ul className="flex flex-wrap gap-2">
+                    {CESS_CORE_VALUES.map((value) => (
+                      <li
+                        key={value}
+                        className="rounded-full bg-brand-50 px-3.5 py-1 text-xs font-semibold text-brand-800 ring-1 ring-inset ring-brand-200/80"
+                      >
+                        {value}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Tab Panel 2: Academic Programs */}
+          {aboutTab === 'programs' && (
+            <div role="tabpanel" className="mt-6 grid gap-6 md:grid-cols-2">
+              <div className="rounded-2xl bg-white p-6 shadow-card ring-1 ring-ink-100">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-bold text-brand-800">Undergraduate Programs</h3>
+                  <span className="rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-semibold text-brand-700 ring-1 ring-inset ring-brand-200/80">
+                    {CESS_UNDERGRADUATE_PROGRAMS.length} Programs
+                  </span>
+                </div>
+                <ul className="mt-4 divide-y divide-ink-100">
+                  {CESS_UNDERGRADUATE_PROGRAMS.map((program) => (
+                    <li key={program} className="flex items-start gap-3 py-3 text-sm font-medium text-ink-900">
+                      <GraduationCap className="mt-0.5 size-4 shrink-0 text-brand-500" aria-hidden />
+                      <span>{program}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="flex flex-col justify-between rounded-2xl bg-white p-6 shadow-card ring-1 ring-ink-100">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-bold text-brand-800">Graduate Programs</h3>
+                    <span className="rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-semibold text-brand-700 ring-1 ring-inset ring-brand-200/80">
+                      {CESS_GRADUATE_PROGRAMS.length} Programs
+                    </span>
+                  </div>
+                  <ul className="mt-4 divide-y divide-ink-100">
+                    {CESS_GRADUATE_PROGRAMS.map((program) => (
+                      <li key={program} className="flex items-start gap-3 py-3 text-sm font-medium text-ink-900">
+                        <GraduationCap className="mt-0.5 size-4 shrink-0 text-brand-500" aria-hidden />
+                        <span>{program}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="mt-6 rounded-xl bg-brand-50/70 p-4 ring-1 ring-inset ring-brand-100">
+                  <p className="text-xs font-bold uppercase tracking-wider text-brand-700">Three Core Functions</p>
+                  <p className="mt-1 text-sm text-ink-600">
+                    CESS upholds <strong className="text-ink-900">Instruction</strong>,{' '}
+                    <strong className="text-ink-900">Research</strong>, and{' '}
+                    <strong className="text-ink-900">Extension</strong>—providing equal opportunity and access to quality
+                    pre-service and graduate teacher education.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Tab Panel 3: Departments, Units & Goals */}
+          {aboutTab === 'units' && (
+            <div role="tabpanel" className="mt-6 grid gap-6 lg:grid-cols-2">
+              <div className="rounded-2xl bg-white p-6 shadow-card ring-1 ring-ink-100">
+                <h3 className="font-bold text-brand-800">Departments &amp; Laboratory School</h3>
+                <ul className="mt-4 divide-y divide-ink-100">
+                  {CESS_UNITS.map((unit) => (
+                    <li key={unit.code} className="py-3.5 first:pt-0 last:pb-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-md bg-brand-50 px-2 py-0.5 font-mono text-xs font-bold text-brand-800 ring-1 ring-inset ring-brand-200/80">
+                          {unit.code}
+                        </span>
+                        <p className="text-sm font-semibold text-ink-900">{unit.name}</p>
+                      </div>
+                      <p className="mt-1 text-sm text-ink-600">{unit.role}</p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="rounded-2xl bg-white p-6 shadow-card ring-1 ring-ink-100 space-y-5">
+                <div>
+                  <h3 className="font-bold text-brand-800">College Goals</h3>
+                  <ol className="mt-3 space-y-2.5 text-sm leading-relaxed text-ink-600 list-decimal pl-5 marker:font-semibold marker:text-brand-700">
+                    <li>
+                      Produce highly competent teachers who will provide leadership in various disciplines through quality
+                      instruction, research, and extension.
+                    </li>
+                    <li>
+                      Enable graduates to meet the demands of their social environment and diverse cultures as productive
+                      agents of change for global competitiveness.
+                    </li>
+                  </ol>
+                </div>
+
+                <div className="border-t border-ink-100 pt-5">
+                  <h3 className="font-bold text-brand-800">Objectives</h3>
+                  <ol className="mt-3 space-y-2.5 text-sm leading-relaxed text-ink-600 list-decimal pl-5 marker:font-semibold marker:text-brand-700">
+                    <li>
+                      Produce competent and globally responsive professionals committed to integrity, godliness,
+                      socio-cultural sensitivity, and environmental sustainability.
+                    </li>
+                    <li>
+                      Establish local, national, and international linkages relevant to the teaching profession.
+                    </li>
+                  </ol>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
       {/* CTA */}
-      <section className="mx-auto max-w-6xl px-5 pb-20 sm:px-8">
+      <section className="mx-auto max-w-6xl px-5 py-20 sm:px-8">
         <div className="surface-brand-gradient relative overflow-hidden rounded-3xl px-8 py-12 text-center sm:px-16 text-white shadow-xl">
           <div className="pointer-events-none absolute -left-20 -top-20 size-72 rounded-full bg-[#191970]/40 blur-2xl" aria-hidden />
           <div className="pointer-events-none absolute -bottom-20 -right-20 size-72 rounded-full bg-[#191970]/50 blur-2xl" aria-hidden />
