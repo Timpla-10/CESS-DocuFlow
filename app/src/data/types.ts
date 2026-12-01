@@ -76,6 +76,8 @@ export interface User {
   active: boolean
   /** User's chosen notification delivery mode (REQ-NOT-7). Defaults to 'both'. */
   notificationPreference?: NotificationPreference
+  /** Profile picture URL or compressed data URL. */
+  avatarUrl?: string
 }
 
 export interface Requirement {

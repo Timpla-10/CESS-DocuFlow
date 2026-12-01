@@ -380,7 +380,7 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
               >
                 <div className="flex items-start justify-between gap-3 border-b border-ink-100 bg-brand-50/40 p-5">
                   <div className="flex min-w-0 items-center gap-3">
-                    <Avatar name={displayName} size="lg" />
+                    <Avatar name={displayName} src={account?.avatarUrl} size="lg" />
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <h3 className="font-bold text-ink-900 wrap-anywhere">{displayName}</h3>
@@ -618,7 +618,10 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
               {/* Personal and professional details */}
               <div className="rounded-xl border border-ink-100 bg-ink-50/60 p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-sm font-bold text-ink-900">Personal and professional details</h3>
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Avatar name={fullName} src={owner?.avatarUrl} size="lg" />
+                    <h3 className="text-sm font-bold text-ink-900">Personal and professional details</h3>
+                  </div>
                   <Badge tone="neutral" dot={false}>Read-only</Badge>
                 </div>
                 <dl className="grid gap-3 text-sm sm:grid-cols-2">

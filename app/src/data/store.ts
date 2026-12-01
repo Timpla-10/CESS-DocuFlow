@@ -4,7 +4,7 @@
 import { useSyncExternalStore } from 'react'
 import { FriendlyError, MESSAGES, docAcademicYear, fiscalYearForDate } from '../content/language'
 import { apiFetch, postJson, requestJson, storeAuthToken } from '../lib/authApi'
-import { syncFolderArchive, syncFolderCreate, syncFolderDelete, syncFolderUpdate } from '../lib/supabase'
+import { syncFolderArchive, syncFolderCreate, syncFolderDelete, syncFolderUpdate, syncUserAvatar } from '../lib/supabase'
 import { respondToConsultation, submitConsultation } from './consultations'
 import { createCustomDocumentTypes, isCustomDocumentType } from './customDocumentTypes'
 import * as engine from './engine'
@@ -413,6 +413,22 @@ export const api = {
       u.notificationPreference = preference
       return u
     }),
+
+  /** Save or remove the signed-in user's profile picture and sync to backend/Supabase. */
+  updateProfilePicture: (user: User, avatarUrl: string | null) => {
+    const updated = mutate((d) => {
+      const u = d.users.find((x) => x.id === user.id)
+      if (!u) throw new FriendlyError('Account not found.')
+      if (avatarUrl) {
+        u.avatarUrl = avatarUrl
+      } else {
+        delete u.avatarUrl
+      }
+      return u
+    }, true)
+    void syncUserAvatar(user.id, avatarUrl)
+    return updated
+  },
 
   /** REQ-AUTH-3: Create or edit user account and assign role. */
   async refreshAccountManagement() {

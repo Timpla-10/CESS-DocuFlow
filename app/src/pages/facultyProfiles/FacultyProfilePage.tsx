@@ -4,7 +4,7 @@ import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { Field, Input, Select, Textarea } from '../../components/form'
 import { useToast } from '../../components/Toast'
-import { Badge, Button, Card } from '../../components/ui'
+import { Avatar, Badge, Button, Card } from '../../components/ui'
 import { FriendlyError } from '../../content/language'
 import {
   CREDENTIAL_CATEGORIES, CREDENTIAL_FILE_LIMIT_MB, PROFILE_ENTRY_LIMIT, credentialFileError,
@@ -105,7 +105,10 @@ function ProfileEditor({ initial, user, onCancel, onSaved }: {
       <form ref={form} onSubmit={save} noValidate className="space-y-5">
         <fieldset disabled={busy} className="min-w-0 space-y-5">
           <Card className="space-y-4 p-4 sm:p-6">
-            <h2 className="text-base font-bold">Personal and professional details</h2>
+            <div className="flex items-center gap-3">
+              <Avatar name={draft.name || user.name} src={user.avatarUrl} size="lg" />
+              <h2 className="text-base font-bold">Personal and professional details</h2>
+            </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Full name" required error={errors.name}><Input required value={draft.name} maxLength={100} onChange={(e) => setField('name', e.target.value)} /></Field>
               <Field label="Professional title" required error={errors.title}><Input required value={draft.title} maxLength={120} onChange={(e) => setField('title', e.target.value)} /></Field>

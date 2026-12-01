@@ -531,3 +531,22 @@ export async function syncFolderArchive(payload: {
     // Backend endpoint optional
   }
 }
+
+export async function syncUserAvatar(userId: string, avatarUrl: string | null): Promise<void> {
+  try {
+    const res = await apiFetch('/api/auth/me/avatar', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ avatar_url: avatarUrl }),
+    })
+    if (res.status === 404) {
+      await apiFetch(`/api/auth/users/${encodeURIComponent(userId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ avatar_url: avatarUrl }),
+      })
+    }
+  } catch {
+    // Backend endpoint optional — local store remains authoritative when offline
+  }
+}

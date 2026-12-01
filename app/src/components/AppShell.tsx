@@ -178,7 +178,7 @@ function Sidebar({
             <div
               className="mx-2 mb-2 mt-2 flex w-full items-center justify-center rounded-xl bg-white/[0.09] py-2 px-1 ring-1 ring-inset ring-white/15 cursor-help"
             >
-              <Avatar name={user.name} size="sm" />
+              <Avatar name={user.name} src={user.avatarUrl} size="sm" />
             </div>
           </Tooltip>
         )}
@@ -466,7 +466,7 @@ function UserMenu() {
         aria-expanded={open}
         className="flex items-center gap-1.5 sm:gap-2.5 rounded-xl p-0.5 sm:py-1 sm:pl-1 sm:pr-2 transition-colors hover:bg-brand-50"
       >
-        <Avatar name={user.name} className="size-7 sm:size-9 text-[11px] sm:text-xs" />
+        <Avatar name={user.name} src={user.avatarUrl} className="size-7 sm:size-9 text-[11px] sm:text-xs" />
         <span className="hidden text-left leading-tight sm:block">
           <span className="block text-sm font-semibold text-ink-900">{user.name}</span>
           <span className="block text-xs text-ink-500">{user.position}</span>

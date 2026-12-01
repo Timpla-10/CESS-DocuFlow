@@ -1,5 +1,5 @@
-import { Bell, KeyRound, LogOut, Save, Shield } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { Bell, Camera, KeyRound, LogOut, Save, Shield, Trash2 } from 'lucide-react'
+import { useState, type ChangeEvent, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useSession, useUser } from '../../app/session'
 import { Field, Input } from '../../components/form'
@@ -42,6 +42,7 @@ export function AccountPage() {
 
   const [notifPref, setNotifPref] = useState<NotificationPreference>(user.notificationPreference ?? 'both')
   const [notifBusy, setNotifBusy] = useState(false)
+  const [avatarBusy, setAvatarBusy] = useState(false)
 
   const [currentPw, setCurrentPw] = useState('')
   const [newPw, setNewPw] = useState('')
@@ -49,6 +50,61 @@ export function AccountPage() {
   const [pwError, setPwError] = useState<string | null>(null)
   const [pwBusy, setPwBusy] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<{ currentPw?: string; newPw?: string; confirmPw?: string }>({})
+
+  const handleAvatarUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    if (!/^image\/(png|jpe?g|webp)$/i.test(file.type)) {
+      toast.error('Invalid File Type', 'Please upload a PNG, JPG, or WEBP image.')
+      return
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('Image Too Large', 'Please choose an image smaller than 5 MB.')
+      return
+    }
+    setAvatarBusy(true)
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onerror = () => reject(new Error('Could not read image file.'))
+        reader.onload = () => {
+          const img = new Image()
+          img.onerror = () => reject(new Error('Invalid image file.'))
+          img.onload = () => {
+            const size = 256
+            const canvas = document.createElement('canvas')
+            canvas.width = size
+            canvas.height = size
+            const ctx = canvas.getContext('2d')
+            if (!ctx) {
+              resolve(String(reader.result))
+              return
+            }
+            const minSide = Math.min(img.width, img.height)
+            const sx = (img.width - minSide) / 2
+            const sy = (img.height - minSide) / 2
+            ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size)
+            resolve(canvas.toDataURL('image/jpeg', 0.85))
+          }
+          img.src = String(reader.result)
+        }
+        reader.readAsDataURL(file)
+      })
+      api.updateProfilePicture(user, dataUrl)
+      toast.success('Profile Picture Updated', 'Your new profile picture has been saved.')
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Unable to upload profile picture.'
+      toast.error('Upload Failed', msg)
+    } finally {
+      setAvatarBusy(false)
+    }
+  }
+
+  const handleRemoveAvatar = () => {
+    api.updateProfilePicture(user, null)
+    toast.info('Profile Picture Removed', 'Your avatar has been reset to your initials.')
+  }
 
   const handleSaveNotifPref = async (e: FormEvent) => {
     e.preventDefault()
@@ -113,22 +169,52 @@ export function AccountPage() {
 
       {/* Profile Overview */}
       <Card className="p-6">
-        <div className="flex items-center gap-4 border-b border-ink-100 pb-6">
-          <Avatar name={user.name} size="lg" />
-          <div className="min-w-0">
-            <h2 className="text-lg font-bold text-ink-900">{user.name}</h2>
-            <p className="text-sm text-ink-600">{user.email}</p>
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <Badge tone="brand">{ROLE_LABEL[user.role]}</Badge>
-              {user.role === 'ids_principal' && (
-                <Badge tone="warning">🏫 IDS Principal</Badge>
-              )}
-              {user.role === 'faculty' && (
-                <Badge tone={user.origin === 'IDS' ? 'warning' : 'brand'}>
-                  {user.origin === 'IDS' ? '🏫 IDS Faculty' : '🏛️ CESS Faculty'}
-                </Badge>
-              )}
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-ink-100 pb-6">
+          <div className="flex items-center gap-4 min-w-0">
+            <Avatar name={user.name} src={user.avatarUrl} size="lg" className="size-16 text-lg" />
+            <div className="min-w-0">
+              <h2 className="text-lg font-bold text-ink-900">{user.name}</h2>
+              <p className="text-sm text-ink-600 wrap-anywhere">{user.email}</p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <Badge tone="brand">{ROLE_LABEL[user.role]}</Badge>
+                {user.role === 'ids_principal' && (
+                  <Badge tone="warning">🏫 IDS Principal</Badge>
+                )}
+                {user.role === 'faculty' && (
+                  <Badge tone={user.origin === 'IDS' ? 'warning' : 'brand'}>
+                    {user.origin === 'IDS' ? '🏫 IDS Faculty' : '🏛️ CESS Faculty'}
+                  </Badge>
+                )}
+              </div>
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label
+              className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-brand-200 bg-brand-50 px-3.5 py-2 text-xs font-bold text-brand-800 shadow-2xs transition hover:bg-brand-100 active:scale-95"
+            >
+              <Camera className="size-4" aria-hidden />
+              <span>{avatarBusy ? 'Uploading…' : user.avatarUrl ? 'Change Photo' : 'Upload Photo'}</span>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="sr-only"
+                onChange={handleAvatarUpload}
+                disabled={avatarBusy}
+              />
+            </label>
+            {user.avatarUrl && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                icon={Trash2}
+                onClick={handleRemoveAvatar}
+                disabled={avatarBusy}
+              >
+                Remove
+              </Button>
+            )}
           </div>
         </div>
 

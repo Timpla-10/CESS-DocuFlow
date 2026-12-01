@@ -1128,7 +1128,9 @@ export function Callout({
         /* Misc                                                                      */
         /* ------------------------------------------------------------------------ */
 
-        export function Avatar({name, size = 'md', className}: {name: string; size?: 'sm' | 'md' | 'lg'; className?: string }) {
+        export function Avatar({name, src, size = 'md', className}: {name: string; src?: string; size?: 'sm' | 'md' | 'lg'; className?: string }) {
+  const [imgFailed, setImgFailed] = useState(false)
+  useEffect(() => setImgFailed(false), [src])
   const initials = name
         .replace(/^(Dr\.|Prof\.|Mr\.|Ms\.|Mrs\.|Atty\.)\s+/, '')
         .split(' ')
@@ -1138,6 +1140,20 @@ export function Callout({
         .join('')
         .toUpperCase()
         const sizes = {sm: 'size-7 text-[11px]', md: 'size-9 text-xs', lg: 'size-12 text-base' }
+        if (src && !imgFailed) {
+          return (
+            <img
+              src={src}
+              alt={name}
+              onError={() => setImgFailed(true)}
+              className={cn(
+                'shrink-0 rounded-full object-cover ring-1 ring-inset ring-black/10',
+                sizes[size],
+                className,
+              )}
+            />
+          )
+        }
         return (
         <span
           className={cn(
