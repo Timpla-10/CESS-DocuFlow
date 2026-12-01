@@ -3,6 +3,8 @@ import {
   BellRing,
   BookOpen,
   Building2,
+  ChevronDown,
+  ChevronUp,
   ClipboardCheck,
   Compass,
   FileCheck2,
@@ -126,6 +128,8 @@ const CESS_UNITS: CessUnit[] = [
   },
 ]
 
+const INITIAL_FACULTY_VISIBLE = 4
+
 export function HomePage() {
   const { user } = useSession()
   const db = useDb()
@@ -140,11 +144,39 @@ export function HomePage() {
     }
     return 'home'
   })
+  const [showAllFaculty, setShowAllFaculty] = useState(false)
+  const hasMoreFaculty = db.faculty.length > INITIAL_FACULTY_VISIBLE
+  const visibleFaculty = showAllFaculty ? db.faculty : db.faculty.slice(0, INITIAL_FACULTY_VISIBLE)
+
+  const toggleFacultyView = () => {
+    if (showAllFaculty) {
+      setShowAllFaculty(false)
+      const section = document.getElementById('faculty-syllabi')
+      if (section && section.getBoundingClientRect().top < 0) {
+        section.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
+    } else {
+      setShowAllFaculty(true)
+    }
+  }
+  const [showAboutDetails, setShowAboutDetails] = useState(false)
   const [aboutTab, setAboutTab] = useState<AboutTab>('vmgo')
   const [hoveredUnit, setHoveredUnit] = useState<UnitCode | null>(null)
   const [selectedUnit, setSelectedUnit] = useState<UnitCode | null>(null)
-  const activeUnitCode = hoveredUnit ?? (aboutTab === 'units' ? selectedUnit : null)
+  const activeUnitCode = hoveredUnit ?? (showAboutDetails && aboutTab === 'units' ? selectedUnit : null)
   const activeUnit = CESS_UNITS.find((u) => u.code === activeUnitCode) ?? null
+
+  const toggleAboutDetails = () => {
+    if (showAboutDetails) {
+      setShowAboutDetails(false)
+      const section = document.getElementById('about-cess')
+      if (section && section.getBoundingClientRect().top < 0) {
+        section.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
+    } else {
+      setShowAboutDetails(true)
+    }
+  }
 
   const itemRefs = useRef<Record<string, HTMLAnchorElement | null>>({})
   const [indicatorStyle, setIndicatorStyle] = useState<{ left: number; width: number; ready: boolean }>({
@@ -488,7 +520,7 @@ export function HomePage() {
         </div>
         <div className="mt-10 grid gap-6 md:grid-cols-2">
           {db.faculty.length === 0 && <p className="text-sm text-ink-600">No faculty listings are available.</p>}
-          {db.faculty.map((fac) => (
+          {visibleFaculty.map((fac) => (
             <div key={fac.id} className="rounded-2xl bg-white p-6 shadow-card ring-1 ring-ink-100">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
@@ -496,20 +528,42 @@ export function HomePage() {
                   <p className="mt-0.5 text-xs text-ink-500">{fac.department}</p>
                 </div>
               </div>
-              <ul className="mt-4 divide-y divide-ink-100">
-                {fac.subjects.map((sub) => (
-                  <li key={sub.code} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm">
-                    <div className="flex items-center gap-2">
-                      <BookOpen className="size-4 shrink-0 text-brand-500" aria-hidden />
-                      <span className="font-mono text-xs font-bold text-brand-800">{sub.code}</span>
-                      <span className="text-ink-800">{sub.title}</span>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+              {fac.subjects.length > 0 && (
+                <ul className="mt-4 divide-y divide-ink-100">
+                  {fac.subjects.map((sub) => (
+                    <li key={sub.code} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm">
+                      <div className="flex items-center gap-2">
+                        <BookOpen className="size-4 shrink-0 text-brand-500" aria-hidden />
+                        <span className="font-mono text-xs font-bold text-brand-800">{sub.code}</span>
+                        <span className="text-ink-800">{sub.title}</span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           ))}
         </div>
+        {hasMoreFaculty && (
+          <div className="mt-8 flex flex-col items-center gap-2.5">
+            <button
+              type="button"
+              aria-expanded={showAllFaculty}
+              onClick={toggleFacultyView}
+              className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-2.5 text-sm font-semibold text-brand-700 shadow-card ring-1 ring-brand-200/80 transition-all hover:bg-brand-50 hover:text-brand-900 hover:ring-brand-300 active:scale-[0.98] cursor-pointer"
+            >
+              <span>{showAllFaculty ? 'See less' : 'See more'}</span>
+              {showAllFaculty ? (
+                <ChevronUp className="size-4 shrink-0" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="size-4 shrink-0" aria-hidden="true" />
+              )}
+            </button>
+            <p className="text-xs text-ink-500">
+              Showing {visibleFaculty.length} of {db.faculty.length} faculty members
+            </p>
+          </div>
+        )}
       </section>
 
       {/* About CESS */}
@@ -596,7 +650,7 @@ export function HomePage() {
                       <button
                         key={unit.code}
                         type="button"
-                        aria-pressed={aboutTab === 'units' && selectedUnit === unit.code}
+                        aria-pressed={showAboutDetails && aboutTab === 'units' && selectedUnit === unit.code}
                         title={`Explore ${unit.name}`}
                         onMouseEnter={() => setHoveredUnit(unit.code)}
                         onMouseLeave={() => setHoveredUnit(null)}
@@ -605,6 +659,7 @@ export function HomePage() {
                         onClick={() => {
                           setSelectedUnit(unit.code)
                           setAboutTab('units')
+                          setShowAboutDetails(true)
                         }}
                         className={cn(
                           'inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset transition-all duration-200 cursor-pointer',
@@ -667,11 +722,40 @@ export function HomePage() {
                   <dd className="mt-0.5 hidden sm:block text-[11px] text-ink-500">DSEE · DSSH · IDS</dd>
                 </div>
               </dl>
+
+              {/* Learn More / Show Less Toggle */}
+              <div className="mt-7 flex flex-wrap items-center gap-3.5">
+                <button
+                  type="button"
+                  aria-expanded={showAboutDetails}
+                  aria-controls="about-cess-details"
+                  onClick={toggleAboutDetails}
+                  className={cn(
+                    'inline-flex items-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold transition-all active:scale-[0.98] cursor-pointer',
+                    showAboutDetails
+                      ? 'bg-white text-brand-700 shadow-card ring-1 ring-brand-200/80 hover:bg-brand-50 hover:text-brand-900 hover:ring-brand-300'
+                      : 'bg-brand-600 text-white shadow-brand hover:bg-brand-700',
+                  )}
+                >
+                  <span>{showAboutDetails ? 'Show Less' : 'Learn More'}</span>
+                  {showAboutDetails ? (
+                    <ChevronUp className="size-4 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="size-4 shrink-0" aria-hidden="true" />
+                  )}
+                </button>
+                {!showAboutDetails && (
+                  <span className="text-xs text-ink-500">
+                    Vision &amp; mission, degree programs, and academic units
+                  </span>
+                )}
+              </div>
             </div>
           </div>
 
-          {/* Part 2: Clean Segmented Tabs Explorer */}
-          <div className="mt-12 border-t border-brand-200/70 pt-8">
+          {/* Part 2: Expandable Segmented Tabs Explorer (revealed via Learn More) */}
+          {showAboutDetails && (
+            <div id="about-cess-details" className="mt-12 border-t border-brand-200/70 pt-8 animate-fade-up">
             <div
               role="tablist"
               aria-label="About CESS sections"
@@ -888,7 +972,19 @@ export function HomePage() {
                 </div>
               </div>
             )}
-          </div>
+
+              <div className="mt-8 flex justify-center">
+                <button
+                  type="button"
+                  onClick={toggleAboutDetails}
+                  className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-2 text-xs sm:text-sm font-semibold text-brand-700 shadow-card ring-1 ring-brand-200/80 transition-all hover:bg-brand-50 hover:text-brand-900 hover:ring-brand-300 active:scale-[0.98] cursor-pointer"
+                >
+                  <span>Show Less</span>
+                  <ChevronUp className="size-4 shrink-0" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </section>
 
