@@ -292,6 +292,8 @@ export interface Notice {
 export interface Subject {
   code: string
   title: string
+  semester?: string
+  academicYear?: string
   syllabusFile?: string
 }
 

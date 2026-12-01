@@ -826,21 +826,130 @@ export const api = {
       d.faculty = d.faculty.filter((f) => f.id !== id)
     }),
 
-  /** College Secretary: Upload or replace official institutional course syllabus template. */
-  updateSyllabusTemplate: (actor: User, template: SyllabusTemplate) =>
+  /** College Secretary: Upload or replace official institutional course syllabus template and sync to server. */
+  updateSyllabusTemplate: async (actor: User, template: SyllabusTemplate) => {
+    if (actor.role !== 'secretary')
+      throw new FriendlyError('Only the College Secretary can upload or update the official syllabus template.')
+    if (!template.fileName.trim())
+      throw new FriendlyError('Please provide a valid template file name.')
+    const nextTemplate: SyllabusTemplate = {
+      fileName: template.fileName.trim(),
+      fileUrl: template.fileUrl,
+      updatedAt: new Date().toISOString(),
+      uploadedBy: template.uploadedBy || actor.name,
+      fileSize: template.fileSize,
+    }
     mutate((d) => {
-      if (actor.role !== 'secretary')
-        throw new FriendlyError('Only the College Secretary can upload or update the official syllabus template.')
-      if (!template.fileName.trim())
-        throw new FriendlyError('Please provide a valid template file name.')
-      d.syllabusTemplate = {
-        fileName: template.fileName.trim(),
-        fileUrl: template.fileUrl,
-        updatedAt: new Date().toISOString(),
-        uploadedBy: actor.name,
-        fileSize: template.fileSize,
+      d.syllabusTemplate = nextTemplate
+    }, true)
+    try {
+      await apiFetch('/api/directory/template', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fileName: nextTemplate.fileName,
+          fileUrl: nextTemplate.fileUrl,
+          fileSize: nextTemplate.fileSize,
+        }),
+      })
+    } catch {
+      // Offline/local fallback: keep local template
+    }
+    return nextTemplate
+  },
+
+  /** Fetch the latest official syllabus template from the backend so all faculty see updates. */
+  refreshSyllabusTemplate: async () => {
+    try {
+      const res = await requestJson<{ template?: SyllabusTemplate | null }>('/api/directory/template')
+      if (res?.template?.fileName) {
+        mutate((d) => {
+          d.syllabusTemplate = {
+            fileName: res.template!.fileName,
+            fileUrl: res.template!.fileUrl,
+            updatedAt: res.template!.updatedAt || new Date().toISOString(),
+            uploadedBy: res.template!.uploadedBy,
+            fileSize: res.template!.fileSize,
+          }
+        })
       }
-    }),
+    } catch {
+      // Offline/local mode
+    }
+  },
+
+  /** Faculty self-service: Sync subjects & syllabi edited in Faculty Profile into directory & syllabus catalog. */
+  syncOwnFacultySubjects: (
+    actor: User,
+    subjects: Array<{
+      code: string
+      title: string
+      semester?: string
+      academicYear?: string
+      syllabusFile?: string
+      syllabusUrl?: string
+    }>,
+  ) =>
+    mutate((d, at) => {
+      if (actor.role !== 'faculty') return
+      let fac = d.faculty.find((f) => f.userId === actor.id || f.name.toLowerCase() === actor.name.toLowerCase())
+      if (!fac) {
+        fac = {
+          id: engine.nextId(d, 'fac-'),
+          userId: actor.id,
+          name: actor.name,
+          department: actor.department || 'CESS',
+          subjects: [],
+        }
+        d.faculty.push(fac)
+      }
+      fac.subjects = subjects
+        .filter((s) => s.code.trim() && s.title.trim())
+        .map((s) => ({
+          code: s.code.trim().toUpperCase(),
+          title: s.title.trim(),
+          semester: s.semester?.trim() || undefined,
+          academicYear: s.academicYear?.trim() || undefined,
+          syllabusFile: s.syllabusFile?.trim() || undefined,
+        }))
+
+      if (!d.syllabi) d.syllabi = []
+      for (const s of subjects) {
+        const code = s.code.trim().toUpperCase()
+        const title = s.title.trim()
+        if (!code || !title || !s.syllabusFile || !s.syllabusUrl) continue
+        const existing = d.syllabi.find(
+          (rec) =>
+            (rec.facultyId === fac!.id || rec.facultyUserId === actor.id) &&
+            rec.subjectCode.trim().toUpperCase() === code,
+        )
+        if (existing) {
+          existing.subjectTitle = title
+          existing.fileName = s.syllabusFile.trim()
+          existing.fileUrl = s.syllabusUrl
+          existing.semester = s.semester?.trim() || existing.semester
+          existing.academicYear = s.academicYear?.trim() || existing.academicYear
+          existing.uploadedAt = at
+        } else {
+          d.syllabi.push({
+            id: engine.nextId(d, 'syl-'),
+            subjectCode: code,
+            subjectTitle: title,
+            facultyId: fac.id,
+            facultyName: actor.name,
+            facultyUserId: actor.id,
+            department: actor.department || fac.department,
+            academicYear: s.academicYear?.trim() || '2026-2027',
+            semester: s.semester?.trim() || '1st Semester',
+            fileName: s.syllabusFile.trim(),
+            fileUrl: s.syllabusUrl,
+            uploadedAt: at,
+            status: 'active',
+            version: 1,
+          })
+        }
+      }
+    }, true),
 
   /** Faculty self-service: Upload or update syllabus for own subject. */
   uploadFacultySyllabus: (actor: User, facultyId: string, subjectCode: string, fileName: string, fileUrl: string, fileSizeKb: number) =>

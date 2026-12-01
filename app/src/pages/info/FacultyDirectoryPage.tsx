@@ -7,7 +7,7 @@ import { Input } from '../../components/form'
 import { SyllabusPreviewModal } from '../../components/SyllabusPreviewModal'
 import { useToast } from '../../components/Toast'
 import { Avatar, Badge, Button, Card, EmptyState, PageHeader, Segmented } from '../../components/ui'
-import { downloadStoredFile, saveUploadedFile } from '../../lib/storedFiles'
+import { downloadStoredFile, saveUploadedFile, uploadDocumentTypeFile } from '../../lib/storedFiles'
 import { api, useDb } from '../../data/store'
 import type { FacultyEntry, Subject } from '../../data/types'
 import { directorySyllabus, facultyDirectoryEntries, teachingAssignment } from '../../data/facultyDirectory'
@@ -53,6 +53,10 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
   const [directoryProfiles, setDirectoryProfiles] = useState<Map<string, FacultyProfile>>(new Map())
   const [viewingFaculty, setViewingFaculty] = useState<FacultyEntry | null>(null)
   const [previewCredential, setPreviewCredential] = useState<{ ownerId: string; credential: Credential } | null>(null)
+
+  useEffect(() => {
+    void api.refreshSyllabusTemplate()
+  }, [])
 
   useEffect(() => {
     let mounted = true
@@ -137,9 +141,10 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
     if (!file) return
     setIsUploadingTemplate(true)
     try {
+      const uploaded = await uploadDocumentTypeFile(file, 'template')
       await api.updateSyllabusTemplate(user, {
-        fileName: file.name,
-        fileUrl: await saveUploadedFile(file),
+        fileName: uploaded.fileName,
+        fileUrl: uploaded.fileUrl,
         updatedAt: new Date().toISOString(),
         uploadedBy: `${user.name} (${user.position || 'College Secretary'})`,
         fileSize: `${Math.max(1, Math.round(file.size / 1024))} KB`,
@@ -205,7 +210,7 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
     <div className={isFacultyUser ? 'flex flex-col gap-6' : 'space-y-6'}>
       {!isFacultyUser && <PageHeader
         eyebrow="Academic Directory"
-        title={isStudent ? 'CESS Faculty' : 'Faculty Members, Subjects & Course Syllabi'}
+        title="CESS Faculty Directory"
         description="Browse College of Education and Social Sciences faculty members, their assigned teaching subjects, and official course syllabi."
       />}
 
@@ -732,6 +737,72 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
                     ))}
                   </ul>
                 )}
+              </div>
+
+              {/* Subjects Handled & Course Syllabi (viewable by others) */}
+              <div className="rounded-xl border border-ink-100 p-4 space-y-2.5">
+                <h3 className="flex items-center gap-2 text-sm font-bold text-ink-900">
+                  <BookOpen className="size-4 text-brand-600" aria-hidden />
+                  Subjects Handled &amp; Course Syllabi
+                </h3>
+                {(() => {
+                  const profileSubjects = fields?.subjects ?? []
+                  const list =
+                    profileSubjects.length > 0
+                      ? profileSubjects.map((s) => ({
+                          code: s.code,
+                          title: s.title,
+                          term: [s.semester, s.academicYear].filter(Boolean).join(' · '),
+                          syllabusFile: s.syllabusFile,
+                        }))
+                      : viewingFaculty.subjects.map((s) => ({
+                          code: s.code,
+                          title: s.title,
+                          term: [s.semester, s.academicYear].filter(Boolean).join(' · '),
+                          syllabusFile: s.syllabusFile,
+                        }))
+                  if (list.length === 0) {
+                    return <p className="text-xs text-ink-500">No subjects assigned yet.</p>
+                  }
+                  return (
+                    <ul className="divide-y divide-ink-100">
+                      {list.map((subj) => (
+                        <li key={`${subj.code}-${subj.title}`} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded bg-brand-50 px-2 py-0.5 text-xs font-bold text-brand-700 ring-1 ring-inset ring-brand-200">
+                                {subj.code}
+                              </span>
+                              <span className="text-sm font-semibold text-ink-900 wrap-anywhere">{subj.title}</span>
+                            </div>
+                            {subj.term && <p className="mt-0.5 text-xs text-ink-500">{subj.term}</p>}
+                            {!isStudent && subj.syllabusFile && (
+                              <p className="mt-1 flex items-center gap-1.5 text-xs text-ink-600 wrap-anywhere">
+                                <FileText className="size-3.5 shrink-0 text-ink-400" aria-hidden />
+                                <span>{subj.syllabusFile}</span>
+                              </p>
+                            )}
+                          </div>
+                          {!isStudent && subj.syllabusFile && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              icon={Eye}
+                              onClick={() =>
+                                setPreviewSyllabus({
+                                  faculty: viewingFaculty,
+                                  subject: { code: subj.code, title: subj.title, syllabusFile: subj.syllabusFile },
+                                })
+                              }
+                            >
+                              Preview Syllabus
+                            </Button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )
+                })()}
               </div>
             </div>
           </Dialog>
