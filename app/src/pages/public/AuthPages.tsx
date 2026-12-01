@@ -12,7 +12,7 @@ import {
   ShieldCheck,
 } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
-import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { homeFor } from '../../app/nav'
 import { useSession } from '../../app/session'
 import { Logo } from '../../components/Logo'
@@ -519,12 +519,16 @@ export function SignInPage() {
   const [regName, setRegName] = useState('')
   const [regEmail, setRegEmail] = useState('')
   const [regPassword, setRegPassword] = useState('')
+  const [regConfirmPassword, setRegConfirmPassword] = useState('')
+  const [showRegPassword, setShowRegPassword] = useState(false)
+  const [showRegConfirmPassword, setShowRegConfirmPassword] = useState(false)
   const regPasswordId = useId()
+  const regConfirmPasswordId = useId()
   const [regIdNumber, setRegIdNumber] = useState('')
   const [regRole, setRegRole] = useState<Role>('student')
   const [regOrigin, setRegOrigin] = useState<'CESS' | 'IDS'>('CESS')
   const [regDept, setRegDept] = useState('BSEd English')
-  const [regErrors, setRegErrors] = useState<{ name?: string; email?: string; dept?: string; password?: string }>({})
+  const [regErrors, setRegErrors] = useState<{ name?: string; email?: string; dept?: string; password?: string; confirmPassword?: string }>({})
   const [roleFocused, setRoleFocused] = useState(false)
   const [originFocused, setOriginFocused] = useState(false)
   const [deptFocused, setDeptFocused] = useState(false)
@@ -535,10 +539,8 @@ export function SignInPage() {
     message: string
   } | null>(null)
 
-  const fromPath = typeof state.from === 'string' ? state.from : state.from?.pathname
-
-  // Only auto-redirect if explicitly routed here from an attempted protected route
-  if (user && state.from) return <Navigate to={fromPath!} replace />
+  // After signing in, submit() navigates directly to homeFor(u.role).
+  // Avoid redirecting to a stale state.from path that may belong to a different role.
 
   const handleEmailChange = (nextEmail: string) => {
     setEmail(nextEmail)
@@ -574,13 +576,15 @@ export function SignInPage() {
   const submitRegister = async (e: FormEvent) => {
     e.preventDefault()
     setRegFeedback(null)
-    const errs: { name?: string; email?: string; dept?: string; password?: string } = {}
+    const errs: { name?: string; email?: string; dept?: string; password?: string; confirmPassword?: string } = {}
     if (!regName.trim()) errs.name = 'Please enter your full name.'
     if (!regEmail.trim()) errs.email = 'Please enter your institutional email.'
     else if (!/^[^@\s]+@msunaawan\.edu\.ph$/i.test(regEmail.trim())) {
       errs.email = 'Email must be an official @msunaawan.edu.ph address.'
     }
     if (regPassword.length < 8) errs.password = 'Choose a password of at least 8 characters.'
+    if (!regConfirmPassword) errs.confirmPassword = 'Please confirm your password.'
+    else if (regConfirmPassword !== regPassword) errs.confirmPassword = 'Passwords do not match.'
     if (!regDept.trim()) errs.dept = 'Please specify your department or degree program.'
     setRegErrors(errs)
     if (Object.keys(errs).length) {
@@ -1048,34 +1052,87 @@ export function SignInPage() {
                 )}
               </div>
 
-              {/* Password field relocated below Department */}
+              {/* Password fields relocated below Department */}
               <div>
                 <label htmlFor={regPasswordId} className="mb-1 block text-xs font-semibold text-[#1E1035]">
                   Create Password
                 </label>
-                <input
-                  id={regPasswordId}
-                  type="password"
-                  autoComplete="new-password"
-                  required
-                  minLength={8}
-                  value={regPassword}
-                  onChange={(event) => {
-                    setRegPassword(event.target.value)
-                    setRegErrors((previous) => ({ ...previous, password: undefined }))
-                  }}
-                  placeholder="Minimum 8 characters"
-                  aria-invalid={!!regErrors.password}
-                  aria-describedby={regErrors.password ? `${regPasswordId}-error` : undefined}
-                  className={cn(
-                    'h-10 w-full rounded-full bg-[#F1ECF9] px-4 text-sm text-[#1E1035] ring-1 ring-inset ring-purple-300/85 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-700 transition-all',
-                    regErrors.password && 'bg-danger-50/50 ring-danger-500 focus:ring-danger-500',
-                  )}
-                />
+                <div className="relative">
+                  <input
+                    id={regPasswordId}
+                    type={showRegPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    required
+                    minLength={8}
+                    value={regPassword}
+                    onChange={(event) => {
+                      setRegPassword(event.target.value)
+                      setRegErrors((previous) => ({ ...previous, password: undefined }))
+                    }}
+                    placeholder="Minimum 8 characters"
+                    aria-invalid={!!regErrors.password}
+                    aria-describedby={regErrors.password ? `${regPasswordId}-error` : undefined}
+                    className={cn(
+                      'h-10 w-full rounded-full bg-[#F1ECF9] pl-4 pr-11 text-sm text-[#1E1035] ring-1 ring-inset ring-purple-300/85 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-700 transition-all',
+                      regErrors.password && 'bg-danger-50/50 ring-danger-500 focus:ring-danger-500',
+                    )}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowRegPassword((prev) => !prev)}
+                    aria-label={showRegPassword ? 'Hide password' : 'Show password'}
+                    aria-pressed={showRegPassword}
+                    className="absolute right-2.5 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-full text-[#6B7280] transition-colors hover:bg-purple-200/60 hover:text-purple-900"
+                  >
+                    {showRegPassword ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
+                  </button>
+                </div>
                 {regErrors.password && (
                   <p id={`${regPasswordId}-error`} role="alert" className="mt-1 flex items-center gap-1.5 pl-3 text-xs font-medium text-danger-700">
                     <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
                     {regErrors.password}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label htmlFor={regConfirmPasswordId} className="mb-1 block text-xs font-semibold text-[#1E1035]">
+                  Confirm Password
+                </label>
+                <div className="relative">
+                  <input
+                    id={regConfirmPasswordId}
+                    type={showRegConfirmPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    required
+                    minLength={8}
+                    value={regConfirmPassword}
+                    onChange={(event) => {
+                      setRegConfirmPassword(event.target.value)
+                      setRegErrors((previous) => ({ ...previous, confirmPassword: undefined }))
+                    }}
+                    placeholder="Re-enter your password"
+                    aria-invalid={!!regErrors.confirmPassword}
+                    aria-describedby={regErrors.confirmPassword ? `${regConfirmPasswordId}-error` : undefined}
+                    className={cn(
+                      'h-10 w-full rounded-full bg-[#F1ECF9] pl-4 pr-11 text-sm text-[#1E1035] ring-1 ring-inset ring-purple-300/85 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-700 transition-all',
+                      regErrors.confirmPassword && 'bg-danger-50/50 ring-danger-500 focus:ring-danger-500',
+                    )}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowRegConfirmPassword((prev) => !prev)}
+                    aria-label={showRegConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                    aria-pressed={showRegConfirmPassword}
+                    className="absolute right-2.5 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-full text-[#6B7280] transition-colors hover:bg-purple-200/60 hover:text-purple-900"
+                  >
+                    {showRegConfirmPassword ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
+                  </button>
+                </div>
+                {regErrors.confirmPassword && (
+                  <p id={`${regConfirmPasswordId}-error`} role="alert" className="mt-1 flex items-center gap-1.5 pl-3 text-xs font-medium text-danger-700">
+                    <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
+                    {regErrors.confirmPassword}
                   </p>
                 )}
               </div>

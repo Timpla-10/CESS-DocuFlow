@@ -34,7 +34,6 @@ import {
   FilterBar,
   StatusBadge,
   WaitingTime,
-  exportDocumentsCsv,
   useDocumentFilters,
   type Filters,
 } from '../../components/documents'
@@ -378,25 +377,13 @@ export function AllDocumentsPage() {
         title="All Documents"
         description="Browse document folders and active requests by unit."
         actions={
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="secondary"
-              icon={Download}
-              onClick={() => {
-                exportDocumentsCsv(db, unitDocs, `${unitTab}_DocuFlow_Records`)
-                toast.info('Records Exported', `Exported ${unitDocs.length} ${unitTab} record(s) to CSV.`)
-              }}
-            >
-              Export {unitTab} CSV ({unitDocs.length})
-            </Button>
-            <Button
-              variant="primary"
-              onClick={() => setIsCreateDocFolderOpen(true)}
-              icon={FolderPlus}
-            >
-              Create Folder
-            </Button>
-          </div>
+          <Button
+            variant="primary"
+            onClick={() => setIsCreateDocFolderOpen(true)}
+            icon={FolderPlus}
+          >
+            Create Folder
+          </Button>
         }
       />
 

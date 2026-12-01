@@ -300,8 +300,8 @@ export function AccountPage() {
           <button
             type="button"
             onClick={() => {
-              signOut()
               navigate('/sign-in', { replace: true, state: { signedOut: true } })
+              signOut()
             }}
             className="inline-flex items-center gap-2 rounded-xl border border-danger-200 bg-white px-4 py-2 text-xs font-bold text-danger-700 shadow-2xs transition-all hover:bg-danger-50 hover:border-danger-300 active:scale-95 cursor-pointer"
           >
