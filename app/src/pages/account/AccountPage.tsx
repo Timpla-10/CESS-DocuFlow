@@ -1,7 +1,8 @@
-import { Bell, Camera, KeyRound, LogOut, Save, Shield, Trash2 } from 'lucide-react'
+import { Bell, Camera, FileSignature, KeyRound, LogOut, Save, Shield, Trash2 } from 'lucide-react'
 import { useState, type ChangeEvent, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useSession, useUser } from '../../app/session'
+import { UploadUserSignatureButton } from '../../components/DocumentSignatures'
 import { Field, Input } from '../../components/form'
 import { useToast } from '../../components/Toast'
 import { Avatar, Badge, Button, Card, CardHeader, DefinitionList, PageHeader } from '../../components/ui'
@@ -263,6 +264,52 @@ export function AccountPage() {
           />
         </div>
       </Card>
+
+      {/* Electronic Signature Upload (Approvers & Faculty) */}
+      {user.role !== 'student' && (
+        <Card className="p-6">
+          <CardHeader
+            icon={FileSignature}
+            title="Electronic Signature (E-Signature)"
+            description="Upload your electronic signature image (PNG or JPG) to use when approving or endorsing documents digitally."
+          />
+
+          <div className="mt-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <UploadUserSignatureButton user={user} />
+              {user.signatureImage && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  icon={Trash2}
+                  onClick={() => {
+                    api.updateUserSignature(user, null)
+                    toast.info('E-Signature Removed', 'Your saved electronic signature has been removed.')
+                  }}
+                >
+                  Remove E-Signature
+                </Button>
+              )}
+            </div>
+
+            {user.signatureImage ? (
+              <div className="rounded-xl border border-dashed border-ink-200 bg-ink-50/70 p-4">
+                <p className="mb-2 text-xs font-semibold text-ink-600">Saved E-Signature Preview</p>
+                <img
+                  src={user.signatureImage}
+                  alt={`Electronic signature of ${user.name}`}
+                  className="h-20 max-w-full rounded-md bg-white p-2 object-contain object-left ring-1 ring-ink-100"
+                />
+              </div>
+            ) : (
+              <p className="rounded-xl bg-ink-50 p-3.5 text-xs text-ink-600 ring-1 ring-inset ring-ink-200/70">
+                No e-signature uploaded yet. Upload a PNG or JPEG image of your signature so you can choose between wet signature and electronic signature when approving documents.
+              </p>
+            )}
+          </div>
+        </Card>
+      )}
 
       {/* Hybrid Notification Preferences */}
       <Card className="p-6">

@@ -42,6 +42,7 @@ import { useToast } from '../../components/Toast'
 import { Badge, Button, Card, EmptyState, PageHeader, Segmented, Tooltip, cn } from '../../components/ui'
 import {
   OFFICE_LABEL,
+  SHORT_OFFICE_LABEL,
   controlNumber,
   currentFiscalYear,
   docAcademicYear,
@@ -85,6 +86,7 @@ export function AllDocumentsPage() {
   // Secondary view: Folders vs Table
   const [viewMode, setViewMode] = useState<'folders' | 'table'>('folders')
   const [selectedFolderTypeId, setSelectedFolderTypeId] = useState<string | null>(null)
+  const [folderDetailTab, setFolderDetailTab] = useState<'submissions' | 'setup'>('submissions')
 
   // FilterBar state for Table View
   const { filters, setFilters, result, active, clear } = useDocumentFilters(db, unitDocs, 'oldest')
@@ -162,7 +164,7 @@ export function AllDocumentsPage() {
 
   const activeFolderIds =
     folderSubTab === 'categories'
-      ? displayedTypes.map((t) => t.id)
+      ? displayedTypes.filter((t) => !isCustomDocumentType(t.id)).map((t) => t.id)
       : customFolders.map((f) => f.id)
 
   const allVisibleFoldersSelected =
@@ -795,7 +797,72 @@ export function AllDocumentsPage() {
                 {selectedFolderType.summary}
               </p>
 
-              <div className="mt-4 space-y-2.5">
+              {/* Clear Division: Documents Inside vs Folder Setup */}
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-brand-100/70 pt-4">
+                <Segmented<'submissions' | 'setup'>
+                  label="Inside Folder View"
+                  value={folderDetailTab}
+                  onChange={setFolderDetailTab}
+                  options={[
+                    {
+                      value: 'submissions',
+                      label: 'Documents Inside',
+                      count: unitDocs.filter((d) => d.typeId === selectedFolderType.id).length,
+                    },
+                    {
+                      value: 'setup',
+                      label: 'Folder Setup (Forms, Template & Routing)',
+                      count: selectedFolderType.requirements.filter((r) => r.required).length,
+                    },
+                  ]}
+                />
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <Badge tone={selectedFolderType.audience === 'student' ? 'brand' : 'warning'} dot={false}>
+                    {selectedFolderType.audience === 'student' ? 'Students Only' : 'Faculty Only'}
+                  </Badge>
+                  <Badge tone="neutral" dot={false}>
+                    {isCustomDocumentType(selectedFolderType.id) ? 'Built-in Fallback' : 'Database Folder'}
+                  </Badge>
+                </div>
+              </div>
+            </div>
+          </Card>
+
+          {folderDetailTab === 'setup' ? (
+            <Card className="p-5 sm:p-6 space-y-6">
+              {/* Document Routing Sequence */}
+              {(() => {
+                const routeSteps =
+                  (unitTab === 'IDS' ? selectedFolderType.idsRoute : selectedFolderType.cessRoute) ??
+                  (unitTab === 'IDS' ? ['chairperson', 'ids_principal', 'dean'] : ['chairperson', 'dean'])
+                return (
+                  <div className="space-y-2">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-ink-600">
+                      Configured Document Routing Sequence
+                    </h3>
+                    <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-ink-200/80 bg-ink-50/70 p-3 text-xs font-semibold">
+                      <span className="rounded-md bg-white px-2 py-1 text-ink-800 ring-1 ring-ink-200">
+                        Secretary Check
+                      </span>
+                      {routeSteps.map((office, idx) => (
+                        <span key={`${office}-${idx}`} className="inline-flex items-center gap-1.5">
+                          <ArrowRight className="size-3.5 text-ink-400" aria-hidden />
+                          <span className="rounded-md bg-brand-100/90 px-2 py-1 text-brand-950 ring-1 ring-brand-200">
+                            {OFFICE_LABEL[office]}
+                          </span>
+                        </span>
+                      ))}
+                      <ArrowRight className="size-3.5 text-ink-400" aria-hidden />
+                      <span className="rounded-md bg-emerald-100/80 px-2 py-1 text-emerald-900 ring-1 ring-emerald-200">
+                        Release
+                      </span>
+                    </div>
+                  </div>
+                )
+              })()}
+
+              {/* Required Forms */}
+              <div className="space-y-2.5">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-ink-600">Required Forms</h3>
                 {selectedFolderType.requirements.filter((item) => item.required).length > 0 ? (
                   <div className="grid gap-2.5 sm:grid-cols-2">
@@ -850,7 +917,8 @@ export function AllDocumentsPage() {
                 )}
               </div>
 
-              <div className="mt-5 flex flex-wrap items-center gap-2.5 border-t border-brand-100/60 pt-4">
+              {/* Official Template Actions */}
+              <div className="flex flex-wrap items-center gap-2.5 border-t border-ink-100 pt-4">
                 {selectedFolderType.templateUrl ? (
                   <Button
                     variant="secondary"
@@ -892,32 +960,31 @@ export function AllDocumentsPage() {
                   onChange={(e) => handleUploadTemplate(e, selectedFolderType)}
                 />
               </div>
-            </div>
-          </Card>
-
-          {/* Submissions inside this Folder */}
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <Tooltip content="List of active submissions filed under this specific document category and academic unit" placement="top">
-                  <h3 className="inline-block cursor-help text-base font-bold text-ink-900 transition-colors hover:text-brand-700">
-                    {unitTab} Submissions in this Folder
-                  </h3>
-                </Tooltip>
-                <p className="text-xs text-ink-500">
-                  All active requests under {selectedFolderType.name} from {unitTab}
-                </p>
+            </Card>
+          ) : (
+            /* Submissions inside this Folder */
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <Tooltip content="List of active submissions filed under this specific document category and academic unit" placement="top">
+                    <h3 className="inline-block cursor-help text-base font-bold text-ink-900 transition-colors hover:text-brand-700">
+                      {unitTab} Submissions Inside This Folder
+                    </h3>
+                  </Tooltip>
+                  <p className="text-xs text-ink-500">
+                    Active requests filed under {selectedFolderType.name} ({unitTab})
+                  </p>
+                </div>
+                <span className="rounded-full bg-ink-100 px-3 py-1 text-xs font-semibold text-ink-700">
+                  {unitDocs.filter((d) => d.typeId === selectedFolderType.id).length} record(s)
+                </span>
               </div>
-              <span className="rounded-full bg-ink-100 px-3 py-1 text-xs font-semibold text-ink-700">
-                {unitDocs.filter((d) => d.typeId === selectedFolderType.id).length} record(s)
-              </span>
-            </div>
 
-            {(() => {
-              const typeDocs = unitDocs.filter((d) => d.typeId === selectedFolderType.id)
-              if (typeDocs.length === 0) {
-                return (
-                  <Card className="p-8">
+              {(() => {
+                const typeDocs = unitDocs.filter((d) => d.typeId === selectedFolderType.id)
+                if (typeDocs.length === 0) {
+                  return (
+                    <Card className="p-8">
                     <EmptyState
                       icon={FolderOpen}
                       title={`No active ${selectedFolderType.name} records for ${unitTab}`}
@@ -1007,6 +1074,7 @@ export function AllDocumentsPage() {
               )
             })()}
           </div>
+          )}
         </div>
       ) : (
         /* ------------------------------------------------------------------ */
@@ -1168,8 +1236,11 @@ export function AllDocumentsPage() {
                     </EmptyState>
                   </Card>
                 ) : (
-                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-2">
-                    {displayedTypes.map((t) => {
+                  (() => {
+                    const dbFolders = displayedTypes.filter((t) => !isCustomDocumentType(t.id))
+                    const fallbackFolders = displayedTypes.filter((t) => isCustomDocumentType(t.id))
+
+                    const renderFolderCard = (t: DocumentType, isFallback: boolean) => {
                       const typeDocs = unitDocs.filter((d) => d.typeId === t.id)
                       const toCheckCount = typeDocs.filter((d) => d.status === 'submitted').length
                       const inReviewCount = typeDocs.filter((d) => d.status === 'with_office').length
@@ -1177,23 +1248,29 @@ export function AllDocumentsPage() {
                       const returnedCount = typeDocs.filter((d) => d.status === 'returned').length
                       const rejectedCount = typeDocs.filter((d) => d.status === 'rejected').length
                       const isSelected = selectedFolderIds.includes(t.id)
+                      const reqCount = t.requirements.filter((r) => r.required).length
+                      const routeSteps =
+                        (unitTab === 'IDS' ? t.idsRoute : t.cessRoute) ??
+                        (unitTab === 'IDS' ? ['chairperson', 'ids_principal', 'dean'] : ['chairperson', 'dean'])
 
                       return (
                         <Card
                           key={t.id}
-                          onClick={isFolderSelectMode ? () => toggleFolderSelection(t.id) : undefined}
+                          onClick={isFolderSelectMode && !isFallback ? () => toggleFolderSelection(t.id) : undefined}
                           className={cn(
                             'group flex flex-col justify-between overflow-hidden transition-all duration-200',
-                            isFolderSelectMode && 'cursor-pointer',
+                            isFolderSelectMode && !isFallback && 'cursor-pointer',
                             isSelected
                               ? 'border-brand-600 bg-brand-50/30 ring-2 ring-brand-600 shadow-md'
+                              : isFallback
+                              ? 'border-dashed border-ink-300 bg-ink-50/30 hover:border-brand-400 hover:bg-white hover:shadow-sm'
                               : 'border-ink-200 hover:-translate-y-0.5 hover:border-brand-400 hover:shadow-md',
                           )}
                         >
                           <div className="p-5 sm:p-6">
                             <div className="flex items-start justify-between gap-3">
                               <div className="flex items-center gap-3">
-                                {isFolderSelectMode && (
+                                {isFolderSelectMode && !isFallback && (
                                   <span className="shrink-0 text-brand-700">
                                     {isSelected ? (
                                       <CheckSquare className="size-5 text-brand-700" />
@@ -1206,6 +1283,7 @@ export function AllDocumentsPage() {
                                   onClick={(e) => {
                                     if (isFolderSelectMode) return
                                     e.stopPropagation()
+                                    setFolderDetailTab('submissions')
                                     setSelectedFolderTypeId(t.id)
                                   }}
                                   className="flex size-12 shrink-0 cursor-pointer items-center justify-center rounded-2xl bg-brand-50 text-brand-700 ring-1 ring-brand-200/60 transition-transform group-hover:scale-105 group-hover:bg-brand-600 group-hover:text-white"
@@ -1215,6 +1293,9 @@ export function AllDocumentsPage() {
                               </div>
 
                               <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                <Badge tone={t.audience === 'student' ? 'brand' : 'warning'} dot={false}>
+                                  {t.audience === 'student' ? 'Students Only' : 'Faculty Only'}
+                                </Badge>
                                 {toCheckCount > 0 && (
                                   <Badge tone="warning" dot={false}>
                                     {toCheckCount} To Check
@@ -1241,14 +1322,17 @@ export function AllDocumentsPage() {
                                   </Badge>
                                 )}
                                 <span className="rounded-full bg-ink-100 px-2.5 py-0.5 text-xs font-semibold text-ink-700">
-                                  {typeDocs.length === 1 ? '1 record' : `${typeDocs.length} records`}
+                                  {typeDocs.length === 1 ? '1 document' : `${typeDocs.length} documents`}
                                 </span>
                               </div>
                             </div>
 
                             <div className="mt-4">
                               <h3
-                                onClick={() => setSelectedFolderTypeId(t.id)}
+                                onClick={() => {
+                                  setFolderDetailTab('submissions')
+                                  setSelectedFolderTypeId(t.id)
+                                }}
                                 className="cursor-pointer text-base font-bold text-ink-950 transition-colors group-hover:text-brand-800"
                               >
                                 {t.name}
@@ -1257,23 +1341,102 @@ export function AllDocumentsPage() {
                                 {t.summary}
                               </p>
                             </div>
+
+                            {/* Inside-folder contents preview */}
+                            {!isFallback && (
+                              <div className="mt-3.5 flex flex-wrap items-center gap-1.5 border-t border-ink-100 pt-3 text-[11px] text-ink-600">
+                                <span className="rounded bg-ink-100/80 px-2 py-0.5 font-semibold text-ink-700">
+                                  {reqCount} {reqCount === 1 ? 'required form' : 'required forms'}
+                                </span>
+                                <span className="rounded bg-ink-100/80 px-2 py-0.5 font-semibold text-ink-700">
+                                  {t.templateUrl ? 'Template attached' : 'Blank template'}
+                                </span>
+                                <span className="rounded bg-brand-50 px-2 py-0.5 font-semibold text-brand-800">
+                                  Route: {routeSteps.map((o) => SHORT_OFFICE_LABEL[o]).join(' → ')}
+                                </span>
+                              </div>
+                            )}
                           </div>
 
                           {/* Folder Card Actions */}
-                          <div className="flex items-center justify-between border-t border-ink-100 bg-ink-50/50 px-5 py-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ink-100 bg-ink-50/50 px-5 py-3">
                             <button
                               type="button"
-                              onClick={() => setSelectedFolderTypeId(t.id)}
+                              onClick={() => {
+                                setFolderDetailTab('submissions')
+                                setSelectedFolderTypeId(t.id)
+                              }}
                               className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:text-brand-900"
                             >
-                              Open Folder <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
+                              View Documents ({typeDocs.length}) <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
                             </button>
-
+                            {!isFallback && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFolderDetailTab('setup')
+                                  setSelectedFolderTypeId(t.id)
+                                }}
+                                className="text-xs font-semibold text-ink-600 hover:text-brand-800 hover:underline"
+                              >
+                                Forms &amp; Routing
+                              </button>
+                            )}
                           </div>
                         </Card>
                       )
-                    })}
-                  </div>
+                    }
+
+                    return (
+                      <div className="space-y-6">
+                        {/* Section 1: Database Document Type Folders */}
+                        <div className="space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <h3 className="text-sm font-bold text-ink-900">
+                                {unitTab} Document Type Folders ({dbFolders.length})
+                              </h3>
+                              <p className="text-xs text-ink-500">
+                                Synced with database (<code className="font-mono text-[11px]">document_type</code>) — each folder holds its own checklist, template, routing sequence, and submitted documents.
+                              </p>
+                            </div>
+                          </div>
+
+                          {dbFolders.length === 0 ? (
+                            <Card className="p-6 text-center">
+                              <p className="text-sm font-semibold text-ink-700">
+                                No database folders yet for {folderAudienceTab === 'student' ? 'Students' : folderAudienceTab === 'faculty' ? 'Faculty' : 'this unit'} in {unitTab}.
+                              </p>
+                              <p className="mt-1 text-xs text-ink-500">
+                                Click <strong>Create Folder</strong> above to add a new document type folder.
+                              </p>
+                            </Card>
+                          ) : (
+                            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-2">
+                              {dbFolders.map((t) => renderFolderCard(t, false))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Section 2: Built-in System "Others" Fallback */}
+                        {fallbackFolders.length > 0 && (
+                          <div className="space-y-3 border-t border-ink-200/80 pt-5">
+                            <div>
+                              <h3 className="text-xs font-bold uppercase tracking-wider text-ink-500">
+                                Built-in System Fallback ({fallbackFolders.length})
+                              </h3>
+                              <p className="text-xs text-ink-500">
+                                Always available for unlisted custom requests (not stored as a deletable row in <code className="font-mono text-[11px]">document_type</code>).
+                              </p>
+                            </div>
+                            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-2">
+                              {fallbackFolders.map((t) => renderFolderCard(t, true))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })()
                 )
               ) : (
                 /* CUSTOM FOLDERS GRID (PB-58) */
@@ -1671,6 +1834,7 @@ export function AllDocumentsPage() {
 
       {isCreateDocFolderOpen && <CreateDocumentFolderDialog
         defaultUnit={unitTab}
+        defaultAudience={folderAudienceTab === 'student' || folderAudienceTab === 'faculty' ? folderAudienceTab : undefined}
         onClose={() => setIsCreateDocFolderOpen(false)}
         onCreated={(type, unit) => {
           setUnitTab(unit)

@@ -4,7 +4,7 @@
 import { useSyncExternalStore } from 'react'
 import { FriendlyError, MESSAGES, docAcademicYear, fiscalYearForDate } from '../content/language'
 import { apiFetch, postJson, requestJson, storeAuthToken } from '../lib/authApi'
-import { syncFolderArchive, syncFolderCreate, syncFolderDelete, syncFolderUpdate, syncUserAvatar } from '../lib/supabase'
+import { syncFolderArchive, syncFolderCreate, syncFolderDelete, syncFolderUpdate, syncUserAvatar, syncUserSignature } from '../lib/supabase'
 import { respondToConsultation, submitConsultation } from './consultations'
 import { createCustomDocumentTypes, isCustomDocumentType } from './customDocumentTypes'
 import * as engine from './engine'
@@ -23,6 +23,7 @@ import type {
   NoticeAudience,
   NoticeStatus,
   NotificationPreference,
+  OfficeId,
   Origin,
   Role,
   SyllabusRecord,
@@ -141,12 +142,17 @@ async function mutate<T>(fn: (draft: Database, at: string) => T, requirePersiste
 interface CatalogType {
   id: string | number
   name: string
-  audience: DocumentType['audience']
+  audience?: DocumentType['audience'] | 'all'
+  target_audience?: DocumentType['audience'] | 'all'
+  configured_audience?: DocumentType['audience'] | 'all'
   origin?: Origin | 'ALL'
   summary: string
   standard_processing_days: number
   template_url?: string | null
   template_name?: string | null
+  cess_route?: OfficeId[]
+  ids_route?: OfficeId[]
+  routing_steps?: OfficeId[]
   requirements?: {
     id?: string | number | null
     form_id?: string | number | null
@@ -160,19 +166,34 @@ interface CatalogType {
   }[]
 }
 
+function resolveCatalogAudience(type: CatalogType, existing?: DocumentType): DocumentType['audience'] {
+  if (existing?.audience === 'student' || existing?.audience === 'faculty') {
+    const serverExplicit = type.configured_audience ?? type.target_audience
+    if (serverExplicit === 'student' || serverExplicit === 'faculty') return serverExplicit
+    return existing.audience
+  }
+  const candidate = type.configured_audience ?? type.target_audience ?? type.audience
+  if (candidate === 'faculty') return 'faculty'
+  return 'student'
+}
+
 function mapCatalogType(type: CatalogType, existing?: DocumentType): DocumentType {
   const id = String(type.id)
   const rawDays = Number(type.standard_processing_days) || 3
   const seenReqIds = new Set<string>()
+  const serverRoute = Array.isArray(type.routing_steps) && type.routing_steps.length > 0 ? type.routing_steps : undefined
+  const unit = type.origin === 'ALL' ? undefined : type.origin ?? existing?.unit
   return {
     ...existing,
     id,
     name: type.name,
-    audience: type.audience,
+    audience: resolveCatalogAudience(type, existing),
     summary: type.summary,
-    unit: type.origin === 'ALL' ? undefined : type.origin ?? existing?.unit,
+    unit,
     templateUrl: type.template_url ?? existing?.templateUrl,
     templateName: type.template_name ?? existing?.templateName,
+    cessRoute: type.cess_route ?? (unit === 'CESS' ? serverRoute : undefined) ?? existing?.cessRoute,
+    idsRoute: type.ids_route ?? (unit === 'IDS' ? serverRoute : undefined) ?? existing?.idsRoute,
     processingDays: existing?.processingDays ?? [rawDays, Math.max(rawDays, rawDays + 2)],
     higherApproval: existing?.higherApproval ?? [],
     requirements: (type.requirements ?? []).map((item, idx) => {
@@ -327,7 +348,16 @@ export const api = {
   checkRequirements: (user: User, docId: string, input: { decision?: 'complete' | 'return' | 'reject'; missing: string[]; reasons: string }) =>
     mutate((d, at) => engine.checkRequirements(d, user, docId, input, at)),
 
-  recordReview: (user: User, docId: string, input: { kind: engine.ReviewKind; remarks: string }) =>
+  recordReview: (
+    user: User,
+    docId: string,
+    input: {
+      kind: engine.ReviewKind
+      remarks: string
+      signatureMethod?: 'wet' | 'electronic'
+      signatureImage?: string
+    },
+  ) =>
     mutate((d, at) => engine.recordReview(d, user, docId, input, at)),
 
   sendToExternal: (
@@ -427,6 +457,22 @@ export const api = {
       return u
     }, true)
     void syncUserAvatar(user.id, avatarUrl)
+    return updated
+  },
+
+  /** Save or remove an approver's or faculty member's electronic signature and sync to backend/Supabase. */
+  updateUserSignature: (user: User, signatureImage: string | null) => {
+    const updated = mutate((d) => {
+      const u = d.users.find((x) => x.id === user.id)
+      if (!u) throw new FriendlyError('Account not found.')
+      if (signatureImage) {
+        u.signatureImage = signatureImage
+      } else {
+        delete u.signatureImage
+      }
+      return u
+    }, true)
+    void syncUserSignature(user.id, signatureImage)
     return updated
   },
 
@@ -600,8 +646,13 @@ export const api = {
               name: normalizedInput.name,
               origin: normalizedInput.unit || 'CESS',
               audience: normalizedInput.audience,
+              target_audience: normalizedInput.audience,
+              configured_audience: normalizedInput.audience,
               summary: normalizedInput.summary,
               standard_processing_days: normalizedInput.processingDays[0] || 3,
+              cess_route: normalizedInput.cessRoute,
+              ids_route: normalizedInput.idsRoute,
+              routing_steps: normalizedInput.unit === 'IDS' ? normalizedInput.idsRoute : normalizedInput.cessRoute,
               template_url: normalizedInput.templateUrl || null,
               template_name: normalizedInput.templateName || null,
             }),
@@ -611,6 +662,7 @@ export const api = {
           syncedFromServer = {
             ...normalizedInput,
             ...mapCatalogType(res.documentType, normalizedInput),
+            audience: normalizedInput.audience,
             requirements: normalizedInput.requirements,
             cessRoute: normalizedInput.cessRoute,
             idsRoute: normalizedInput.idsRoute,
@@ -624,8 +676,13 @@ export const api = {
           name: normalizedInput.name,
           origin: normalizedInput.unit || 'CESS',
           audience: normalizedInput.audience,
+          target_audience: normalizedInput.audience,
+          configured_audience: normalizedInput.audience,
           summary: normalizedInput.summary,
           standard_processing_days: normalizedInput.processingDays[0] || 3,
+          cess_route: normalizedInput.cessRoute,
+          ids_route: normalizedInput.idsRoute,
+          routing_steps: normalizedInput.unit === 'IDS' ? normalizedInput.idsRoute : normalizedInput.cessRoute,
           template_url: normalizedInput.templateUrl || null,
           template_name: normalizedInput.templateName || null,
           requirements: normalizedInput.requirements.map((r) => ({
@@ -640,6 +697,7 @@ export const api = {
           syncedFromServer = {
             ...normalizedInput,
             ...mapCatalogType(res.documentType, normalizedInput),
+            audience: normalizedInput.audience,
             cessRoute: normalizedInput.cessRoute,
             idsRoute: normalizedInput.idsRoute,
             higherApproval: normalizedInput.higherApproval,

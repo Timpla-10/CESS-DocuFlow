@@ -51,7 +51,7 @@ export function visibleNoticesCount(db: Database, u: User): number {
         if (aud === 'faculty' && u.role !== 'faculty') return false
         if (
           aud === 'reviewers' &&
-          !['chairperson', 'dean', 'ids_principal', 'ovcaa', 'vcaf', 'chancellor'].includes(u.role)
+          !['chairperson', 'dean', 'ids_principal', 'ovcaa', 'vcaf', 'ovcsas', 'chancellor'].includes(u.role)
         )
           return false
         if (aud === 'staff' && !['secretary', 'admin', 'faculty'].includes(u.role)) return false
@@ -218,6 +218,7 @@ export function navFor(role: Role): NavSection[] {
     case 'chairperson':
     case 'ovcaa':
     case 'vcaf':
+    case 'ovcsas':
     case 'chancellor':
       return [
         {
@@ -257,6 +258,7 @@ export function homeFor(role: Role): string {
     role === 'ids_principal' ||
     role === 'ovcaa' ||
     role === 'vcaf' ||
+    role === 'ovcsas' ||
     role === 'chancellor' ||
     role === 'dean'
   )

@@ -1,5 +1,5 @@
-import { AlertCircle, PenLine } from 'lucide-react'
-import { useRef, useState, type FormEvent, type PointerEvent } from 'react'
+import { AlertCircle, Check, FileSignature, PenLine, Trash2, UploadCloud } from 'lucide-react'
+import { useRef, useState, type ChangeEvent, type FormEvent, type PointerEvent } from 'react'
 import { OFFICE_LABEL, controlNumber, revisionLabel } from '../content/language'
 import { SIGNATURE_HEIGHT, SIGNATURE_WIDTH, isSignatureImage } from '../data/documentSignatures'
 import { api } from '../data/store'
@@ -10,9 +10,9 @@ import { Field, Input } from './form'
 import { useToast } from './Toast'
 import { Button } from './ui'
 
-const SIGNATURE_UPLOAD_MB = 3
+export const SIGNATURE_UPLOAD_MB = 3
 
-async function readSignatureImage(file: File): Promise<string> {
+export async function readSignatureImage(file: File): Promise<string> {
   if (file.size > SIGNATURE_UPLOAD_MB * 1024 * 1024) throw new Error(`Choose an image of ${SIGNATURE_UPLOAD_MB} MB or less.`)
   const bytes = new Uint8Array(await file.slice(0, 8).arrayBuffer())
   const isPng = [137, 80, 78, 71, 13, 10, 26, 10].every((value, index) => bytes[index] === value)
@@ -56,16 +56,17 @@ export function SignatureList({ signatures }: { signatures: DocumentSignature[] 
 export function SignDocumentDialog({ doc, user, onClose }: { doc: DocRecord; user: User; onClose: () => void }) {
   const toast = useToast()
   const [target] = useState(() => ({ id: doc.id, revision: doc.revision, control: controlNumber(doc) }))
-  const [mode, setMode] = useState<'draw' | 'upload'>('draw')
+  const [mode, setMode] = useState<'saved' | 'draw' | 'upload'>(user.signatureImage ? 'saved' : 'draw')
   const [drawing, setDrawing] = useState('')
   const [uploaded, setUploaded] = useState('')
+  const [saveToProfile, setSaveToProfile] = useState(true)
   const [reading, setReading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const canvas = useRef<HTMLCanvasElement>(null)
   const activePointer = useRef<number | null>(null)
   const lastPoint = useRef<{ x: number; y: number } | null>(null)
-  const image = mode === 'draw' ? drawing : uploaded
+  const image = mode === 'saved' ? (user.signatureImage ?? '') : mode === 'draw' ? drawing : uploaded
   const locked = reading || busy
 
   function draw(event: PointerEvent<HTMLCanvasElement>, start = false) {
@@ -129,6 +130,9 @@ export function SignDocumentDialog({ doc, user, onClose }: { doc: DocRecord; use
     setBusy(true)
     try {
       await api.signDocument(user, target.id, { revision: target.revision, image })
+      if (mode !== 'saved' && saveToProfile) {
+        api.updateUserSignature(user, image)
+      }
       toast.success('Signature applied', `Recorded for ${target.control}.`)
       onClose()
       requestAnimationFrame(() => document.getElementById('document-signatures')?.focus())
@@ -148,9 +152,23 @@ export function SignDocumentDialog({ doc, user, onClose }: { doc: DocRecord; use
     )}>
       <form id="apply-document-signature" onSubmit={sign} className="space-y-4">
         <div className="flex flex-wrap gap-2" role="group" aria-label="Signature method">
-          <Button data-autofocus variant={mode === 'draw' ? 'primary' : 'secondary'} aria-pressed={mode === 'draw'} disabled={locked} onClick={() => { setMode('draw'); setError('') }}>Draw signature</Button>
+          {user.signatureImage && (
+            <Button data-autofocus variant={mode === 'saved' ? 'primary' : 'secondary'} aria-pressed={mode === 'saved'} disabled={locked} onClick={() => { setMode('saved'); setError('') }}>Use saved e-signature</Button>
+          )}
+          <Button data-autofocus={!user.signatureImage || undefined} variant={mode === 'draw' ? 'primary' : 'secondary'} aria-pressed={mode === 'draw'} disabled={locked} onClick={() => { setMode('draw'); setError('') }}>Draw signature</Button>
           <Button variant={mode === 'upload' ? 'primary' : 'secondary'} aria-pressed={mode === 'upload'} disabled={locked} onClick={() => { setMode('upload'); setError('') }}>Upload image</Button>
         </div>
+        {mode !== 'saved' && (
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-ink-700">
+            <input
+              type="checkbox"
+              checked={saveToProfile}
+              onChange={(e) => setSaveToProfile(e.target.checked)}
+              className="accent-brand-700"
+            />
+            <span>Save this e-signature to my account for future document approvals</span>
+          </label>
+        )}
         <div hidden={mode !== 'draw'} className="space-y-2">
           <p className="text-sm text-ink-700">Use a mouse, finger, or stylus on the pad. You can also upload an image.</p>
           <div className="overflow-hidden rounded-lg border border-ink-300 bg-white">
@@ -186,5 +204,183 @@ export function SignDocumentDialog({ doc, user, onClose }: { doc: DocRecord; use
         {error && <p role="alert" className="flex items-start gap-2 rounded-lg bg-danger-50 p-3 text-sm text-danger-800"><AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden />{error}</p>}
       </form>
     </Dialog>
+  )
+}
+
+/** Button for approvers and faculty to upload/replace their saved electronic signature. */
+export function UploadUserSignatureButton({
+  user,
+  compact = false,
+  onUploaded,
+}: {
+  user: User
+  compact?: boolean
+  onUploaded?: (image: string) => void
+}) {
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+
+  const handleChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    setBusy(true)
+    try {
+      const normalized = await readSignatureImage(file)
+      api.updateUserSignature(user, normalized)
+      onUploaded?.(normalized)
+      toast.success('E-Signature Saved', 'Your electronic signature has been uploaded and saved to your account.')
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Unable to upload signature image.'
+      toast.error('Upload Failed', msg)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <label
+      className={
+        compact
+          ? 'inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-brand-200 bg-brand-50 px-2.5 py-1.5 text-xs font-bold text-brand-800 transition hover:bg-brand-100 active:scale-95'
+          : 'inline-flex cursor-pointer items-center gap-2 rounded-xl border border-brand-200 bg-brand-50 px-3.5 py-2 text-xs font-bold text-brand-800 shadow-2xs transition hover:bg-brand-100 active:scale-95'
+      }
+    >
+      <UploadCloud className="size-4 shrink-0" aria-hidden />
+      <span>{busy ? 'Uploading…' : user.signatureImage ? 'Replace E-Signature' : 'Upload E-Signature'}</span>
+      <input
+        type="file"
+        accept="image/png,image/jpeg,.png,.jpg,.jpeg"
+        className="sr-only"
+        onChange={handleChange}
+        disabled={busy}
+      />
+    </label>
+  )
+}
+
+/** Reusable Wet Signature vs Electronic Signature selector used when approving or endorsing documents. */
+export function SignatureMethodSelector({
+  user,
+  method,
+  onMethodChange,
+  error,
+}: {
+  user: User
+  method: 'wet' | 'electronic'
+  onMethodChange: (next: 'wet' | 'electronic') => void
+  error?: string
+}) {
+  const toast = useToast()
+  return (
+    <div className="space-y-3 rounded-xl border border-ink-200 bg-ink-50/50 p-4">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-bold uppercase tracking-wider text-ink-600">
+          Signature Method <span className="text-danger-600">*</span>
+        </p>
+        <span className="text-[11px] text-ink-500">Choose how you are signing this approval</span>
+      </div>
+
+      <div className="grid gap-2.5 sm:grid-cols-2" role="radiogroup" aria-label="Signature Method">
+        <button
+          type="button"
+          role="radio"
+          aria-checked={method === 'wet'}
+          onClick={() => onMethodChange('wet')}
+          className={`relative flex items-start gap-2.5 rounded-xl border p-3 text-left transition-all ${
+            method === 'wet'
+              ? 'border-brand-700 bg-white ring-2 ring-brand-600/30 shadow-2xs'
+              : 'border-ink-200 bg-white/70 hover:border-brand-300'
+          }`}
+        >
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-ink-100 text-ink-700">
+            <PenLine className="size-4" aria-hidden />
+          </span>
+          <span className="min-w-0 flex-1 pr-5">
+            <span className="block text-xs font-bold text-ink-950">Wet Signature</span>
+            <span className="mt-0.5 block text-[11px] leading-snug text-ink-600">
+              Sign the printed hardcopy manually with ink.
+            </span>
+          </span>
+          {method === 'wet' && (
+            <span className="absolute right-2.5 top-2.5 grid size-4 place-items-center rounded-full bg-brand-700 text-white">
+              <Check className="size-2.5" strokeWidth={3} aria-hidden />
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          role="radio"
+          aria-checked={method === 'electronic'}
+          onClick={() => onMethodChange('electronic')}
+          className={`relative flex items-start gap-2.5 rounded-xl border p-3 text-left transition-all ${
+            method === 'electronic'
+              ? 'border-brand-700 bg-white ring-2 ring-brand-600/30 shadow-2xs'
+              : 'border-ink-200 bg-white/70 hover:border-brand-300'
+          }`}
+        >
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-brand-50 text-brand-700">
+            <FileSignature className="size-4" aria-hidden />
+          </span>
+          <span className="min-w-0 flex-1 pr-5">
+            <span className="block text-xs font-bold text-ink-950">Electronic Signature (E-Signature)</span>
+            <span className="mt-0.5 block text-[11px] leading-snug text-ink-600">
+              Attach your uploaded e-signature digitally to this document.
+            </span>
+          </span>
+          {method === 'electronic' && (
+            <span className="absolute right-2.5 top-2.5 grid size-4 place-items-center rounded-full bg-brand-700 text-white">
+              <Check className="size-2.5" strokeWidth={3} aria-hidden />
+            </span>
+          )}
+        </button>
+      </div>
+
+      {method === 'electronic' && (
+        <div className="rounded-lg border border-ink-200 bg-white p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-ink-800">Your E-Signature</span>
+            <div className="flex items-center gap-1.5">
+              <UploadUserSignatureButton user={user} compact />
+              {user.signatureImage && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  icon={Trash2}
+                  onClick={() => {
+                    api.updateUserSignature(user, null)
+                    toast.info('E-Signature Removed', 'Your saved electronic signature was cleared.')
+                  }}
+                >
+                  Remove
+                </Button>
+              )}
+            </div>
+          </div>
+          {user.signatureImage ? (
+            <div className="rounded-md border border-dashed border-ink-200 bg-ink-50/60 p-2.5">
+              <img
+                src={user.signatureImage}
+                alt={`Electronic signature of ${user.name}`}
+                className="h-14 max-w-full object-contain object-left"
+              />
+            </div>
+          ) : (
+            <p className="text-xs text-amber-800 bg-amber-50 rounded-md px-2.5 py-2 ring-1 ring-inset ring-amber-200">
+              No e-signature uploaded yet. Click <strong>Upload E-Signature</strong> above (PNG or JPG, up to {SIGNATURE_UPLOAD_MB} MB) to attach your electronic signature.
+            </p>
+          )}
+        </div>
+      )}
+
+      {error && (
+        <p role="alert" className="flex items-center gap-1.5 text-xs font-medium text-danger-700">
+          <AlertCircle className="size-3.5 shrink-0" aria-hidden />
+          <span>{error}</span>
+        </p>
+      )}
+    </div>
   )
 }

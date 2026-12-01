@@ -13,10 +13,11 @@ export type Role =
   | 'dean'
   | 'ovcaa'
   | 'vcaf'
+  | 'ovcsas'
   | 'chancellor'
 
 /** Offices that have accounts and can hold a document (REQ-AUTH-2). */
-export type OfficeId = 'secretary' | 'chairperson' | 'ids_principal' | 'dean' | 'ovcaa' | 'vcaf' | 'chancellor'
+export type OfficeId = 'secretary' | 'chairperson' | 'ids_principal' | 'dean' | 'ovcaa' | 'vcaf' | 'ovcsas' | 'chancellor'
 
 /** Offices without accounts; the College Secretary records hand-offs for them (REQ-EXT-1). */
 export type ExternalOfficeId = string
@@ -78,6 +79,8 @@ export interface User {
   notificationPreference?: NotificationPreference
   /** Profile picture URL or compressed data URL. */
   avatarUrl?: string
+  /** Saved electronic signature image (PNG data URL) for approvers and faculty. */
+  signatureImage?: string
 }
 
 export interface Requirement {
@@ -164,6 +167,8 @@ export interface HistoryEntry {
   /** Destination office label, e.g. for "routed" or "sent_external". */
   target?: string
   remarks?: string
+  /** Signature method chosen by approver when approving/endorsing (wet ink vs electronic). */
+  signatureMethod?: 'wet' | 'electronic'
   revision: number
 }
 

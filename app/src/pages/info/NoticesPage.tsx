@@ -108,7 +108,7 @@ export function NoticesPage() {
     if (aud === 'faculty' && user.role === 'faculty') return true
     if (
       aud === 'reviewers' &&
-      ['chairperson', 'dean', 'ids_principal', 'ovcaa', 'vcaf', 'chancellor'].includes(user.role)
+      ['chairperson', 'dean', 'ids_principal', 'ovcaa', 'vcaf', 'ovcsas', 'chancellor'].includes(user.role)
     )
       return true
     if (aud === 'staff' && ['secretary', 'admin', 'faculty'].includes(user.role)) return true

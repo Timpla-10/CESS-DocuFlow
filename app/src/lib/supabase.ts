@@ -115,6 +115,8 @@ const OFFICE_NAME_TO_ID: Record<string, OfficeId> = {
   'College Dean': 'dean',
   OVCAA: 'ovcaa',
   VCAF: 'vcaf',
+  OVCAF: 'vcaf',
+  OVCSAS: 'ovcsas',
   'Office of the Chancellor': 'chancellor',
 }
 
@@ -544,6 +546,25 @@ export async function syncUserAvatar(userId: string, avatarUrl: string | null): 
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ avatar_url: avatarUrl }),
+      })
+    }
+  } catch {
+    // Backend endpoint optional — local store remains authoritative when offline
+  }
+}
+
+export async function syncUserSignature(userId: string, signatureUrl: string | null): Promise<void> {
+  try {
+    const res = await apiFetch('/api/auth/me/signature', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ signature_url: signatureUrl }),
+    })
+    if (res.status === 404) {
+      await apiFetch(`/api/auth/users/${encodeURIComponent(userId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ signature_url: signatureUrl }),
       })
     }
   } catch {

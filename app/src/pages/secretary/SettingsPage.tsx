@@ -31,8 +31,8 @@ import { api, useDb } from '../../data/store'
 import { documentTypeUnit } from '../../data/documentTypeUnit'
 import type { DocumentType, ExternalOfficeItem, OfficeId, Requirement } from '../../data/types'
 
-const REVIEW_OFFICE_CHOICES: OfficeId[] = ['chairperson', 'ids_principal', 'dean', 'ovcaa', 'vcaf', 'chancellor']
-const HIGHER_OFFICE_CHOICES: OfficeId[] = ['ovcaa', 'vcaf', 'chancellor']
+const REVIEW_OFFICE_CHOICES: OfficeId[] = ['chairperson', 'ids_principal', 'dean', 'ovcaa', 'vcaf', 'ovcsas', 'chancellor']
+const HIGHER_OFFICE_CHOICES: OfficeId[] = ['ovcaa', 'vcaf', 'ovcsas', 'chancellor']
 
 
 export function SettingsPage() {
