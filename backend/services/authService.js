@@ -132,6 +132,7 @@ function splitFullName(fullName) {
  */
 async function provisionVerifiedUser({
   email,
+  idNumber,
   password,
   name,
   role,
@@ -177,6 +178,7 @@ async function provisionVerifiedUser({
     {
       user_id: authUserId,
       university_email: cleanEmail,
+      ...(idNumber !== undefined && { id_number: idNumber }),
       first_name: firstName,
       last_name: lastName,
       department_or_office: department,
@@ -735,6 +737,7 @@ const AuthService = {
   async registerUser(input) {
     const cleanName = (input.name || '').trim();
     const cleanEmail = (input.email || '').trim().toLowerCase();
+    const idNumber = typeof input.idNumber === 'string' ? input.idNumber.trim() : '';
 
     if (!cleanName) {
       const err = new Error('Please enter your full name.');
@@ -750,6 +753,12 @@ const AuthService = {
 
     if (typeof input.password !== 'string' || input.password.length < MIN_PASSWORD_LENGTH) {
       const err = new Error('Choose a password with at least 8 characters.');
+      err.status = 400;
+      throw err;
+    }
+
+    if (!/^[0-9]{7}$/.test(idNumber)) {
+      const err = new Error('Enter the 7 digits printed on your university ID.');
       err.status = 400;
       throw err;
     }
@@ -783,6 +792,7 @@ const AuthService = {
 
     const pendingUser = await provisionVerifiedUser({
       email: cleanEmail,
+      idNumber,
       password: input.password,
       name: cleanName,
       role: requestedRole,
@@ -917,6 +927,7 @@ const AuthService = {
       const existing = await UserModel.findByEmail(cleanEmail);
       const saved = await provisionVerifiedUser({
         email: cleanEmail,
+        idNumber: item.idNumber,
         name: (item.name || '').trim(),
         role: item.role || ROLES.STUDENT,
         origin: item.origin === 'IDS' ? 'IDS' : 'CESS',
@@ -955,6 +966,7 @@ const AuthService = {
 
     return provisionVerifiedUser({
       email: cleanEmail,
+      idNumber: input.idNumber,
       password: input.password,
       name: input.name,
       role: input.role,

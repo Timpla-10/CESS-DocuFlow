@@ -20,6 +20,7 @@ import { ButtonLink, Callout, cn } from '../../components/ui'
 import { MESSAGES, friendlyError } from '../../content/language'
 import { api } from '../../data/store'
 import type { Origin, Role } from '../../data/types'
+import { institutionalIdError, institutionalIdPattern } from '../../lib/institutionalId'
 
 /**
  * Right-panel visual: Smooth purple organic wave (#7C3AED -> #581C87) curving
@@ -520,11 +521,12 @@ export function SignInPage() {
   const [regEmail, setRegEmail] = useState('')
   const [regPassword, setRegPassword] = useState('')
   const regPasswordId = useId()
+  const regIdFieldId = useId()
   const [regIdNumber, setRegIdNumber] = useState('')
   const [regRole, setRegRole] = useState<Role>('student')
   const [regOrigin, setRegOrigin] = useState<'CESS' | 'IDS'>('CESS')
   const [regDept, setRegDept] = useState('BSEd English')
-  const [regErrors, setRegErrors] = useState<{ name?: string; email?: string; dept?: string; password?: string }>({})
+  const [regErrors, setRegErrors] = useState<{ name?: string; email?: string; idNumber?: string; dept?: string; password?: string }>({})
   const [roleFocused, setRoleFocused] = useState(false)
   const [originFocused, setOriginFocused] = useState(false)
   const [deptFocused, setDeptFocused] = useState(false)
@@ -574,12 +576,14 @@ export function SignInPage() {
   const submitRegister = async (e: FormEvent) => {
     e.preventDefault()
     setRegFeedback(null)
-    const errs: { name?: string; email?: string; dept?: string; password?: string } = {}
+    const errs: typeof regErrors = {}
     if (!regName.trim()) errs.name = 'Please enter your full name.'
     if (!regEmail.trim()) errs.email = 'Please enter your institutional email.'
     else if (!/^[^@\s]+@msunaawan\.edu\.ph$/i.test(regEmail.trim())) {
       errs.email = 'Email must be an official @msunaawan.edu.ph address.'
     }
+    const idNumber = regIdNumber.trim()
+    if (!institutionalIdPattern.test(idNumber)) errs.idNumber = institutionalIdError
     if (regPassword.length < 8) errs.password = 'Choose a password of at least 8 characters.'
     if (!regDept.trim()) errs.dept = 'Please specify your department or degree program.'
     setRegErrors(errs)
@@ -593,7 +597,7 @@ export function SignInPage() {
         name: regName,
         email: regEmail,
         password: regPassword,
-        idNumber: regIdNumber,
+        idNumber,
         requestedRole: regRole,
         department: regDept,
         origin: regOrigin,
@@ -880,19 +884,6 @@ export function SignInPage() {
                 )}
               </div>
 
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-[#1E1035]">
-                  Student / Employee ID Number
-                </label>
-                <input
-                  type="text"
-                  value={regIdNumber}
-                  onChange={(e) => setRegIdNumber(e.target.value)}
-                  placeholder="e.g. 2024-0012 or EMP-2024-003"
-                  className="h-10 w-full rounded-full bg-[#F1ECF9] px-4 text-sm text-[#1E1035] ring-1 ring-inset ring-purple-300/85 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-700"
-                />
-              </div>
-
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[#1E1035]">Role</label>
@@ -971,6 +962,34 @@ export function SignInPage() {
                     </div>
                   </div>
                 </div>
+              </div>
+
+              <div>
+                <label htmlFor={regIdFieldId} className="mb-1 block text-xs font-semibold text-[#1E1035]">
+                  {regRole === 'student' ? 'Student' : 'Employee'} ID number (7 digits)
+                </label>
+                <input
+                  id={regIdFieldId}
+                  name="idNumber"
+                  type="text"
+                  inputMode="numeric"
+                  value={regIdNumber}
+                  onChange={(e) => {
+                    setRegIdNumber(e.target.value)
+                    if (regErrors.idNumber) setRegErrors((prev) => ({ ...prev, idNumber: undefined }))
+                  }}
+                  placeholder={regRole === 'student' ? 'e.g. 2024001' : 'e.g. 1024003'}
+                  required
+                  aria-invalid={!!regErrors.idNumber}
+                  aria-describedby={regErrors.idNumber ? `${regIdFieldId}-error` : undefined}
+                  className="h-10 w-full rounded-full bg-[#F1ECF9] px-4 text-sm text-[#1E1035] ring-1 ring-inset ring-purple-300/85 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-700 aria-invalid:ring-danger-500"
+                />
+                {regErrors.idNumber && (
+                  <p id={`${regIdFieldId}-error`} role="alert" className="mt-1 flex items-center gap-1.5 pl-3 text-xs font-medium text-danger-700">
+                    <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
+                    {regErrors.idNumber}
+                  </p>
+                )}
               </div>
 
               <div>

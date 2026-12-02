@@ -158,6 +158,7 @@ async function runTests() {
       method: 'POST',
       body: JSON.stringify({
         name: 'Applicant Ana Reyes',
+        idNumber: '0123456',
         email: newStudentEmail,
         password: 'applicantPass123',
         requestedRole: 'student',
@@ -167,6 +168,9 @@ async function runTests() {
     });
     if (![200, 201, 202].includes(regRes.status)) {
       throw new Error(`Registration failed: ${JSON.stringify(regRes.body)}`);
+    }
+    if (regRes.body.pending?.idNumber !== '0123456') {
+      throw new Error('Pending registration must retain the submitted seven-digit ID.');
     }
     const pendingId = regRes.body.pending?.id || regRes.body.user?.id;
     console.log(`   ✅ New applicant not on whitelist queued for Secretary verification -> Status: ${regRes.body.status}`);

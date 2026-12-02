@@ -362,7 +362,7 @@ export const api = {
       draft.whitelist = [...cachedWhitelist, ...whitelist.whitelist.map((user): WhitelistEntry => {
         const cached = draft.whitelist.find((item) => item.email === user.email)
         return {
-          id: user.id, idNumber: cached?.idNumber ?? '', name: user.name, email: user.email,
+          id: user.id, idNumber: user.idNumber || cached?.idNumber || '', name: user.name, email: user.email,
           role: user.role as WhitelistEntry['role'], department: user.department, origin: user.origin,
           term: cached?.term ?? '', status: user.active ? 'activated' : 'pre_registered',
           importedAt: cached?.importedAt || user.created_at || '', importedBy: cached?.importedBy ?? '',
@@ -370,7 +370,7 @@ export const api = {
       })]
       const cachedPending = draft.pendingRegistrations.filter((entry) => /^pr-\d+$/.test(entry.id) && !directory.users.some((item) => item.email === entry.email))
       draft.pendingRegistrations = [...cachedPending, ...pending.pendingRegistrations.map((user) => ({
-        id: user.id, name: user.name, email: user.email, requestedRole: user.role, department: user.department,
+        id: user.id, idNumber: user.idNumber, name: user.name, email: user.email, requestedRole: user.role, department: user.department,
         origin: user.origin, submittedAt: user.created_at ?? '', status: 'pending' as const,
       }))]
     })
@@ -392,7 +392,7 @@ export const api = {
     const result = await postJson<{ user: User }>('/api/auth/users', { ...input, active: existing?.active ?? true })
     await mutate((draft) => {
       const index = draft.users.findIndex((user) => user.id === result.user.id)
-      const user = { ...result.user, idNumber: input.idNumber || result.user.idNumber, position: input.position, notificationPreference: input.notificationPreference }
+      const user = { ...result.user, position: input.position, notificationPreference: input.notificationPreference }
       if (index < 0) draft.users.push(user)
       else draft.users[index] = user
     })
@@ -414,10 +414,9 @@ export const api = {
       let added = 0
       let updated = 0
       for (const user of result.entries) {
-        const input = entries.find((item) => item.email.toLowerCase() === user.email.toLowerCase())
         const index = draft.whitelist.findIndex((item) => item.email.toLowerCase() === user.email.toLowerCase())
         const entry: WhitelistEntry = {
-          id: user.id, idNumber: input?.idNumber ?? '', name: user.name, email: user.email, role: user.role as WhitelistEntry['role'],
+          id: user.id, idNumber: user.idNumber ?? '', name: user.name, email: user.email, role: user.role as WhitelistEntry['role'],
           department: user.department, origin: user.origin, term, status: user.active ? 'activated' : 'pre_registered',
           importedAt: at, importedBy: actor.name,
         }
@@ -451,7 +450,7 @@ export const api = {
     name: string
     email: string
     password: string
-    idNumber?: string
+    idNumber: string
     requestedRole: Role
     department: string
     origin?: Origin

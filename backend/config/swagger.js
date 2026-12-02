@@ -284,14 +284,13 @@ Mindanao State University at Naawan
             'application/json': {
               schema: {
                 type: 'object',
-                required: ['email', 'password', 'firstName', 'lastName'],
+                required: ['email', 'password', 'name', 'idNumber'],
                 properties: {
                   email: { type: 'string', format: 'email', example: 'newstudent@msunaawan.edu.ph' },
                   password: { type: 'string', example: 'Pass1234!' },
-                  firstName: { type: 'string', example: 'Juan' },
-                  lastName: { type: 'string', example: 'Dela Cruz' },
-                  idNumber: { type: 'string', example: '2023-0123' },
-                  role: { type: 'string', example: 'student' },
+                  name: { type: 'string', example: 'Juan Dela Cruz' },
+                  idNumber: { type: 'string', pattern: '^[0-9]{7}$', example: '0123456' },
+                  requestedRole: { type: 'string', enum: ['student', 'faculty'] },
                   origin: { type: 'string', enum: ['CESS', 'IDS'], example: 'CESS' },
                 },
               },
@@ -299,7 +298,7 @@ Mindanao State University at Naawan
           },
         },
         responses: {
-          201: { description: 'Registered or pending secretary approval' },
+          202: { description: 'Registration queued for secretary approval' },
           400: { description: 'Validation error' },
         },
       },

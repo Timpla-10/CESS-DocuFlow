@@ -125,6 +125,7 @@ END $$;
 CREATE TABLE IF NOT EXISTS "User" (
     user_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
     university_email VARCHAR(255) UNIQUE NOT NULL,
+    id_number TEXT,
     first_name VARCHAR(100) NOT NULL,
     last_name VARCHAR(100) NOT NULL,
     department_or_office VARCHAR(150),

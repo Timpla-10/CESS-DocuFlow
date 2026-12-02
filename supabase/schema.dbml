@@ -83,6 +83,7 @@ Enum notification_status {
 Table "User" {
   user_id uuid [pk, default: `gen_random_uuid()`]
   university_email varchar(255) [unique, not null, note: "University Gmail account (PB-01)"]
+  id_number text [note: "Student or employee ID number"]
   first_name varchar(100) [not null]
   last_name varchar(100) [not null]
   department_or_office varchar(150)
