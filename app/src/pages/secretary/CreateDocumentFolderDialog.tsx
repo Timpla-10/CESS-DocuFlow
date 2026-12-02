@@ -33,8 +33,6 @@ import { uploadDocumentTypeFile } from '../../lib/storedFiles'
 
 const ROUTABLE_OFFICES: OfficeId[] = ['dean', 'chairperson', 'ids_principal', 'ovcaa', 'vcaf', 'ovcsas', 'chancellor']
 const FULL_UNIVERSITY_ROUTE: OfficeId[] = ['dean', 'chairperson', 'vcaf', 'ovcsas', 'chancellor']
-const STANDARD_CESS_ROUTE: OfficeId[] = ['chairperson', 'dean']
-const STANDARD_IDS_ROUTE: OfficeId[] = ['chairperson', 'ids_principal', 'dean']
 
 interface RequiredFormDraft {
   id: string
@@ -49,7 +47,7 @@ const createBlankForm = (): RequiredFormDraft => ({
   whereToGet: '',
 })
 
-const TEMPLATE_EXT_RE = /\.docx?$/i
+const TEMPLATE_EXT_RE = /\.(pdf|docx?)$/i
 const REQUIREMENT_EXT_RE = /\.(pdf|docx?)$/i
 
 function formatFileSize(bytes: number): string {
@@ -121,7 +119,7 @@ export function CreateDocumentFolderDialog({
     if (!TEMPLATE_EXT_RE.test(file.name)) {
       setErrors((prev) => ({
         ...prev,
-        template: `Unsupported file "${file.name}". Please upload a .doc or .docx Word template.`,
+        template: `Unsupported file "${file.name}". Please upload a .pdf, .doc, or .docx template.`,
       }))
       return
     }
@@ -183,7 +181,7 @@ export function CreateDocumentFolderDialog({
 
     if (templateFile) {
       if (!TEMPLATE_EXT_RE.test(templateFile.name)) {
-        nextErrors.template = 'Document Template must be a .doc or .docx file.'
+        nextErrors.template = 'Document Template must be a .pdf, .doc, or .docx file.'
       } else if (templateFile.size === 0 || templateFile.size > MAX_FILE_MB * 1024 * 1024) {
         nextErrors.template = `Document Template must be non-empty and up to ${MAX_FILE_MB} MB.`
       }
@@ -566,56 +564,6 @@ export function CreateDocumentFolderDialog({
               </span>
             </div>
 
-            {/* Quick Route Presets */}
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-ink-500">Presets:</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setRoutingSteps([...FULL_UNIVERSITY_ROUTE])
-                  clearError('routing')
-                }}
-                className={cn(
-                  'rounded-lg px-2.5 py-1 text-xs font-semibold ring-1 transition-colors',
-                  routingSteps.join(',') === FULL_UNIVERSITY_ROUTE.join(',')
-                    ? 'bg-brand-700 text-white ring-brand-700'
-                    : 'bg-brand-50/70 text-brand-800 ring-brand-200 hover:bg-brand-100',
-                )}
-              >
-                College Dean → Chair → OVCAF → OVCSAS → OC
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setRoutingSteps([...STANDARD_CESS_ROUTE])
-                  clearError('routing')
-                }}
-                className={cn(
-                  'rounded-lg px-2.5 py-1 text-xs font-semibold ring-1 transition-colors',
-                  routingSteps.join(',') === STANDARD_CESS_ROUTE.join(',')
-                    ? 'bg-brand-700 text-white ring-brand-700'
-                    : 'bg-ink-50 text-ink-700 ring-ink-200 hover:bg-ink-100',
-                )}
-              >
-                Chair → Dean (CESS)
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setRoutingSteps([...STANDARD_IDS_ROUTE])
-                  clearError('routing')
-                }}
-                className={cn(
-                  'rounded-lg px-2.5 py-1 text-xs font-semibold ring-1 transition-colors',
-                  routingSteps.join(',') === STANDARD_IDS_ROUTE.join(',')
-                    ? 'bg-brand-700 text-white ring-brand-700'
-                    : 'bg-ink-50 text-ink-700 ring-ink-200 hover:bg-ink-100',
-                )}
-              >
-                Chair → IDS Principal → Dean
-              </button>
-            </div>
-
             {/* Add Office Buttons */}
             <div>
               <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-ink-500">
@@ -745,14 +693,14 @@ export function CreateDocumentFolderDialog({
           </section>
 
           {/* ================================================================= */}
-          {/* 5. DOCUMENT TEMPLATE ATTACHMENT (.doc / .docx, Optional)          */}
+          {/* 5. DOCUMENT TEMPLATE ATTACHMENT (.pdf / .doc / .docx, Optional)   */}
           {/* ================================================================= */}
           <section className="rounded-xl border border-ink-200/80 bg-white p-4 shadow-2xs sm:p-5">
             <div className="mb-3 flex items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold text-ink-950">Document Template</h3>
                 <p className="mt-0.5 text-xs text-ink-500">
-                  Upload an editable Word template (.doc or .docx) that requesters can download, accomplish, and submit.
+                  Upload a template (.pdf, .doc, or .docx) that requesters can download, accomplish, and submit.
                 </p>
               </div>
               <span className="shrink-0 text-xs font-medium text-ink-500">Optional</span>
@@ -769,7 +717,7 @@ export function CreateDocumentFolderDialog({
                       {templateFile.name}
                     </p>
                     <p className="text-xs text-brand-700">
-                      {formatFileSize(templateFile.size)} · Word Template Ready
+                      {formatFileSize(templateFile.size)} · Template Ready
                     </p>
                   </div>
                 </div>
@@ -779,7 +727,7 @@ export function CreateDocumentFolderDialog({
                     <span>Replace</span>
                     <input
                       type="file"
-                      accept=".doc,.docx"
+                      accept=".pdf,.doc,.docx"
                       className="sr-only"
                       onChange={handleTemplateSelect}
                     />
@@ -814,12 +762,13 @@ export function CreateDocumentFolderDialog({
                   Click to upload Document Template
                 </span>
                 <span className="mt-1 text-xs text-ink-500">
-                  Accepted formats: <strong className="font-semibold text-ink-700">.doc</strong> or{' '}
+                  Accepted formats: <strong className="font-semibold text-ink-700">.pdf</strong>,{' '}
+                  <strong className="font-semibold text-ink-700">.doc</strong>, or{' '}
                   <strong className="font-semibold text-ink-700">.docx</strong> (max {MAX_FILE_MB} MB)
                 </span>
                 <input
                   type="file"
-                  accept=".doc,.docx"
+                  accept=".pdf,.doc,.docx"
                   className="sr-only"
                   onChange={handleTemplateSelect}
                 />

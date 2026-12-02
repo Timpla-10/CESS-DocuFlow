@@ -936,6 +936,53 @@ export const api = {
     }
   },
 
+  /** Sync faculty accounts, subjects, and syllabi from the backend DB for all roles (including students). */
+  refreshFacultyDirectory: async () => {
+    await Promise.allSettled([
+      syncDirectory(),
+      (async () => {
+        const res = await requestJson<{
+          faculty?: Array<{
+            id: string
+            userId?: string
+            name: string
+            department: string
+            subjects?: Array<{ code: string; title: string; syllabus?: { fileName?: string; fileUrl?: string } | null }>
+          }>
+        }>('/api/directory/faculty')
+        if (!Array.isArray(res?.faculty)) return
+        mutate((d) => {
+          for (const entry of res.faculty!) {
+            const incomingSubjects = (entry.subjects ?? []).map((s) => ({
+              code: s.code,
+              title: s.title,
+              syllabusFile: s.syllabus?.fileName,
+            }))
+            const idx = d.faculty.findIndex(
+              (f) => f.id === entry.id || (entry.userId && f.userId === entry.userId) || f.name.toLowerCase() === entry.name.toLowerCase(),
+            )
+            if (idx >= 0) {
+              const existing = d.faculty[idx]
+              const merged = [...existing.subjects]
+              for (const sub of incomingSubjects) {
+                if (!merged.some((m) => m.code === sub.code)) merged.push(sub)
+              }
+              d.faculty[idx] = { ...existing, department: entry.department || existing.department, subjects: merged }
+            } else {
+              d.faculty.push({
+                id: entry.id,
+                userId: entry.userId,
+                name: entry.name,
+                department: entry.department,
+                subjects: incomingSubjects,
+              })
+            }
+          }
+        })
+      })(),
+    ])
+  },
+
   /** Faculty self-service: Sync subjects & syllabi edited in Faculty Profile into directory & syllabus catalog. */
   syncOwnFacultySubjects: (
     actor: User,

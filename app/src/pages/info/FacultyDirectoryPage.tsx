@@ -56,6 +56,7 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
 
   useEffect(() => {
     void api.refreshSyllabusTemplate()
+    void api.refreshFacultyDirectory()
   }, [])
 
   useEffect(() => {
@@ -72,48 +73,36 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
     }
   }, [user, profiles])
 
-  // Determine scoped faculty list by role (PM-FEEDBACK-3, 4, 5)
+  // Determine scoped faculty list by role using merged directory entries (users + subjects + syllabi)
+  const allDirectoryFaculty = facultyDirectoryEntries(db)
   const scopedFaculty = (() => {
     if (isDean) {
       // College Dean: Limited to CESS Department only (DSEE & DSSH)
-      return db.faculty.filter((f) => !f.department.toLowerCase().includes('integrated'))
+      return allDirectoryFaculty.filter((f) => !f.department.toLowerCase().includes('integrated'))
     }
     if (isIdsPrincipal) {
       // IDS Principal: Limited to IDS Department only
-      return db.faculty.filter((f) => f.department.toLowerCase().includes('integrated'))
+      return allDirectoryFaculty.filter((f) => f.department.toLowerCase().includes('integrated'))
     }
     if (isStudent) {
-      // Student: Limited to professors that teach subjects they are enrolled in this semester
-      if (user.department.toLowerCase().includes('english')) {
-        return db.faculty.filter((f) =>
-          f.subjects.some((s) => s.code.startsWith('EDUC') || s.code.startsWith('ENG')),
-        )
-      }
-      if (user.department.toLowerCase().includes('social')) {
-        return db.faculty.filter((f) =>
-          f.subjects.some((s) => s.code.startsWith('SOCSCI')),
-        )
-      }
-      if (user.origin === 'IDS' || user.department.toLowerCase().includes('ids')) {
-        return db.faculty.filter((f) => f.department.toLowerCase().includes('integrated'))
-      }
-      return db.faculty.filter((f) =>
-        user.origin === 'IDS'
+      const isIdsStudent = user.origin === 'IDS' || user.department.toLowerCase().includes('integrated') || user.department.toLowerCase().includes('ids')
+      return allDirectoryFaculty.filter((f) =>
+        isIdsStudent
           ? f.department.toLowerCase().includes('integrated')
           : !f.department.toLowerCase().includes('integrated'),
       )
     }
     if (isFacultyUser) {
-      return facultyDirectoryEntries(db)
+      return allDirectoryFaculty
     }
     // College Secretary: Full directory with unit filtering
     if (secretaryUnit === 'CESS') {
-      return db.faculty.filter((f) => !f.department.toLowerCase().includes('integrated'))
+      return allDirectoryFaculty.filter((f) => !f.department.toLowerCase().includes('integrated'))
     }
     if (secretaryUnit === 'IDS') {
-      return db.faculty.filter((f) => f.department.toLowerCase().includes('integrated'))
+      return allDirectoryFaculty.filter((f) => f.department.toLowerCase().includes('integrated'))
     }
-    return db.faculty
+    return allDirectoryFaculty
   })()
 
   const facultyList = scopedFaculty.filter((f) => {
@@ -320,7 +309,7 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
           <div className="flex items-center gap-2">
             <Info className="size-4 shrink-0 text-brand-700" />
             <span>
-              <strong>Enrolled Faculty Directory:</strong> Displaying assigned professors and course subjects for your enrolled department. Course syllabi are restricted to faculty and college reviewers.
+              <strong>Enrolled Faculty Directory:</strong> Browse faculty profiles, areas of expertise, assigned subjects, and course syllabi for your unit.
             </span>
           </div>
           <Badge tone="brand" className="shrink-0 whitespace-nowrap [&>span]:whitespace-nowrap">🎓 1st Semester AY 2026-2027</Badge>
@@ -407,7 +396,7 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
                   )}
                 </div>
 
-                {isFacultyUser && <div className="space-y-2 border-b border-ink-100 p-5 text-sm text-ink-700 empty:hidden">
+                <div className="space-y-2 border-b border-ink-100 p-5 text-sm text-ink-700 empty:hidden">
                   {(profile?.email ?? account?.email) && <p className="wrap-anywhere">{profile?.email ?? account?.email}</p>}
                   {profile?.specialties && <p><strong>Areas of expertise</strong> · {profile.specialties}</p>}
                   {profile?.biography && <p className="whitespace-pre-wrap wrap-anywhere">{profile.biography}</p>}
@@ -417,7 +406,7 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
                       <ul>{profile[group].map((entry) => <li key={entry.id}>{[entry.title, entry.institution, entry.year].filter(Boolean).join(' · ')}</li>)}</ul>
                     </section>
                   ))}
-                </div>}
+                </div>
                 <div className="p-5">
                   <div className="mb-3 flex items-center justify-between">
                     <p className="text-xs font-bold uppercase tracking-wider text-ink-500">
@@ -448,7 +437,7 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
                               </span>
                               <span className="text-xs font-semibold text-ink-900 truncate">{sub.title}</span>
                             </div>
-                            {!isStudent && sub.syllabusFile && (
+                            {sub.syllabusFile && (
                               <p className="mt-1 flex items-center gap-1.5 truncate text-[11px] text-ink-500">
                                 <FileText className="size-3 text-ink-400 shrink-0" />
                                 <span className="truncate">{sub.syllabusFile}</span>
@@ -457,8 +446,8 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
                           </div>
 
                           <div className="flex shrink-0 items-center gap-2">
-                            {/* Faculty can read syllabi in the directory. Only the owner can change a file. */}
-                            {!isStudent && sub.syllabusFile ? (
+                            {/* Faculty, staff, and students can read syllabi in the directory. Only the owner can change a file. */}
+                            {sub.syllabusFile ? (
                                 <div className="flex items-center gap-1.5">
                                   <button
                                     type="button"
@@ -479,7 +468,7 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
                                     <span>Syllabus</span>
                                   </button>
                                 </div>
-                            ) : !isStudent && !isMyProfile ? (
+                            ) : !isMyProfile ? (
                               <span className="text-[11px] italic text-ink-400">No syllabus uploaded</span>
                             ) : null}
 
@@ -776,14 +765,14 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
                               <span className="text-sm font-semibold text-ink-900 wrap-anywhere">{subj.title}</span>
                             </div>
                             {subj.term && <p className="mt-0.5 text-xs text-ink-500">{subj.term}</p>}
-                            {!isStudent && subj.syllabusFile && (
+                            {subj.syllabusFile && (
                               <p className="mt-1 flex items-center gap-1.5 text-xs text-ink-600 wrap-anywhere">
                                 <FileText className="size-3.5 shrink-0 text-ink-400" aria-hidden />
                                 <span>{subj.syllabusFile}</span>
                               </p>
                             )}
                           </div>
-                          {!isStudent && subj.syllabusFile && (
+                          {subj.syllabusFile && (
                             <Button
                               size="sm"
                               variant="secondary"

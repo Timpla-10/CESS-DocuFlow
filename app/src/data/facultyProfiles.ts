@@ -1,4 +1,5 @@
 import { FriendlyError } from '../content/language'
+import { apiFetch } from '../lib/authApi'
 import { browserRequest, runBrowserTransaction } from '../lib/browserStorage'
 import { accountOrigin, canReviewAcademicUnit } from './academicScopes'
 import { getDb } from './store'
@@ -146,8 +147,23 @@ export async function loadFacultyDirectoryFields(viewer: User): Promise<Map<stri
 /** Load read-only faculty profile summaries (without file blobs) for the View Profile dialog in the directory. */
 export async function loadDirectoryProfilesForView(viewer: User): Promise<Map<string, FacultyProfile>> {
   activeUser(viewer.id)
-  const records = await browserRequest<StoredProfile[]>(profileStore, 'readonly', (store) => store.getAll())
-  return new Map(records.map((record) => [record.ownerId, stripFiles(record)]))
+  const map = new Map<string, FacultyProfile>()
+  const localRecords = await browserRequest<StoredProfile[]>(profileStore, 'readonly', (store) => store.getAll())
+  for (const record of localRecords) {
+    map.set(record.ownerId, stripFiles(record))
+  }
+  try {
+    const res = await apiFetch('/api/faculty-profiles')
+    if (res.ok) {
+      const payload = (await res.json()) as { profiles?: FacultyProfile[] }
+      for (const p of payload?.profiles ?? []) {
+        if (p?.ownerId) map.set(p.ownerId, p)
+      }
+    }
+  } catch {
+    // Fallback to local IndexedDB profiles when offline or endpoint not yet deployed
+  }
+  return map
 }
 
 export async function listFacultyProfiles(viewer: User): Promise<FacultyProfileSummary[]> {
@@ -208,7 +224,15 @@ export async function saveFacultyProfile(viewer: User, input: ProfileInput): Pro
           credentials: [...(existing?.credentials ?? []).filter((credential) => input.keep.includes(credential.id)), ...uploads],
         }
         store.put(updated)
-        setResult(stripFiles(updated))
+        const result = stripFiles(updated)
+        void apiFetch(`/api/faculty-profiles/${encodeURIComponent(viewer.id)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(result),
+        }).catch(() => {
+          // Optional server sync — IndexedDB remains updated locally
+        })
+        setResult(result)
       } catch (error) { fail(error) }
     }
   })
