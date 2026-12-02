@@ -25,6 +25,9 @@ router.get('/health', (req, res) => {
 // PB-10, PB-11 & PB-44: Alias /api/document-types for direct client access
 router.get('/document-types', verifyUser, DocumentController.listDocumentTypes);
 router.post('/document-types', verifyUser, requireAction('manage_requirements'), optionalSingleFile(['templateFile', 'template', 'file']), DocumentController.createDocumentType);
+router.post('/document-types/files', verifyUser, requireAction('manage_requirements'), optionalSingleFile(['file', 'templateFile', 'template']), DocumentController.uploadDocumentTypeFile);
+router.get('/document-types/files/:fileId/download', verifyUser, DocumentController.downloadDocumentTypeFile);
+router.get('/document-types/files/:fileId/preview', verifyUser, DocumentController.previewDocumentTypeFile);
 router.get('/document-types/:id', verifyUser, DocumentController.getDocumentType);
 router.put('/document-types/:id', verifyUser, requireAction('manage_requirements'), optionalSingleFile(['templateFile', 'template', 'file']), DocumentController.updateDocumentType);
 router.delete('/document-types/:id', verifyUser, requireAction('manage_requirements'), DocumentController.deleteDocumentType);

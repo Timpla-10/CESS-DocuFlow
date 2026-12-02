@@ -1,4 +1,5 @@
 const DirectoryModel = require('../models/directoryModel');
+const FileStorageService = require('../services/fileStorageService');
 const {
   ROLES,
   normalizeUnit,
@@ -9,6 +10,16 @@ const {
   canManageSyllabus,
   canPerformAction,
 } = require('../utils/roles');
+
+function formatSyllabusWithLinks(syllabus) {
+  if (!syllabus) return null;
+  const id = syllabus.id;
+  return {
+    ...syllabus,
+    downloadUrl: id ? `/api/directory/syllabi/${encodeURIComponent(id)}/download` : syllabus.fileUrl || null,
+    previewUrl: id ? `/api/directory/syllabi/${encodeURIComponent(id)}/preview` : null,
+  };
+}
 
 function sanitizeFacultyForViewer(viewer, facultyEntry) {
   const unit = getFacultyUnit(facultyEntry);
@@ -29,7 +40,7 @@ function sanitizeFacultyForViewer(viewer, facultyEntry) {
       canManageSyllabus: managePerm.allowed,
       syllabusHidden: hasSyllabus && !viewPerm.allowed,
       syllabusRestrictionReason: viewPerm.allowed ? null : viewPerm.reason,
-      syllabus: viewPerm.allowed && subj.syllabus ? { ...subj.syllabus } : null,
+      syllabus: viewPerm.allowed && subj.syllabus ? formatSyllabusWithLinks(subj.syllabus) : null,
     };
   });
 
@@ -138,7 +149,7 @@ const DirectoryController = {
           IDS: idsList,
         },
         faculty: scoped,
-        officialTemplate: DirectoryModel.getOfficialTemplate(),
+        officialTemplate: await DirectoryModel.resolveOfficialTemplate(),
       });
     } catch (err) {
       console.error('browseDirectory error:', err);
@@ -424,7 +435,7 @@ const DirectoryController = {
           const perm = canViewSyllabus(req.user, fac, subj);
           if (perm.allowed) {
             syllabi.push({
-              ...subj.syllabus,
+              ...formatSyllabusWithLinks(subj.syllabus),
               subjectId: subj.subjectId,
               subjectCode: subj.code,
               subjectTitle: subj.title,
@@ -478,7 +489,7 @@ const DirectoryController = {
       const unit = getFacultyUnit(found.faculty);
       return res.json({
         syllabus: {
-          ...found.syllabus,
+          ...formatSyllabusWithLinks(found.syllabus),
           subjectId: found.subject.subjectId,
           subjectCode: found.subject.code,
           subjectTitle: found.subject.title,
@@ -520,9 +531,16 @@ const DirectoryController = {
         overwrite,
       } = req.body || {};
 
-      if (!subjectCode || (!fileUrl && !fileName)) {
+      const uploaded = req.uploadedFile || req.file || null;
+      const incoming = FileStorageService.parseIncomingFile(uploaded || req.body || {}, {
+        defaultName: fileName || `${subjectCode}_Syllabus`,
+        kind: 'document',
+      });
+
+      const effectiveFileName = fileName || incoming?.fileName;
+      if (!subjectCode || (!fileUrl && !effectiveFileName)) {
         return res.status(400).json({
-          error: 'subjectCode and fileName (or fileUrl) are required to upload a syllabus.',
+          error: 'subjectCode and fileName (or fileUrl / uploaded file) are required to upload a syllabus.',
         });
       }
 
@@ -558,6 +576,18 @@ const DirectoryController = {
         });
       }
 
+      let persistedStorage = null;
+      if (incoming) {
+        persistedStorage = await FileStorageService.uploadFile({
+          fileName: effectiveFileName,
+          buffer: incoming.buffer,
+          mimeType: incoming.mimeType,
+          category: 'syllabi',
+          scopeId: String(subjectCode || 'course').toUpperCase(),
+          kind: 'document',
+        });
+      }
+
       const saved = await DirectoryModel.upsertSyllabus({
         faculty: targetFaculty,
         subjectCode,
@@ -565,28 +595,116 @@ const DirectoryController = {
         description,
         academicYear: academicYear || '2026-2027',
         semester: semester || '1st Semester',
-        fileUrl,
-        fileName,
+        fileUrl: persistedStorage ? persistedStorage.storagePath : fileUrl,
+        fileName: persistedStorage ? persistedStorage.fileName : effectiveFileName,
         uploadedBy: req.user.name,
         uploadedByUserId: req.user.id,
         overwrite: overwrite !== false && overwrite !== 'false',
       });
 
+      if (persistedStorage && saved?.id) {
+        DirectoryModel.registerSyllabusStorageMeta(saved.id, {
+          storagePath: persistedStorage.storagePath,
+          fileName: persistedStorage.fileName,
+          mimeType: persistedStorage.mimeType,
+        });
+      }
+
       return res.status(201).json({
         message: saved.overwritten ? 'Syllabus replaced successfully (previous version archived).' : 'Syllabus saved successfully.',
         syllabus: {
-          ...saved,
+          ...formatSyllabusWithLinks(saved),
           facultyId: targetFaculty.id,
           facultyName: targetFaculty.name,
           unit: getFacultyUnit(targetFaculty),
         },
       });
     } catch (err) {
-      if (err.status === 409) {
-        return res.status(409).json({ error: err.message, code: err.code || 'SYLLABUS_ALREADY_EXISTS' });
+      if (err.status) {
+        return res.status(err.status).json({ error: err.message, code: err.code || undefined });
       }
       console.error('uploadOrReplaceSyllabus error:', err);
       return res.status(500).json({ error: 'Failed to save syllabus.' });
+    }
+  },
+
+  /**
+   * GET /api/directory/syllabi/:syllabusId/download
+   * Enforces strict syllabus RBAC and streams the real uploaded binary file.
+   */
+  async downloadSyllabus(req, res) {
+    try {
+      const { syllabusId } = req.params;
+      const found = await DirectoryModel.findSyllabusById(syllabusId);
+      if (!found) {
+        return res.status(404).json({ error: 'Syllabus not found.' });
+      }
+      const perm = canViewSyllabus(req.user, found.faculty, found.subject);
+      if (!perm.allowed) {
+        return res.status(403).json({
+          error: perm.reason || 'Forbidden: You are not permitted to access this syllabus.',
+        });
+      }
+
+      const binary = await DirectoryModel.getSyllabusBinary(found);
+      if (!binary) {
+        return res.status(404).json({
+          error: 'No uploaded syllabus binary file is stored yet for this subject.',
+        });
+      }
+
+      return FileStorageService.streamFileResponse(res, {
+        buffer: binary.buffer,
+        mimeType: binary.mimeType,
+        fileName: binary.fileName || found.syllabus.fileName,
+        disposition: 'attachment',
+      });
+    } catch (err) {
+      if (err.status) {
+        return res.status(err.status).json({ error: err.message, code: err.code || undefined });
+      }
+      console.error('downloadSyllabus error:', err);
+      return res.status(500).json({ error: 'Failed to download syllabus file.' });
+    }
+  },
+
+  /**
+   * GET /api/directory/syllabi/:syllabusId/preview
+   * Enforces strict syllabus RBAC and renders `.docx` as clean HTML or streams PDF/image inline.
+   */
+  async previewSyllabus(req, res) {
+    try {
+      const { syllabusId } = req.params;
+      const found = await DirectoryModel.findSyllabusById(syllabusId);
+      if (!found) {
+        return res.status(404).json({ error: 'Syllabus not found.' });
+      }
+      const perm = canViewSyllabus(req.user, found.faculty, found.subject);
+      if (!perm.allowed) {
+        return res.status(403).json({
+          error: perm.reason || 'Forbidden: You are not permitted to access this syllabus.',
+        });
+      }
+
+      const binary = await DirectoryModel.getSyllabusBinary(found);
+      if (!binary) {
+        return res.status(404).json({
+          error: 'No uploaded syllabus binary file is stored yet for this subject.',
+        });
+      }
+
+      return FileStorageService.streamPreviewResponse(res, {
+        buffer: binary.buffer,
+        mimeType: binary.mimeType,
+        fileName: binary.fileName || found.syllabus.fileName,
+        raw: req.query.raw === 'true',
+      });
+    } catch (err) {
+      if (err.status) {
+        return res.status(err.status).json({ error: err.message, code: err.code || undefined });
+      }
+      console.error('previewSyllabus error:', err);
+      return res.status(500).json({ error: 'Failed to preview syllabus file.' });
     }
   },
 
@@ -623,43 +741,46 @@ const DirectoryController = {
    * GET /api/directory/template
    */
   async getTemplate(req, res) {
-    return res.json({
-      template: DirectoryModel.getOfficialTemplate(),
-    });
+    try {
+      const template = await DirectoryModel.resolveOfficialTemplate();
+      return res.json({ template });
+    } catch (err) {
+      console.error('getTemplate error:', err);
+      return res.status(500).json({ error: 'Failed to retrieve official syllabus template.' });
+    }
   },
 
   /**
    * GET /api/directory/template/download (PB-40)
    * Future downloads always resolve to the current official template version.
+   * Streams the genuine binary file (never fake text or index.html) when `?download=true|1` or `?stream=true`.
    */
   async downloadTemplate(req, res) {
     try {
+      await DirectoryModel.resolveOfficialTemplate();
       const payload = DirectoryModel.getTemplateDownloadPayload();
       const wantsFileStream =
         String(req.query.download || '').toLowerCase() === 'true' ||
         req.query.download === '1' ||
+        String(req.query.stream || '').toLowerCase() === 'true' ||
         req.query.raw === '1';
 
       if (wantsFileStream) {
-        res.setHeader('Content-Disposition', `attachment; filename="${payload.fileName}"`);
-        res.setHeader('X-Template-Version', String(payload.version || 1));
-        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-        return res.send(
-          `MSU-Naawan CESS Official Syllabus Template\n` +
-            `Version: v${payload.version}\n` +
-            `File Name: ${payload.fileName}\n` +
-            `Academic Term: ${payload.academicTerm || 'Current'}\n` +
-            `Effective Date: ${payload.effectiveDate || ''}\n` +
-            `Updated By: ${payload.uploadedBy}\n` +
-            `Updated At: ${payload.updatedAt}\n` +
-            `Reference URL: ${payload.resolvedUrl}\n`
-        );
+        const binary = await DirectoryModel.getOfficialTemplateBinary();
+        res.setHeader('X-Template-Version', String(binary.version || payload.version || 1));
+        return FileStorageService.streamFileResponse(res, {
+          buffer: binary.buffer,
+          mimeType: binary.mimeType,
+          fileName: binary.fileName || payload.fileName,
+          disposition: 'attachment',
+        });
       }
 
       return res.json({
         message: 'Current official syllabus template ready for download.',
         template: payload,
         downloadUrl: payload.resolvedUrl,
+        previewUrl: payload.previewUrl,
         fileName: payload.fileName,
         version: payload.version,
         downloadedAt: payload.downloadedAt,
@@ -671,12 +792,33 @@ const DirectoryController = {
   },
 
   /**
+   * GET /api/directory/template/preview
+   * Renders `.docx` official syllabus template as sanitized read-only HTML (via mammoth)
+   * or streams PDF/image inline so all authorized users can view it directly in-app.
+   */
+  async previewTemplate(req, res) {
+    try {
+      const binary = await DirectoryModel.getOfficialTemplateBinary();
+      res.setHeader('X-Template-Version', String(binary.version || 1));
+      return FileStorageService.streamPreviewResponse(res, {
+        buffer: binary.buffer,
+        mimeType: binary.mimeType,
+        fileName: binary.fileName,
+        raw: req.query.raw === 'true',
+      });
+    } catch (err) {
+      console.error('previewTemplate error:', err);
+      return res.status(500).json({ error: 'Failed to preview official syllabus template.' });
+    }
+  },
+
+  /**
    * GET /api/directory/template/history (PB-40)
    */
   async getTemplateHistory(req, res) {
     try {
       const history = DirectoryModel.getTemplateHistory();
-      const current = DirectoryModel.getOfficialTemplate();
+      const current = await DirectoryModel.resolveOfficialTemplate();
       return res.json({
         currentVersion: current.version,
         total: history.length,
@@ -690,6 +832,7 @@ const DirectoryController = {
 
   /**
    * PUT / POST /api/directory/template (PB-40: Secretary-only, versioned, non-overwriting, auto-announces change)
+   * Accepts multipart file upload, base64 payload, or an already-uploaded `/api/document-types/files/:id/download` URL.
    */
   async updateTemplate(req, res) {
     try {
@@ -712,9 +855,30 @@ const DirectoryController = {
         targetAudience,
       } = req.body || {};
 
-      if (!fileName || !String(fileName).trim()) {
+      const uploaded = req.uploadedFile || req.file || null;
+      const incoming = FileStorageService.parseIncomingFile(uploaded || req.body || {}, {
+        defaultName: fileName || 'CESS_Official_Course_Syllabus_Template.docx',
+        kind: 'document',
+      });
+      const resolvedFileName = String(fileName || incoming?.fileName || '').trim();
+
+      if (!resolvedFileName) {
         return res.status(400).json({ error: 'fileName is required.' });
       }
+
+      const storedBinary = await DirectoryModel.persistOfficialTemplateBinary({
+        fileName: resolvedFileName,
+        buffer: incoming?.buffer || null,
+        mimeType: incoming?.mimeType || req.body?.mimeType || '',
+        fileUrl,
+      });
+
+      const computedSize =
+        storedBinary?.sizeKb
+          ? `${storedBinary.sizeKb} KB`
+          : incoming?.sizeKb
+          ? `${incoming.sizeKb} KB`
+          : fileSize;
 
       // Verify existing faculty syllabi remain completely untouched
       const catalog = await DirectoryModel.getRawCatalog();
@@ -724,9 +888,11 @@ const DirectoryController = {
       );
 
       const { template, previousTemplate, historyEntry } = DirectoryModel.updateOfficialTemplate({
-        fileName,
-        fileUrl,
-        fileSize,
+        fileName: storedBinary?.fileName || resolvedFileName,
+        fileUrl: storedBinary ? '/api/directory/template/download?download=true' : fileUrl,
+        storagePath: storedBinary?.storagePath || null,
+        mimeType: storedBinary?.mimeType || incoming?.mimeType || null,
+        fileSize: computedSize,
         description,
         academicTerm,
         effectiveDate,
@@ -1077,15 +1243,33 @@ const DirectoryController = {
       }
 
       const { fileUrl, fileName, academicYear, semester, changeNotes } = req.body || {};
-      if (!fileUrl && !fileName && !academicYear && !semester) {
+      const uploaded = req.uploadedFile || req.file || null;
+      const incoming = FileStorageService.parseIncomingFile(uploaded || req.body || {}, {
+        defaultName: fileName || `${found.subject?.code || 'course'}_Syllabus`,
+        kind: 'document',
+      });
+
+      if (!incoming && !fileUrl && !fileName && !academicYear && !semester) {
         return res.status(400).json({
-          error: 'Provide at least one updated field (fileName, fileUrl, academicYear, or semester).',
+          error: 'Provide at least one updated field (file, fileName, fileUrl, academicYear, or semester).',
+        });
+      }
+
+      let persistedStorage = null;
+      if (incoming) {
+        persistedStorage = await FileStorageService.uploadFile({
+          fileName: fileName || incoming.fileName,
+          buffer: incoming.buffer,
+          mimeType: incoming.mimeType,
+          category: 'syllabi',
+          scopeId: String(found.subject?.code || syllabusId).toUpperCase(),
+          kind: 'document',
         });
       }
 
       const updated = await DirectoryModel.updateSyllabusById(syllabusId, {
-        fileUrl,
-        fileName,
+        fileUrl: persistedStorage ? persistedStorage.storagePath : fileUrl,
+        fileName: persistedStorage ? persistedStorage.fileName : fileName,
         academicYear,
         semester,
         changeNotes,
@@ -1093,10 +1277,18 @@ const DirectoryController = {
         actorUserId: req.user.id,
       });
 
+      if (persistedStorage && updated?.id) {
+        DirectoryModel.registerSyllabusStorageMeta(updated.id, {
+          storagePath: persistedStorage.storagePath,
+          fileName: persistedStorage.fileName,
+          mimeType: persistedStorage.mimeType,
+        });
+      }
+
       return res.json({
         message: 'Syllabus updated successfully (previous version archived).',
         syllabus: {
-          ...updated,
+          ...formatSyllabusWithLinks(updated),
           facultyId: found.faculty.id,
           facultyName: found.faculty.name,
           unit: getFacultyUnit(found.faculty),
@@ -1104,6 +1296,9 @@ const DirectoryController = {
         history: DirectoryModel.getSyllabusHistory(syllabusId),
       });
     } catch (err) {
+      if (err.status) {
+        return res.status(err.status).json({ error: err.message, code: err.code || undefined });
+      }
       console.error('updateSyllabus error:', err);
       return res.status(500).json({ error: 'Failed to update syllabus.' });
     }

@@ -161,6 +161,7 @@ const PRIVILEGED_ROLES = new Set([
   ROLES.DEAN,
   ROLES.OVCAA,
   ROLES.VCAF,
+  ROLES.OVCSAS,
   ROLES.CHANCELLOR,
 ]);
 
@@ -423,9 +424,91 @@ async function findSupabaseAuthUser({ existingUserId = null, email }) {
   return null;
 }
 
+const ID_NUMBER_MIN_LENGTH = 4;
+const ID_NUMBER_MAX_LENGTH = 20;
+const ID_NUMBER_MAX_PURE_DIGITS = 12;
+
+const ID_NUMBER_POLICY = {
+  minLength: ID_NUMBER_MIN_LENGTH,
+  maxLength: ID_NUMBER_MAX_LENGTH,
+  maxPureDigits: ID_NUMBER_MAX_PURE_DIGITS,
+  pattern: '^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$',
+  examples: {
+    student: ['2024-0012', '2026-0145', '1016773'],
+    employee: ['EMP-2026-10', 'FAC-2026-01', 'IDS-2026-01'],
+  },
+  summary:
+    '4 to 20 characters using letters, numbers, and single hyphens only (at least 1 digit; max 12 pure digits; e.g. 2024-0012 or EMP-2026-10).',
+};
+
 function normalizeIdNumber(value) {
   if (value === undefined || value === null) return '';
   return String(value).trim().slice(0, 50);
+}
+
+/**
+ * Validates institutional Student / Employee ID numbers when provided.
+ * Blocks overlong garbage (e.g. "123123123123123123123"), invalid symbols,
+ * letters-only values, and repeated single-character junk ("00000000").
+ */
+function validateIdNumber(value, { required = false } = {}) {
+  if (value === undefined || value === null || String(value).trim() === '') {
+    if (required) {
+      const err = new Error('Please enter your Student or Employee ID number.');
+      err.status = 400;
+      err.code = 'INVALID_ID_NUMBER';
+      throw err;
+    }
+    return '';
+  }
+
+  const raw = String(value).trim();
+
+  if (raw.length < ID_NUMBER_MIN_LENGTH || raw.length > ID_NUMBER_MAX_LENGTH) {
+    const err = new Error(
+      `ID number must be between ${ID_NUMBER_MIN_LENGTH} and ${ID_NUMBER_MAX_LENGTH} characters (e.g., 2024-0012 or EMP-2026-10).`
+    );
+    err.status = 400;
+    err.code = 'INVALID_ID_NUMBER';
+    throw err;
+  }
+
+  if (!/^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(raw)) {
+    const err = new Error(
+      'ID number may only contain letters, numbers, and single hyphens (e.g., 2024-0012 or EMP-2026-10).'
+    );
+    err.status = 400;
+    err.code = 'INVALID_ID_NUMBER';
+    throw err;
+  }
+
+  if (!/[0-9]/.test(raw)) {
+    const err = new Error(
+      'ID number must include at least one digit (e.g., 2024-0012 or EMP-2026-10).'
+    );
+    err.status = 400;
+    err.code = 'INVALID_ID_NUMBER';
+    throw err;
+  }
+
+  if (/^\d+$/.test(raw) && raw.length > ID_NUMBER_MAX_PURE_DIGITS) {
+    const err = new Error(
+      `Numeric ID numbers cannot exceed ${ID_NUMBER_MAX_PURE_DIGITS} digits (e.g., 2024-0012 or 1016773).`
+    );
+    err.status = 400;
+    err.code = 'INVALID_ID_NUMBER';
+    throw err;
+  }
+
+  const compact = raw.replace(/-/g, '').toLowerCase();
+  if (/^(.)\1+$/.test(compact)) {
+    const err = new Error('Please enter a valid institutional Student or Employee ID number.');
+    err.status = 400;
+    err.code = 'INVALID_ID_NUMBER';
+    throw err;
+  }
+
+  return raw;
 }
 
 function isMissingColumnError(error) {
@@ -1538,7 +1621,7 @@ const AuthService = {
         .join(' ');
     const cleanName = String(composedName || '').trim().slice(0, 200);
     const cleanEmail = String(input.email || '').trim().toLowerCase();
-    const cleanIdNumber = normalizeIdNumber(input.idNumber ?? input.id_number);
+    const rawIdNumberInput = input.idNumber ?? input.id_number;
     const cleanDepartment = String(input.department || 'General').trim().slice(0, 150) || 'General';
 
     if (!cleanName) {
@@ -1554,6 +1637,8 @@ const AuthService = {
       err.status = 400;
       throw err;
     }
+
+    const cleanIdNumber = validateIdNumber(rawIdNumberInput);
 
     const rawPassword = typeof input.password === 'string' ? input.password : '';
     validatePasswordPolicy(rawPassword, {
@@ -1959,7 +2044,13 @@ const AuthService = {
 
       const existingMaster = await MasterlistModel.findByEmail(cleanEmail, { includeInactive: true });
       const existingUser = await UserModel.findByEmail(cleanEmail);
-      const entryIdNumber = normalizeIdNumber(item.idNumber ?? item.id_number);
+      let entryIdNumber = '';
+      try {
+        entryIdNumber = validateIdNumber(item.idNumber ?? item.id_number);
+      } catch (idErr) {
+        invalidEntries.push({ email: cleanEmail, reason: idErr.message });
+        continue;
+      }
       const cleanOrigin = String(item.origin || 'CESS').toUpperCase() === 'IDS' ? 'IDS' : 'CESS';
       const cleanName = String(item.name || existingUser?.name || existingMaster?.name || cleanEmail).trim();
       const cleanDept = String(item.department || existingUser?.department || existingMaster?.department || 'CESS').trim();
@@ -2090,7 +2181,7 @@ const AuthService = {
       throw err;
     }
 
-    const entryIdNumber = normalizeIdNumber(input.idNumber ?? input.id_number);
+    const entryIdNumber = validateIdNumber(input.idNumber ?? input.id_number);
     const cleanOrigin = String(input.origin || 'CESS').toUpperCase() === 'IDS' ? 'IDS' : 'CESS';
     const cleanName = String(input.name || existingUser?.name || 'University User').trim();
     const cleanDept = String(input.department || existingUser?.department || 'CESS').trim();
@@ -2281,6 +2372,19 @@ const AuthService = {
   },
 
   /**
+   * Public metadata describing Student / Employee ID number validation rules.
+   */
+  getIdNumberPolicy() {
+    return {
+      ...ID_NUMBER_POLICY,
+      examples: {
+        student: [...ID_NUMBER_POLICY.examples.student],
+        employee: [...ID_NUMBER_POLICY.examples.employee],
+      },
+    };
+  },
+
+  /**
    * PB-02 & PB-43: Admin (College Secretary) creates a new user (duplicate-protected)
    * or updates an explicit existing user by ID.
    */
@@ -2356,7 +2460,7 @@ const AuthService = {
 
     const nextIdNumber =
       input.idNumber !== undefined || input.id_number !== undefined
-        ? normalizeIdNumber(input.idNumber ?? input.id_number)
+        ? validateIdNumber(input.idNumber ?? input.id_number)
         : (before?.idNumber || undefined);
 
     const saved = await provisionVerifiedUser({
@@ -2455,7 +2559,7 @@ const AuthService = {
 
     const nextIdNumber =
       input.idNumber !== undefined || input.id_number !== undefined
-        ? normalizeIdNumber(input.idNumber ?? input.id_number)
+        ? validateIdNumber(input.idNumber ?? input.id_number)
         : (existing.idNumber || undefined);
 
     const updated = await provisionVerifiedUser({
@@ -2572,6 +2676,146 @@ const AuthService = {
   },
 
   /**
+   * PB-43: Admin (College Secretary) permanently deletes an unused, mistaken, or duplicate account.
+   * - Guards against self-deletion (400)
+   * - Guards document audit integrity: refuses hard-delete (409 USER_HAS_DOCUMENTS) if the user
+   *   has submitted document requests, unless `forceDeactivate: true` is passed (soft-deactivates).
+   * - When no submitted documents exist, cleanly removes DB rows, unlinks masterlist claim,
+   *   revokes sessions, and removes the Supabase Auth user so the email can be registered fresh.
+   */
+  async deleteUserAccount(actor, userId, { reason = null, forceDeactivate = false } = {}) {
+    if (!canPerformAction(actor, 'manage_users')) {
+      const err = new Error('Forbidden: Only the College Secretary can delete user accounts.');
+      err.status = 403;
+      throw err;
+    }
+
+    if (!userId) {
+      const err = new Error('User ID is required.');
+      err.status = 400;
+      throw err;
+    }
+
+    if (actor.id === userId) {
+      const err = new Error('You cannot delete your own active College Secretary account.');
+      err.status = 400;
+      throw err;
+    }
+
+    const existing = await UserModel.findById(userId);
+    if (!existing) {
+      const err = new Error('User account not found.');
+      err.status = 404;
+      throw err;
+    }
+
+    // Check if user has submitted any document requests (ON DELETE RESTRICT in Document_Request)
+    let hasSubmittedDocuments = false;
+    try {
+      const { data: docs, error: docErr } = await supabase
+        .from('document_request')
+        .select('document_id')
+        .eq('requester_id', userId)
+        .limit(1);
+      if (!docErr && Array.isArray(docs) && docs.length > 0) {
+        hasSubmittedDocuments = true;
+      }
+    } catch {
+      // If table unavailable in isolated mock, treat as no documents
+    }
+
+    if (hasSubmittedDocuments) {
+      if (forceDeactivate) {
+        const deactivated = await this.updateUserStatus(actor, userId, {
+          active: false,
+          reason:
+            reason ||
+            'Account deactivated instead of permanently deleted to preserve submitted document records.',
+        });
+        return {
+          deleted: false,
+          deactivated: true,
+          mode: 'soft_deactivated',
+          userId,
+          user: deactivated,
+          message:
+            'This account has existing submitted documents and was safely deactivated instead of deleted to preserve the audit trail.',
+        };
+      }
+
+      const err = new Error(
+        'Cannot permanently delete this account because it has submitted document requests in the audit trail. Deactivate the account instead (or pass forceDeactivate=true).'
+      );
+      err.status = 409;
+      err.code = 'USER_HAS_DOCUMENTS';
+      throw err;
+    }
+
+    // 1. Revoke all active sessions
+    await SessionModel.revokeAllUserSessions(userId);
+
+    // 2. Unlink masterlist claim if any so the official slot remains reusable
+    if (typeof MasterlistModel.clearClaimedByUserId === 'function') {
+      await MasterlistModel.clearClaimedByUserId(userId).catch(() => 0);
+    }
+
+    // 3. Remove junction & auxiliary rows safely before deleting `"User"`
+    await supabase.from('user_office').delete().eq('user_id', userId).catch(() => null);
+    await supabase.from('user_role').delete().eq('user_id', userId).catch(() => null);
+    await supabase.from('notification_preference').delete().eq('user_id', userId).catch(() => null);
+    await supabase.from('notification_log').delete().eq('recipient_id', userId).catch(() => null);
+
+    const { error: deleteUserErr } = await supabase.from('User').delete().eq('user_id', userId);
+    if (deleteUserErr) {
+      const msg = String(deleteUserErr.message || '');
+      if (/foreign key|violates|restrict|23503/i.test(msg)) {
+        const err = new Error(
+          'Cannot permanently delete this account because it is referenced by existing system records. Deactivate the account instead.'
+        );
+        err.status = 409;
+        err.code = 'USER_HAS_REFERENCES';
+        throw err;
+      }
+      throw new Error(`Failed to delete user record: ${msg}`);
+    }
+
+    // 4. Delete from Supabase Auth (best-effort if already removed)
+    if (typeof supabase.auth?.admin?.deleteUser === 'function') {
+      const { error: authDelErr } = await supabase.auth.admin.deleteUser(userId);
+      if (authDelErr && !/not found|does not exist/i.test(String(authDelErr.message || ''))) {
+        console.warn(`[PB-43] Warning: Could not delete Supabase Auth user ${userId}:`, authDelErr.message);
+      }
+    }
+
+    // 5. Clear runtime caches
+    UserModel.setCachedIdNumber(userId, '');
+    const cleanEmail = String(existing.email || '').trim().toLowerCase();
+    if (cleanEmail) {
+      pendingRequestedRoles.delete(cleanEmail);
+      customPasswordHashes.delete(cleanEmail);
+      otpFailedAttempts.delete(cleanEmail);
+    }
+
+    const deletedSnapshot = summarizeUserSnapshot(existing);
+    recordUserManagementEvent({
+      action: 'user_deleted',
+      actor,
+      targetUser: existing,
+      before: deletedSnapshot,
+      after: null,
+      reason: reason || 'User account permanently removed by College Secretary.',
+    });
+
+    return {
+      deleted: true,
+      mode: 'hard_deleted',
+      userId,
+      deletedUser: deletedSnapshot,
+      message: `Account for ${existing.name || existing.email} has been permanently removed.`,
+    };
+  },
+
+  /**
    * PB-43: Retrieve traceable user/role/whitelist audit logs (Secretary only)
    */
   getUserManagementAuditLogs({ action = null, targetUserId = null, targetEmail = null, limit = 100 } = {}) {
@@ -2594,7 +2838,9 @@ const AuthService = {
 module.exports = {
   ...AuthService,
   PASSWORD_POLICY,
+  ID_NUMBER_POLICY,
   validatePasswordPolicy,
+  validateIdNumber,
   provisionVerifiedUser,
   getPasswordsForRole,
   isDemoAuthEnabled,

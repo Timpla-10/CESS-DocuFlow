@@ -12,6 +12,7 @@ const ROLES = {
   DEAN: 'dean',
   OVCAA: 'ovcaa',
   VCAF: 'vcaf',
+  OVCSAS: 'ovcsas',
   CHANCELLOR: 'chancellor',
 };
 
@@ -23,13 +24,14 @@ const REVIEWER_ROLES = [
   ROLES.DEAN,
   ROLES.OVCAA,
   ROLES.VCAF,
+  ROLES.OVCSAS,
   ROLES.CHANCELLOR,
 ];
 
 /**
  * PB-24: Final approval authority remains strictly with designated personnel
  * (College Dean for college-level requests, Chancellor for higher university-level requests).
- * Intermediate reviewers (Chairperson, IDS Principal, OVCAA, VCAF) may only endorse, return, or reject.
+ * Intermediate reviewers (Chairperson, IDS Principal, OVCAA, VCAF, OVCSAS) may only endorse, return, or reject.
  */
 const FINAL_APPROVAL_ROLES = [ROLES.DEAN, ROLES.CHANCELLOR];
 const ENDORSE_ONLY_REVIEWER_ROLES = [
@@ -37,6 +39,7 @@ const ENDORSE_ONLY_REVIEWER_ROLES = [
   ROLES.IDS_PRINCIPAL,
   ROLES.OVCAA,
   ROLES.VCAF,
+  ROLES.OVCSAS,
 ];
 
 /** Maps app role + origin to supabase_schema.sql `user_role_name` enum */
@@ -51,7 +54,8 @@ function toDbRoleName(role, origin = 'CESS') {
   if (normalized === 'chairperson' || normalized === 'dept_chairperson') return 'Dept_Chairperson';
   if (normalized === 'dean' || normalized === 'college_dean') return 'College_Dean';
   if (normalized === 'ovcaa') return 'OVCAA';
-  if (normalized === 'vcaf') return 'VCAF';
+  if (normalized === 'vcaf' || normalized === 'ovcaf') return 'VCAF';
+  if (normalized === 'ovcsas') return 'OVCSAS';
   if (normalized === 'chancellor') return 'Chancellor';
   if (normalized === 'secretary' || normalized === 'college_secretary_admin') {
     return 'College_Secretary_Admin';
@@ -78,6 +82,8 @@ function fromDbRoleName(dbRoleName) {
       return { role: 'ovcaa', origin: 'CESS', roleLabel: 'OVCAA' };
     case 'VCAF':
       return { role: 'vcaf', origin: 'CESS', roleLabel: 'VCAF' };
+    case 'OVCSAS':
+      return { role: 'ovcsas', origin: 'CESS', roleLabel: 'OVCSAS' };
     case 'Chancellor':
       return { role: 'chancellor', origin: 'CESS', roleLabel: 'Chancellor' };
     case 'College_Secretary_Admin':
@@ -95,6 +101,7 @@ const ROLE_TO_OFFICE_NAME = {
   dean: 'College Dean',
   ovcaa: 'OVCAA',
   vcaf: 'VCAF',
+  ovcsas: 'OVCSAS',
   chancellor: 'Office of the Chancellor',
 };
 
@@ -105,6 +112,7 @@ const ROLE_OFFICE = {
   dean: 'dean',
   ovcaa: 'ovcaa',
   vcaf: 'vcaf',
+  ovcsas: 'ovcsas',
   chancellor: 'chancellor',
 };
 
@@ -120,6 +128,7 @@ function getRoleLabel(role, origin) {
     dean: 'College Dean',
     ovcaa: 'OVCAA',
     vcaf: 'VCAF',
+    ovcsas: 'OVCSAS',
     chancellor: 'Chancellor',
   };
   return labels[role] || role;
@@ -155,6 +164,7 @@ function getDefaultRouteForRole(role) {
     normalized === ROLES.DEAN ||
     normalized === ROLES.OVCAA ||
     normalized === ROLES.VCAF ||
+    normalized === ROLES.OVCSAS ||
     normalized === ROLES.CHANCELLOR
   ) {
     return '/app/dashboard';
@@ -386,6 +396,7 @@ function getDefaultNextOfficeForEndorsement(role, origin = 'CESS', requesterRole
       return action === 'approve' ? 'College Secretary' : 'OVCAA';
     case ROLES.OVCAA:
     case ROLES.VCAF:
+    case ROLES.OVCSAS:
       return 'Office of the Chancellor';
     case ROLES.CHANCELLOR:
       return 'College Secretary';
@@ -404,7 +415,12 @@ function validateRouteTransition(doc, actorRole, action, targetOfficeName, reque
 
   const normAction = String(action || '').toLowerCase();
   const origin = String(doc.origin || 'CESS').toUpperCase();
-  const assignedRoute = getApprovedRoute(origin, doc?.doc_type_id, requesterRole, doc);
+  const rawAssignedRoute = getApprovedRoute(origin, doc?.doc_type_id, requesterRole, doc);
+  const assignedRoute = Array.isArray(rawAssignedRoute)
+    ? rawAssignedRoute
+    : origin === 'IDS'
+    ? [...IDS_BASE_ROUTE]
+    : [...CESS_BASE_ROUTE];
 
   // Returns and rejections halt forwarding or transition to terminal states; no next office handoff.
   if (normAction === 'return' || normAction === 'reject') {
@@ -533,28 +549,36 @@ function validateRouteTransition(doc, actorRole, action, targetOfficeName, reque
         }
         return { valid: true, targetOffice: 'College Secretary' };
       }
+      const ALLOWED_DEAN_HIGHER_TARGETS = ['OVCAA', 'VCAF', 'OVCSAS'];
+      const deanIdx = assignedRoute.indexOf('College Dean');
+      const configuredNextAfterDean =
+        deanIdx !== -1 && deanIdx + 1 < assignedRoute.length ? assignedRoute[deanIdx + 1] : null;
+      const defaultHigherTarget = ALLOWED_DEAN_HIGHER_TARGETS.includes(configuredNextAfterDean)
+        ? configuredNextAfterDean
+        : 'OVCAA';
+
       if (
         normAction === 'endorse_higher' ||
-        (normAction === 'endorse' && (!targetOfficeName || targetOfficeName === 'OVCAA'))
+        (normAction === 'endorse' && (!targetOfficeName || ALLOWED_DEAN_HIGHER_TARGETS.includes(targetOfficeName)))
       ) {
-        if (targetOfficeName && targetOfficeName !== 'OVCAA') {
+        if (targetOfficeName && !ALLOWED_DEAN_HIGHER_TARGETS.includes(targetOfficeName)) {
           return {
             valid: false,
             status: 400,
-            error: `Invalid route sequence. Higher approval endorsements from the College Dean must route to OVCAA prior to Office of the Chancellor review (attempted: '${targetOfficeName}').`,
+            error: `Invalid route sequence. Higher approval endorsements from the College Dean must route to OVCAA, VCAF, or OVCSAS prior to Office of the Chancellor review (attempted: '${targetOfficeName}').`,
           };
         }
-        return { valid: true, targetOffice: 'OVCAA' };
+        return { valid: true, targetOffice: targetOfficeName || defaultHigherTarget };
       }
       return {
         valid: false,
         status: 400,
-        error: 'Invalid route sequence. College Dean can only approve (routes to College Secretary) or endorse for higher approval (routes to OVCAA).',
+        error: 'Invalid route sequence. College Dean can only approve (routes to College Secretary) or endorse for higher approval (routes to OVCAA, VCAF, or OVCSAS).',
       };
     }
 
-    // 4. OVCAA / VCAF
-    if (actorRole === ROLES.OVCAA || actorRole === ROLES.VCAF) {
+    // 4. OVCAA / VCAF / OVCSAS
+    if (actorRole === ROLES.OVCAA || actorRole === ROLES.VCAF || actorRole === ROLES.OVCSAS) {
       const actorOffice = ROLE_TO_OFFICE_NAME[actorRole];
       const offIdx = assignedRoute.indexOf(actorOffice);
       const expectedNext = (offIdx !== -1 && offIdx + 1 < assignedRoute.length) ? assignedRoute[offIdx + 1] : 'Office of the Chancellor';
@@ -749,7 +773,7 @@ function getFacultyUnit(entry) {
 
 function getAllowedDirectoryUnits(user) {
   if (!user || !user.active) return [];
-  if ([ROLES.SECRETARY, ROLES.OVCAA, ROLES.VCAF, ROLES.CHANCELLOR].includes(user.role)) {
+  if ([ROLES.SECRETARY, ROLES.OVCAA, ROLES.VCAF, ROLES.OVCSAS, ROLES.CHANCELLOR].includes(user.role)) {
     return ['CESS', 'IDS'];
   }
   if ([ROLES.DEAN, ROLES.CHAIRPERSON].includes(user.role)) {
@@ -831,7 +855,7 @@ function canViewSyllabus(user, facultyEntry, subjectEntry = null) {
   const facultyUserId = facultyEntry?.userId || facultyEntry?.user_id || null;
 
   // 1. Secretary & higher university academic executives see all syllabi across CESS and IDS
-  if ([ROLES.SECRETARY, ROLES.OVCAA, ROLES.VCAF, ROLES.CHANCELLOR].includes(user.role)) {
+  if ([ROLES.SECRETARY, ROLES.OVCAA, ROLES.VCAF, ROLES.OVCSAS, ROLES.CHANCELLOR].includes(user.role)) {
     return { allowed: true, reason: null };
   }
 

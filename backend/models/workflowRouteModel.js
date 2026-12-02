@@ -12,6 +12,7 @@ const ALLOWED_OFFICES = [
   'College Dean',
   'OVCAA',
   'VCAF',
+  'OVCSAS',
   'Office of the Chancellor',
 ];
 
@@ -98,7 +99,9 @@ const WorkflowRouteModel = {
     if (lower === 'ids principal' || lower === 'principal') return 'IDS Principal';
     if (lower === 'dean' || lower === 'college dean') return 'College Dean';
     if (lower === 'secretary' || lower === 'college secretary') return 'College Secretary';
-    if (lower === 'chancellor') return 'Office of the Chancellor';
+    if (lower === 'ovcaf' || lower === 'vcaf') return 'VCAF';
+    if (lower === 'ovcsas') return 'OVCSAS';
+    if (lower === 'chancellor' || lower === 'oc') return 'Office of the Chancellor';
     return trimmed;
   },
 

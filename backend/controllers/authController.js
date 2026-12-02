@@ -4,9 +4,12 @@ const { isHeaderAuthAllowed } = require('../middleware/authMiddleware');
 const { getRoleLabel, getDefaultRouteForRole } = require('../utils/roles');
 
 const AuthController = {
-  /** GET /api/auth/password-policy — Public password limitation rules for Sign Up / Reset UI */
+  /** GET /api/auth/password-policy — Public password & ID number limitation rules for Sign Up / Reset UI */
   async getPasswordPolicy(req, res) {
-    res.json({ policy: AuthService.getPasswordPolicy() });
+    res.json({
+      policy: AuthService.getPasswordPolicy(),
+      idNumberPolicy: AuthService.getIdNumberPolicy(),
+    });
   },
 
   /** POST /api/auth/login — Sign In with Email & Password */
@@ -325,6 +328,23 @@ const AuthController = {
     try {
       const updated = await AuthService.updateUserStatus(req.user, req.params.id, req.body || {});
       res.json({ user: updated });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /** DELETE /api/auth/users/:id — Permanently remove an unused/mistaken user account (Secretary only, PB-43) */
+  async deleteUser(req, res, next) {
+    try {
+      const reason = req.body?.reason || req.query?.reason || null;
+      const forceDeactivate =
+        req.body?.forceDeactivate === true ||
+        String(req.query?.forceDeactivate || '').toLowerCase() === 'true';
+      const result = await AuthService.deleteUserAccount(req.user, req.params.id, {
+        reason,
+        forceDeactivate,
+      });
+      res.json(result);
     } catch (err) {
       next(err);
     }

@@ -2113,11 +2113,89 @@ Mindanao State University at Naawan
     },
     '/api/notices/{id}/attachment/preview': {
       get: {
-        summary: 'Preview notice attachment inline in browser',
+        summary: 'Preview notice attachment inline in browser (renders .docx as sanitized HTML)',
         tags: ['Notifications & Email Logs'],
         security: [{ bearerAuth: [] }],
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
-        responses: { 200: { description: 'Inline binary preview stream' } },
+        responses: { 200: { description: 'Inline binary or HTML preview stream' } },
+      },
+    },
+    '/api/auth/users/{id}': {
+      delete: {
+        summary: 'Permanently remove an unused/mistaken user account (Secretary only; blocks with 409 if user owns documents unless forceDeactivate=true)',
+        tags: ['Auth & RBAC'],
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'forceDeactivate', in: 'query', schema: { type: 'boolean' } },
+        ],
+        responses: {
+          200: { description: 'Account hard-deleted (or soft-deactivated when forceDeactivate=true)' },
+          400: { description: 'Cannot delete own Secretary account' },
+          403: { description: 'Forbidden: Secretary role required' },
+          404: { description: 'User account not found' },
+          409: { description: 'User has existing submitted documents in audit trail' },
+        },
+      },
+    },
+    '/api/document-types/files': {
+      post: {
+        summary: 'Upload a folder template, syllabus template, or required form file to Supabase Storage (Vercel-safe, max 20 MB)',
+        tags: ['Document Types'],
+        security: [{ bearerAuth: [] }],
+        responses: {
+          201: { description: 'File stored with fileId, fileUrl, downloadUrl, previewUrl, and storagePath' },
+          400: { description: 'Unsupported or forged file format' },
+          403: { description: 'Forbidden: Secretary role required' },
+        },
+      },
+    },
+    '/api/document-types/files/{fileId}/download': {
+      get: {
+        summary: 'Download an uploaded template or required form binary file with audience/origin RBAC check',
+        tags: ['Document Types'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'fileId', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: {
+          200: { description: 'Binary file attachment stream' },
+          403: { description: 'Forbidden: Audience or unit mismatch' },
+          404: { description: 'File not found' },
+        },
+      },
+    },
+    '/api/document-types/files/{fileId}/preview': {
+      get: {
+        summary: 'Preview an uploaded template or required form file inline (converts .docx to sanitized HTML)',
+        tags: ['Document Types'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'fileId', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: { description: 'Inline HTML (for .docx) or binary (for PDF/image) preview' } },
+      },
+    },
+    '/api/directory/template/preview': {
+      get: {
+        summary: 'Preview the official CESS course syllabus template inline (renders .docx as sanitized HTML)',
+        tags: ['Directory'],
+        security: [{ bearerAuth: [] }],
+        responses: { 200: { description: 'Rendered HTML preview (for .docx) or inline binary stream' } },
+      },
+    },
+    '/api/directory/syllabi/{syllabusId}/download': {
+      get: {
+        summary: 'Download a faculty course syllabus binary file with role/unit syllabus RBAC',
+        tags: ['Directory'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'syllabusId', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: { description: 'Binary syllabus attachment stream' }, 403: { description: 'Forbidden' }, 404: { description: 'Not found' } },
+      },
+    },
+    '/api/directory/syllabi/{syllabusId}/preview': {
+      get: {
+        summary: 'Preview a faculty course syllabus inline (renders .docx as sanitized HTML; enforces syllabus RBAC)',
+        tags: ['Directory'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'syllabusId', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: { description: 'Inline HTML or binary preview stream' }, 403: { description: 'Forbidden' }, 404: { description: 'Not found' } },
       },
     },
   },

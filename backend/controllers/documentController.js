@@ -2,6 +2,48 @@ const AccessControlService = require('../services/accessControlService');
 const DocumentTypeModel = require('../models/documentTypeModel');
 const DocumentModel = require('../models/documentModel');
 const FileStorageService = require('../services/fileStorageService');
+const { ROLES } = require('../utils/roles');
+
+async function verifyDocumentTypeFileAccess(user, fileId) {
+  if (!user) return;
+  if (user.role !== ROLES.STUDENT && user.role !== ROLES.FACULTY) return;
+
+  const fileUrl = `/api/document-types/files/${fileId}/download`;
+  try {
+    const allTypes = await DocumentTypeModel.findAll({ includeInactive: true });
+    const owningType = allTypes.find(
+      (t) =>
+        t.template_url === fileUrl ||
+        t.templateDownloadUrl === fileUrl ||
+        (t.requirements || []).some((r) => r.template_url === fileUrl)
+    );
+    if (!owningType) return;
+
+    const expectedAudience = user.role === ROLES.STUDENT ? 'student' : 'faculty';
+    const targetAud = String(owningType.target_audience || owningType.audience || 'both').toLowerCase();
+    if (targetAud && targetAud !== 'both' && targetAud !== 'all' && targetAud !== expectedAudience) {
+      const err = new Error(
+        'Forbidden: You do not have permission to access attachments for this document audience.'
+      );
+      err.status = 403;
+      throw err;
+    }
+
+    if (
+      user.origin &&
+      owningType.origin &&
+      owningType.origin !== 'ALL' &&
+      user.origin !== 'ALL' &&
+      owningType.origin !== user.origin
+    ) {
+      const err = new Error('Forbidden: This attachment belongs to a different academic unit.');
+      err.status = 403;
+      throw err;
+    }
+  } catch (err) {
+    if (err.status === 403) throw err;
+  }
+}
 
 const DocumentController = {
   /**
@@ -166,17 +208,94 @@ const DocumentController = {
   },
 
   /**
+   * POST /api/document-types/files or POST /api/documents/types/files
+   * Vercel-safe Supabase Storage upload for folder templates, syllabus templates & required form files.
+   * Accepts either JSON (`{ fileName, mimeType, contentBase64, kind }`) or multipart/form-data.
+   */
+  async uploadDocumentTypeFile(req, res, next) {
+    try {
+      const uploaded = req.uploadedFile || req.file || null;
+      const incoming = FileStorageService.parseIncomingFile(uploaded || req.body || {}, {
+        defaultName: req.body?.fileName || 'document',
+        kind: 'document',
+      });
+      if (!incoming) {
+        return res.status(400).json({
+          error: 'A file payload (multipart file or contentBase64) is required.',
+        });
+      }
+
+      const kind = req.body?.kind === 'template' ? 'template' : 'requirement';
+      const saved = await FileStorageService.uploadDocumentTypeFile({
+        fileName: req.body?.fileName || incoming.fileName,
+        buffer: incoming.buffer,
+        mimeType: req.body?.mimeType || incoming.mimeType,
+        kind,
+        uploadedBy: req.user?.id || null,
+      });
+
+      res.status(201).json(saved);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * GET /api/document-types/files/:fileId/download
+   * Authenticated & role-checked binary download for uploaded template / requirement files.
+   */
+  async downloadDocumentTypeFile(req, res, next) {
+    try {
+      await verifyDocumentTypeFileAccess(req.user, req.params.fileId);
+      const record = await FileStorageService.resolveDocumentTypeFile(req.params.fileId);
+      if (!record) {
+        return res.status(404).json({ error: 'Requested attachment was not found.' });
+      }
+      return FileStorageService.streamFileResponse(res, {
+        buffer: record.buffer,
+        mimeType: record.mimeType,
+        fileName: record.fileName,
+        disposition: 'attachment',
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * GET /api/document-types/files/:fileId/preview
+   * Authenticated inline preview (converts `.docx` to clean sanitized HTML; streams PDF/images inline).
+   */
+  async previewDocumentTypeFile(req, res, next) {
+    try {
+      await verifyDocumentTypeFileAccess(req.user, req.params.fileId);
+      const record = await FileStorageService.resolveDocumentTypeFile(req.params.fileId);
+      if (!record) {
+        return res.status(404).json({ error: 'Requested attachment was not found.' });
+      }
+      return FileStorageService.streamPreviewResponse(res, {
+        buffer: record.buffer,
+        mimeType: record.mimeType,
+        fileName: record.fileName,
+        raw: req.query.raw === 'true',
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
    * GET /api/document-types/:id/template/preview (and /folders/:id/template/preview)
-   * Streams inline preview of uploaded blank template file for requesters and Secretary
+   * Streams inline preview of uploaded blank template file for requesters and Secretary (renders `.docx` as HTML)
    */
   async previewDocumentTypeTemplate(req, res, next) {
     try {
       const file = await DocumentTypeModel.getTemplateBinary(req.params.id);
-      return FileStorageService.streamFileResponse(res, {
+      return FileStorageService.streamPreviewResponse(res, {
         buffer: file.buffer,
         mimeType: file.mimeType,
         fileName: file.fileName,
-        disposition: 'inline',
+        raw: req.query.raw === 'true',
       });
     } catch (err) {
       next(err);
@@ -1071,7 +1190,7 @@ const DocumentController = {
 
   /**
    * GET /api/documents/:id/attachments/:attachmentId/preview
-   * Authorized inline preview of uploaded PDF/DOC/DOCX/image document attachments
+   * Authorized inline preview of uploaded PDF/DOC/DOCX/image document attachments (renders `.docx` as HTML)
    */
   async previewAttachment(req, res, next) {
     try {
@@ -1080,11 +1199,11 @@ const DocumentController = {
         req.params.id,
         req.params.attachmentId
       );
-      return FileStorageService.streamFileResponse(res, {
+      return FileStorageService.streamPreviewResponse(res, {
         buffer: file.buffer,
         mimeType: file.mimeType,
         fileName: file.fileName,
-        disposition: 'inline',
+        raw: req.query.raw === 'true',
       });
     } catch (err) {
       next(err);

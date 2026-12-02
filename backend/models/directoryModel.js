@@ -1,6 +1,8 @@
 const crypto = require('crypto');
+const path = require('path');
 const supabase = require('../config/database');
 const UserModel = require('./userModel');
+const FileStorageService = require('../services/fileStorageService');
 const { getFacultyUnit } = require('../utils/roles');
 
 const BASELINE_FACULTY = [
@@ -239,13 +241,18 @@ const BASELINE_FACULTY = [
   },
 ];
 
+const OFFICIAL_TEMPLATE_STORAGE_PREFIX = 'official-syllabus-template/current';
+
 // Mutable overlay state for baseline items, official syllabus template, announcements & Secretary-managed listings
 const INITIAL_TEMPLATE_SNAPSHOT = {
   version: 1,
   previousVersion: null,
   fileName: 'CESS_Official_Course_Syllabus_Template_2026.docx',
-  fileUrl: '/templates/CESS_Official_Course_Syllabus_Template_2026.docx',
-  downloadUrl: '/api/directory/template/download',
+  fileUrl: '/api/directory/template/download?download=true',
+  downloadUrl: '/api/directory/template/download?download=true',
+  previewUrl: '/api/directory/template/preview',
+  storagePath: null,
+  mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   description: 'Standard MSU-Naawan CESS Outcomes-Based Education (OBE) course syllabus template.',
   academicTerm: '2026-2027 (1st Semester)',
   effectiveDate: '2026-03-01',
@@ -267,6 +274,7 @@ const memoryState = {
     },
   ],
   syllabusHistory: new Map(), // syllabusId/key -> Array of historical snapshots
+  syllabusStorageMeta: new Map(), // String(syllabusId) -> { storagePath, fileName, mimeType }
   managedFacultyOverrides: new Map(), // key: String(id) -> faculty entry override / custom faculty
   deletedFacultyIds: new Set(), // Set<string>
   managedSubjects: new Map(), // key: SUBJECT_CODE -> subject metadata & assignment overlay
@@ -340,16 +348,56 @@ function inferSubjectDepartment(subjectRow, facultyEntry) {
 }
 
 const DirectoryModel = {
+  _resetOfficialTemplateMemory() {
+    memoryState.officialTemplate = { ...INITIAL_TEMPLATE_SNAPSHOT };
+  },
+
   getOfficialTemplate() {
+    const cur = memoryState.officialTemplate;
     return {
-      ...memoryState.officialTemplate,
-      downloadUrl: '/api/directory/template/download',
+      ...cur,
+      fileUrl: cur.fileUrl || '/api/directory/template/download?download=true',
+      downloadUrl: '/api/directory/template/download?download=true',
+      previewUrl: '/api/directory/template/preview',
+      hasStoredFile: Boolean(cur.storagePath),
     };
+  },
+
+  /**
+   * Resolves the active Official Syllabus Template across Vercel Serverless cold starts
+   * by checking Supabase Storage (`official-syllabus-template/current/`) if memory has no uploaded file yet.
+   */
+  async resolveOfficialTemplate() {
+    if (!memoryState.officialTemplate.storagePath) {
+      try {
+        const storedFiles = await FileStorageService.listFilesInFolder(OFFICIAL_TEMPLATE_STORAGE_PREFIX);
+        if (storedFiles.length > 0) {
+          const latest = storedFiles[0];
+          const sizeKb = latest.sizeBytes ? `${Math.max(1, Math.ceil(latest.sizeBytes / 1024))} KB` : memoryState.officialTemplate.fileSize;
+          memoryState.officialTemplate = {
+            ...memoryState.officialTemplate,
+            fileName: latest.fileName || memoryState.officialTemplate.fileName,
+            storagePath: latest.storagePath,
+            mimeType: latest.mimeType || memoryState.officialTemplate.mimeType,
+            fileUrl: '/api/directory/template/download?download=true',
+            downloadUrl: '/api/directory/template/download?download=true',
+            previewUrl: '/api/directory/template/preview',
+            fileSize: sizeKb,
+            updatedAt: latest.updatedAt || memoryState.officialTemplate.updatedAt,
+          };
+        }
+      } catch {
+        // Keep current template metadata if storage listing fails
+      }
+    }
+    return this.getOfficialTemplate();
   },
 
   updateOfficialTemplate({
     fileName,
     fileUrl,
+    storagePath = null,
+    mimeType = null,
     fileSize,
     description,
     academicTerm,
@@ -362,13 +410,28 @@ const DirectoryModel = {
     const prev = { ...memoryState.officialTemplate };
     const nextVersion = (Number(prev.version) || 1) + 1;
     const nowIso = new Date().toISOString();
+    const ext = path.extname(cleanName).toLowerCase();
+    const resolvedMime =
+      mimeType ||
+      FileStorageService.EXT_TO_MIME[ext] ||
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    // Never store a dead `/templates/...` SPA path that downloads index.html
+    const safeFileUrl =
+      fileUrl &&
+      !String(fileUrl).startsWith('/templates/') &&
+      !String(fileUrl).startsWith('docuflow-file:')
+        ? fileUrl
+        : '/api/directory/template/download?download=true';
 
     const updatedTemplate = {
       version: nextVersion,
       previousVersion: Number(prev.version) || 1,
       fileName: cleanName,
-      fileUrl: fileUrl || `/templates/${cleanName}`,
-      downloadUrl: '/api/directory/template/download',
+      fileUrl: safeFileUrl,
+      downloadUrl: '/api/directory/template/download?download=true',
+      previewUrl: '/api/directory/template/preview',
+      storagePath: storagePath || prev.storagePath || null,
+      mimeType: resolvedMime,
       description: description !== undefined ? String(description).trim() : prev.description,
       academicTerm: academicTerm !== undefined ? String(academicTerm).trim() : prev.academicTerm,
       effectiveDate: effectiveDate || nowIso.slice(0, 10),
@@ -403,6 +466,194 @@ const DirectoryModel = {
       previousTemplate: prev,
       historyEntry,
     };
+  },
+
+  /**
+   * Persists an official syllabus template binary into Supabase Storage under
+   * `official-syllabus-template/current/<fileName>` (accepting either raw buffer or
+   * an already-uploaded `/api/document-types/files/<uuid>/download` reference).
+   */
+  async persistOfficialTemplateBinary({ fileName, buffer = null, mimeType = '', fileUrl = null }) {
+    let resolvedBuffer = buffer;
+    let resolvedName = fileName;
+    let resolvedMime = mimeType;
+
+    if (!resolvedBuffer && fileUrl) {
+      const match = String(fileUrl).match(/\/api\/(?:document-types|documents\/types)\/files\/([a-f0-9-]{36})\/(?:download|preview)/i);
+      if (match) {
+        const docTypeFile = await FileStorageService.resolveDocumentTypeFile(match[1]);
+        if (docTypeFile) {
+          resolvedBuffer = docTypeFile.buffer;
+          resolvedName = resolvedName || docTypeFile.fileName;
+          resolvedMime = resolvedMime || docTypeFile.mimeType;
+        }
+      }
+    }
+
+    if (!resolvedBuffer) {
+      return null;
+    }
+
+    const cleanLeaf = String(resolvedName || 'CESS_Official_Course_Syllabus_Template.docx')
+      .trim()
+      .replace(/[^a-zA-Z0-9._-]+/g, '_')
+      .slice(0, 140);
+    const storagePath = `${OFFICIAL_TEMPLATE_STORAGE_PREFIX}/${cleanLeaf}`;
+    return FileStorageService.uploadFileAtExactPath({
+      storagePath,
+      fileName: resolvedName || cleanLeaf,
+      buffer: resolvedBuffer,
+      mimeType: resolvedMime,
+      kind: 'document',
+      clearFolderPrefix: OFFICIAL_TEMPLATE_STORAGE_PREFIX,
+    });
+  },
+
+  /**
+   * Retrieves the genuine binary file for the current Official Syllabus Template
+   * (from Supabase Storage, `/api/document-types/files/:id`, or a valid generated OOXML `.docx` starter).
+   * Never returns fake text or frontend `index.html`.
+   */
+  async getOfficialTemplateBinary() {
+    const current = await this.resolveOfficialTemplate();
+
+    if (current.storagePath) {
+      try {
+        const downloaded = await FileStorageService.downloadFile(current.storagePath, {
+          fallbackFileName: current.fileName,
+          fallbackMimeType: current.mimeType,
+        });
+        return {
+          ...downloaded,
+          fileName: current.fileName || downloaded.fileName,
+          version: current.version || 1,
+        };
+      } catch {
+        // Fall through to URL or starter template fallback
+      }
+    }
+
+    if (current.fileUrl) {
+      const match = String(current.fileUrl).match(/\/api\/(?:document-types|documents\/types)\/files\/([a-f0-9-]{36})\/(?:download|preview)/i);
+      if (match) {
+        const resolved = await FileStorageService.resolveDocumentTypeFile(match[1]);
+        if (resolved) {
+          return {
+            buffer: resolved.buffer,
+            mimeType: resolved.mimeType,
+            fileName: current.fileName || resolved.fileName,
+            version: current.version || 1,
+          };
+        }
+      }
+    }
+
+    // Generate a genuine, standards-compliant OOXML `.docx` starter template so users can always open & view it
+    const starterBuffer = FileStorageService.buildValidDocxBuffer({
+      title: 'MSU-Naawan CESS Official Course Syllabus Template',
+      subtitle: `${current.academicTerm || 'Academic Year 2026-2027'} • Version v${current.version || 1}`,
+      sections: [
+        {
+          heading: '1. Course Information',
+          lines: [
+            'Course Code & Title: [Enter Course Code and Official Title]',
+            'College / Unit: College of Education and Social Sciences (CESS)',
+            'Credit Units / Contact Hours: [e.g., 3 Units / 3 Hours per week]',
+            'Prerequisite(s): [List prerequisites or None]',
+          ],
+        },
+        {
+          heading: '2. University Vision, Mission, and College Outcomes',
+          lines: [
+            'Align course learning outcomes with Mindanao State University at Naawan institutional objectives and CHED Outcomes-Based Education (OBE) standards.',
+          ],
+        },
+        {
+          heading: '3. Course Description & Learning Outcomes (CLO)',
+          lines: [
+            'CLO 1: Demonstrate foundational mastery of core disciplinary concepts and pedagogical frameworks.',
+            'CLO 2: Design and apply evidence-based assessments aligned with intended learning outcomes.',
+          ],
+        },
+        {
+          heading: '4. Learning Plan, Grading System & References',
+          lines: [
+            'Include weekly topics, teaching-learning activities, assessment tasks, grading rubrics, and updated academic references.',
+            `Template Managed By: ${current.uploadedBy || 'Office of the College Secretary'}`,
+          ],
+        },
+      ],
+    });
+
+    const fallbackName = /\.docx$/i.test(current.fileName || '')
+      ? current.fileName
+      : 'CESS_Official_Course_Syllabus_Template_2026.docx';
+
+    return {
+      buffer: starterBuffer,
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      fileName: fallbackName,
+      version: current.version || 1,
+    };
+  },
+
+  registerSyllabusStorageMeta(syllabusId, { storagePath, fileName, mimeType }) {
+    if (!syllabusId || !storagePath) return;
+    memoryState.syllabusStorageMeta.set(String(syllabusId), {
+      storagePath,
+      fileName: fileName || null,
+      mimeType: mimeType || null,
+    });
+  },
+
+  async getSyllabusBinary(found) {
+    const syl = found?.syllabus;
+    if (!syl) return null;
+
+    const meta = memoryState.syllabusStorageMeta.get(String(syl.id));
+    if (meta?.storagePath) {
+      return FileStorageService.downloadFile(meta.storagePath, {
+        fallbackFileName: meta.fileName || syl.fileName,
+        fallbackMimeType: meta.mimeType || FileStorageService.EXT_TO_MIME[path.extname(syl.fileName || '').toLowerCase()],
+      });
+    }
+
+    if (syl.storagePath) {
+      return FileStorageService.downloadFile(syl.storagePath, {
+        fallbackFileName: syl.fileName,
+        fallbackMimeType: syl.mimeType || FileStorageService.EXT_TO_MIME[path.extname(syl.fileName || '').toLowerCase()],
+      });
+    }
+
+    if (syl.fileUrl) {
+      const match = String(syl.fileUrl).match(/\/api\/(?:document-types|documents\/types)\/files\/([a-f0-9-]{36})\/(?:download|preview)/i);
+      if (match) {
+        const resolved = await FileStorageService.resolveDocumentTypeFile(match[1]);
+        if (resolved) {
+          return {
+            buffer: resolved.buffer,
+            mimeType: resolved.mimeType,
+            fileName: syl.fileName || resolved.fileName,
+          };
+        }
+      }
+      if (String(syl.fileUrl).startsWith('syllabi/')) {
+        return FileStorageService.downloadFile(syl.fileUrl, {
+          fallbackFileName: syl.fileName,
+          fallbackMimeType: FileStorageService.EXT_TO_MIME[path.extname(syl.fileName || '').toLowerCase()],
+        });
+      }
+    }
+
+    const folderItems = await FileStorageService.listFilesInFolder(`syllabi/${syl.id}`);
+    if (folderItems.length > 0) {
+      return FileStorageService.downloadFile(folderItems[0].storagePath, {
+        fallbackFileName: syl.fileName || folderItems[0].fileName,
+        fallbackMimeType: folderItems[0].mimeType,
+      });
+    }
+
+    return null;
   },
 
   getTemplateHistory() {

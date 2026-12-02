@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const path = require('path');
+const mammoth = require('mammoth');
 const defaultSupabase = require('../config/database');
 const { isProductionRuntime } = require('../config/server');
 
@@ -541,6 +542,465 @@ const FileStorageService = {
     return Boolean(storagePath && memoryBlobStore.has(storagePath));
   },
 
+  isDocxFile(fileName = '', mimeType = '') {
+    const ext = path.extname(String(fileName || '')).toLowerCase();
+    const mime = String(mimeType || '').toLowerCase();
+    return (
+      ext === '.docx' ||
+      mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+      mime === 'application/docx'
+    );
+  },
+
+  /**
+   * Builds a genuine, standards-compliant minimal OOXML `.docx` ZIP archive
+   * using pure JS (CRC-32 + uncompressed stored entries — zero native deps).
+   * Opens cleanly in Microsoft Word, LibreOffice, Google Docs, and `mammoth`.
+   */
+  buildValidDocxBuffer({
+    title = 'MSU-Naawan CESS Official Document',
+    subtitle = 'College of Education and Social Sciences — Mindanao State University at Naawan',
+    sections = [],
+  } = {}) {
+    const xmlEscape = (text) =>
+      String(text ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&apos;');
+
+    const bodyParts = [];
+    if (title) {
+      bodyParts.push(
+        `<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="32"/></w:rPr><w:t>${xmlEscape(title)}</w:t></w:r></w:p>`
+      );
+    }
+    if (subtitle) {
+      bodyParts.push(
+        `<w:p><w:r><w:rPr><w:i/><w:color w:val="5B21B6"/></w:rPr><w:t>${xmlEscape(subtitle)}</w:t></w:r></w:p>`
+      );
+    }
+    for (const sec of sections) {
+      if (typeof sec === 'string') {
+        bodyParts.push(`<w:p><w:r><w:t xml:space="preserve">${xmlEscape(sec)}</w:t></w:r></w:p>`);
+      } else if (sec && typeof sec === 'object') {
+        if (sec.heading) {
+          bodyParts.push(
+            `<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="26"/></w:rPr><w:t>${xmlEscape(sec.heading)}</w:t></w:r></w:p>`
+          );
+        }
+        const lines = Array.isArray(sec.lines) ? sec.lines : sec.body ? [sec.body] : [];
+        for (const line of lines) {
+          bodyParts.push(`<w:p><w:r><w:t xml:space="preserve">${xmlEscape(line)}</w:t></w:r></w:p>`);
+        }
+      }
+    }
+
+    const contentTypesXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
+      '</Types>';
+
+    const relsXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
+      '</Relationships>';
+
+    const documentXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+      `<w:body>${bodyParts.join('')}<w:sectPr/></w:body>` +
+      '</w:document>';
+
+    const entries = [
+      { name: '[Content_Types].xml', data: Buffer.from(contentTypesXml, 'utf8') },
+      { name: '_rels/.rels', data: Buffer.from(relsXml, 'utf8') },
+      { name: 'word/document.xml', data: Buffer.from(documentXml, 'utf8') },
+    ];
+
+    // Standard IEEE 802.3 CRC-32 table
+    const crcTable = new Uint32Array(256);
+    for (let i = 0; i < 256; i += 1) {
+      let c = i;
+      for (let k = 0; k < 8; k += 1) {
+        c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      }
+      crcTable[i] = c >>> 0;
+    }
+    const crc32 = (buf) => {
+      let crc = 0xffffffff;
+      for (let i = 0; i < buf.length; i += 1) {
+        crc = crcTable[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+      }
+      return (crc ^ 0xffffffff) >>> 0;
+    };
+
+    const localChunks = [];
+    const centralChunks = [];
+    let offset = 0;
+
+    for (const entry of entries) {
+      const nameBuf = Buffer.from(entry.name, 'utf8');
+      const dataBuf = entry.data;
+      const checksum = crc32(dataBuf);
+
+      const localHeader = Buffer.alloc(30);
+      localHeader.writeUInt32LE(0x04034b50, 0); // Local file header signature
+      localHeader.writeUInt16LE(20, 4); // Version needed
+      localHeader.writeUInt16LE(0, 6); // Flags
+      localHeader.writeUInt16LE(0, 8); // Compression: store
+      localHeader.writeUInt16LE(0, 10); // Mod time
+      localHeader.writeUInt16LE(0, 12); // Mod date
+      localHeader.writeUInt32LE(checksum, 14);
+      localHeader.writeUInt32LE(dataBuf.length, 18);
+      localHeader.writeUInt32LE(dataBuf.length, 22);
+      localHeader.writeUInt16LE(nameBuf.length, 26);
+      localHeader.writeUInt16LE(0, 28);
+
+      localChunks.push(localHeader, nameBuf, dataBuf);
+
+      const centralHeader = Buffer.alloc(46);
+      centralHeader.writeUInt32LE(0x02014b50, 0); // Central directory signature
+      centralHeader.writeUInt16LE(20, 4);
+      centralHeader.writeUInt16LE(20, 6);
+      centralHeader.writeUInt16LE(0, 8);
+      centralHeader.writeUInt16LE(0, 10);
+      centralHeader.writeUInt16LE(0, 12);
+      centralHeader.writeUInt16LE(0, 14);
+      centralHeader.writeUInt32LE(checksum, 16);
+      centralHeader.writeUInt32LE(dataBuf.length, 20);
+      centralHeader.writeUInt32LE(dataBuf.length, 24);
+      centralHeader.writeUInt16LE(nameBuf.length, 28);
+      centralHeader.writeUInt16LE(0, 30);
+      centralHeader.writeUInt16LE(0, 32);
+      centralHeader.writeUInt16LE(0, 34);
+      centralHeader.writeUInt16LE(0, 36);
+      centralHeader.writeUInt32LE(0, 38);
+      centralHeader.writeUInt32LE(offset, 42);
+
+      centralChunks.push(centralHeader, nameBuf);
+      offset += localHeader.length + nameBuf.length + dataBuf.length;
+    }
+
+    const centralDirBuf = Buffer.concat(centralChunks);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0); // End of central directory signature
+    eocd.writeUInt16LE(0, 4);
+    eocd.writeUInt16LE(0, 6);
+    eocd.writeUInt16LE(entries.length, 8);
+    eocd.writeUInt16LE(entries.length, 10);
+    eocd.writeUInt32LE(centralDirBuf.length, 12);
+    eocd.writeUInt32LE(offset, 16);
+    eocd.writeUInt16LE(0, 20);
+
+    return Buffer.concat([...localChunks, centralDirBuf, eocd]);
+  },
+
+  /**
+   * Converts a `.docx` binary buffer to a self-contained, sanitized HTML preview document
+   * so browsers & iframes can view Word documents directly without downloading `index.html`.
+   */
+  async convertDocxBufferToSafeHtml(buffer, fileName = 'document.docx') {
+    const escapeHtml = (str) =>
+      String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
+    const sanitizeHtmlFragment = (rawHtml) =>
+      String(rawHtml || '')
+        .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+        .replace(/<(iframe|object|embed|form|meta|link|base)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+        .replace(/<(iframe|object|embed|form|meta|link|base)\b[^>]*\/?>/gi, '')
+        .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+        .replace(/(href|src)\s*=\s*(["'])\s*(?:javascript|vbscript):[^"']*\2/gi, '$1="#"');
+
+    let bodyHtml = '';
+    try {
+      const converted = await mammoth.convertToHtml({ buffer });
+      bodyHtml = sanitizeHtmlFragment(converted?.value || '');
+    } catch {
+      bodyHtml = '';
+    }
+
+    if (!bodyHtml.trim()) {
+      bodyHtml =
+        '<p class="empty-note">This Word document could not be rendered inline. Please use the <strong>Download</strong> button to open the original file in Microsoft Word.</p>';
+    }
+
+    const safeTitle = escapeHtml(fileName || 'document.docx');
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${safeTitle} — Preview</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px 16px 48px; background: #f5f3ff; color: #1e1035; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; line-height: 1.6; }
+    .sheet { max-width: 820px; margin: 0 auto; background: #ffffff; border: 1px solid #e9d5ff; border-radius: 12px; box-shadow: 0 8px 24px rgba(76, 40, 130, 0.08); overflow: hidden; }
+    .sheet-header { background: #4c2882; color: #ffffff; padding: 14px 24px; font-size: 13px; font-weight: 600; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .sheet-badge { background: rgba(255,255,255,0.16); padding: 2px 10px; border-radius: 999px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
+    .sheet-body { padding: 28px 36px; overflow-wrap: anywhere; }
+    .sheet-body h1 { font-size: 1.45rem; margin: 0 0 0.75rem; color: #2e1065; }
+    .sheet-body h2 { font-size: 1.15rem; margin: 1.25rem 0 0.5rem; color: #3b0764; border-bottom: 1px solid #f3e8ff; padding-bottom: 4px; }
+    .sheet-body h3 { font-size: 1rem; margin: 1rem 0 0.4rem; color: #4c1d95; }
+    .sheet-body p { margin: 0 0 0.75rem; }
+    .sheet-body ul, .sheet-body ol { margin: 0 0 0.85rem; padding-left: 1.5rem; }
+    .sheet-body table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: 0.92rem; }
+    .sheet-body th, .sheet-body td { border: 1px solid #d8b4fe; padding: 8px 10px; text-align: left; vertical-align: top; }
+    .sheet-body th { background: #faf5ff; font-weight: 600; }
+    .sheet-body img { max-width: 100%; height: auto; }
+    .empty-note { color: #6b7280; font-style: italic; }
+  </style>
+</head>
+<body>
+  <article class="sheet">
+    <header class="sheet-header">
+      <span>${safeTitle}</span>
+      <span class="sheet-badge">DOCX Preview</span>
+    </header>
+    <main class="sheet-body">${bodyHtml}</main>
+  </article>
+</body>
+</html>`;
+  },
+
+  /**
+   * Uploads a validated binary to an explicit storage path (e.g., `doctype-files/<fileId>/<fileName>`
+   * or `official-syllabus-template/current/<fileName>`) so objects remain resolvable across Vercel cold starts.
+   */
+  async uploadFileAtExactPath({
+    storagePath,
+    fileName,
+    buffer,
+    mimeType = '',
+    kind = 'document',
+    clearFolderPrefix = null,
+  }) {
+    const verified = validateBinaryFile({ fileName, buffer, mimeType, kind });
+
+    let storedInSupabase = false;
+    const isPlaceholderHost = String(process.env.SUPABASE_URL || '').includes('placeholder.invalid');
+
+    if (clearFolderPrefix) {
+      for (const existingKey of Array.from(memoryBlobStore.keys())) {
+        if (existingKey.startsWith(`${clearFolderPrefix}/`) && existingKey !== storagePath) {
+          memoryBlobStore.delete(existingKey);
+        }
+      }
+      if (!isPlaceholderHost && storageSupabaseClient?.storage?.from) {
+        try {
+          const { data: oldFiles } = await storageSupabaseClient.storage
+            .from(STORAGE_BUCKET)
+            .list(clearFolderPrefix);
+          const pathsToRemove = (oldFiles || [])
+            .map((item) => (item?.name ? `${clearFolderPrefix}/${item.name}` : null))
+            .filter((p) => p && p !== storagePath);
+          if (pathsToRemove.length > 0 && typeof storageSupabaseClient.storage.from(STORAGE_BUCKET).remove === 'function') {
+            await storageSupabaseClient.storage.from(STORAGE_BUCKET).remove(pathsToRemove).catch(() => null);
+          }
+        } catch {
+          // Best-effort cleanup of replaced files in folder
+        }
+      }
+    }
+
+    if (!isPlaceholderHost && storageSupabaseClient?.storage?.from) {
+      let uploadRes = await storageSupabaseClient.storage
+        .from(STORAGE_BUCKET)
+        .upload(storagePath, buffer, {
+          contentType: verified.mimeType,
+          upsert: true,
+        });
+
+      if (uploadRes?.error && /bucket not found|not found/i.test(String(uploadRes.error.message || ''))) {
+        await ensureStorageBucket();
+        uploadRes = await storageSupabaseClient.storage
+          .from(STORAGE_BUCKET)
+          .upload(storagePath, buffer, {
+            contentType: verified.mimeType,
+            upsert: true,
+          });
+      }
+
+      if (uploadRes?.error) {
+        if (isProductionRuntime()) {
+          throw createHttpError(
+            `File storage upload failed: ${uploadRes.error.message}`,
+            503,
+            'STORAGE_UPLOAD_FAILED'
+          );
+        }
+      } else {
+        storedInSupabase = true;
+      }
+    }
+
+    if (!storedInSupabase) {
+      memoryBlobStore.set(storagePath, {
+        buffer: Buffer.from(buffer),
+        mimeType: verified.mimeType,
+        fileName: verified.fileName,
+        uploadedAt: new Date().toISOString(),
+      });
+    }
+
+    return {
+      bucket: STORAGE_BUCKET,
+      storagePath,
+      fileName: verified.fileName,
+      ext: verified.ext,
+      mimeType: verified.mimeType,
+      sizeBytes: verified.sizeBytes,
+      sizeKb: verified.sizeKb,
+      sha256: verified.sha256,
+      storedInSupabase,
+    };
+  },
+
+  /**
+   * Lists stored objects inside a bucket folder prefix (checking memory fallback + Supabase Storage)
+   * so files stored under `doctype-files/<fileId>/` or `official-syllabus-template/current/`
+   * survive serverless cold starts without requiring an extra database table.
+   */
+  async listFilesInFolder(folderPrefix) {
+    const prefix = String(folderPrefix || '').replace(/^\/+|\/+$/g, '');
+    if (!prefix) return [];
+
+    const results = [];
+    const seen = new Set();
+
+    for (const [key, entry] of memoryBlobStore.entries()) {
+      if (key.startsWith(`${prefix}/`)) {
+        const leaf = key.slice(prefix.length + 1);
+        if (!leaf || leaf.includes('/')) continue;
+        seen.add(key);
+        results.push({
+          storagePath: key,
+          fileName: entry.fileName || leaf,
+          mimeType: entry.mimeType || EXT_TO_MIME[path.extname(leaf).toLowerCase()] || 'application/octet-stream',
+          sizeBytes: entry.buffer?.length || 0,
+          updatedAt: entry.uploadedAt || null,
+        });
+      }
+    }
+
+    const isPlaceholderHost = String(process.env.SUPABASE_URL || '').includes('placeholder.invalid');
+    if (!isPlaceholderHost && storageSupabaseClient?.storage?.from) {
+      try {
+        const bucketApi = storageSupabaseClient.storage.from(STORAGE_BUCKET);
+        if (typeof bucketApi.list === 'function') {
+          const { data, error } = await bucketApi.list(prefix, {
+            limit: 20,
+            sortBy: { column: 'updated_at', order: 'desc' },
+          });
+          if (!error && Array.isArray(data)) {
+            for (const item of data) {
+              if (!item?.name || item.name === '.emptyFolderPlaceholder') continue;
+              const storagePath = `${prefix}/${item.name}`;
+              if (seen.has(storagePath)) continue;
+              seen.add(storagePath);
+              const ext = path.extname(item.name).toLowerCase();
+              results.push({
+                storagePath,
+                fileName: item.name,
+                mimeType: item.metadata?.mimetype || EXT_TO_MIME[ext] || 'application/octet-stream',
+                sizeBytes: Number(item.metadata?.size || 0),
+                updatedAt: item.updated_at || item.created_at || null,
+              });
+            }
+          }
+        }
+      } catch {
+        // Ignore listing failure and return any memory fallback items
+      }
+    }
+
+    results.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+    return results;
+  },
+
+  /**
+   * Vercel-safe replacement for local-disk `folderFileService.js`.
+   * Stores uploaded document-type templates & requirement files in Supabase Storage
+   * under `doctype-files/<fileId>/<safeFileName>`.
+   */
+  async uploadDocumentTypeFile({ fileName, buffer, mimeType = '', kind = 'requirement', uploadedBy = null }) {
+    const safeDisplayName = sanitizeDisplayFileName(fileName);
+    const ext = path.extname(safeDisplayName).toLowerCase();
+    const allowedByKind =
+      kind === 'template'
+        ? new Set(['.pdf', '.doc', '.docx'])
+        : ALLOWED_DOCUMENT_EXTENSIONS;
+
+    if (!allowedByKind.has(ext)) {
+      const expected = kind === 'template' ? '.pdf, .doc, or .docx' : '.pdf, .doc, .docx, .jpg, .png, or .webp';
+      throw createHttpError(
+        `Unsupported file format '${ext || 'unknown'}'. Allowed formats: ${expected}.`,
+        400,
+        'UNSUPPORTED_FILE_TYPE'
+      );
+    }
+
+    const fileId = crypto.randomUUID();
+    const safeLeaf = sanitizeStorageSegment(safeDisplayName, `document${ext}`);
+    const storagePath = `doctype-files/${fileId}/${safeLeaf}`;
+    const stored = await this.uploadFileAtExactPath({
+      storagePath,
+      fileName: safeDisplayName,
+      buffer,
+      mimeType,
+      kind: 'document',
+    });
+
+    return {
+      fileId,
+      fileName: stored.fileName,
+      ext: stored.ext,
+      mimeType: stored.mimeType,
+      sizeBytes: stored.sizeBytes,
+      sizeKb: stored.sizeKb,
+      kind: kind === 'template' ? 'template' : 'requirement',
+      storagePath: stored.storagePath,
+      uploadedBy: uploadedBy || null,
+      uploadedAt: new Date().toISOString(),
+      fileUrl: `/api/document-types/files/${fileId}/download`,
+      downloadUrl: `/api/document-types/files/${fileId}/download`,
+      previewUrl: `/api/document-types/files/${fileId}/preview`,
+    };
+  },
+
+  /**
+   * Resolves a file uploaded via `POST /api/document-types/files` by its UUID across cold starts.
+   */
+  async resolveDocumentTypeFile(fileId) {
+    if (!/^[a-f0-9-]{36}$/i.test(String(fileId || ''))) {
+      return null;
+    }
+    const items = await this.listFilesInFolder(`doctype-files/${fileId}`);
+    if (!items.length) return null;
+    const target = items[0];
+    const downloaded = await this.downloadFile(target.storagePath, {
+      fallbackFileName: target.fileName,
+      fallbackMimeType: target.mimeType,
+    });
+    return {
+      fileId,
+      storagePath: target.storagePath,
+      fileName: downloaded.fileName || target.fileName,
+      mimeType: downloaded.mimeType || target.mimeType,
+      buffer: downloaded.buffer,
+    };
+  },
+
   streamFileResponse(res, { buffer, mimeType, fileName, disposition = 'inline' }) {
     const safeName = String(fileName || 'document')
       .replace(/["\\\r\n]/g, '_')
@@ -554,6 +1014,33 @@ const FileStorageService = {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'private, max-age=60');
     return res.status(200).send(buffer);
+  },
+
+  /**
+   * Streams inline preview for any supported document:
+   * - `.docx` -> converts to sanitized read-only HTML via `mammoth` so browsers & iframes display it directly
+   * - PDF / PNG / JPG / WEBP / DOC (or `?raw=true`) -> streams inline binary directly
+   */
+  async streamPreviewResponse(res, { buffer, mimeType, fileName, raw = false }) {
+    if (!raw && this.isDocxFile(fileName, mimeType)) {
+      const html = await this.convertDocxBufferToSafeHtml(buffer, fileName);
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Content-Disposition', 'inline');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'none'; style-src 'unsafe-inline'; img-src data:;"
+      );
+      res.setHeader('Cache-Control', 'private, max-age=60');
+      return res.status(200).send(html);
+    }
+
+    return this.streamFileResponse(res, {
+      buffer,
+      mimeType,
+      fileName,
+      disposition: 'inline',
+    });
   },
 };
 

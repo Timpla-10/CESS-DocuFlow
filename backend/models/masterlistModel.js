@@ -292,6 +292,48 @@ const MasterlistModel = {
     return normalizeEntry(data);
   },
 
+  async clearClaimedByUserId(userId) {
+    if (!userId) return 0;
+    const nowIso = new Date().toISOString();
+
+    const { data, error } = await supabase
+      .from(TABLE)
+      .update({
+        claimed_user_id: null,
+        claimed_at: null,
+        updated_at: nowIso,
+      })
+      .eq('claimed_user_id', userId)
+      .select('*');
+
+    if (error) {
+      if (isMissingTableError(error)) {
+        let cleared = 0;
+        for (const [emailKey, row] of fallbackByEmail.entries()) {
+          if (row.claimed_user_id === userId) {
+            fallbackByEmail.set(emailKey, {
+              ...row,
+              claimed_user_id: null,
+              claimed_at: null,
+              updated_at: nowIso,
+            });
+            cleared += 1;
+          }
+        }
+        return cleared;
+      }
+      throw error;
+    }
+
+    const rows = Array.isArray(data) ? data : data ? [data] : [];
+    for (const row of rows) {
+      if (row?.university_email) {
+        fallbackByEmail.set(String(row.university_email).toLowerCase(), { ...row });
+      }
+    }
+    return rows.length;
+  },
+
   async deactivateByIdOrEmail(idOrEmail) {
     if (!idOrEmail) return null;
     const target = String(idOrEmail).trim();

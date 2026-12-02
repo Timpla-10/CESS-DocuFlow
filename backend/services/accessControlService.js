@@ -167,7 +167,8 @@ const AccessControlService = {
           if (targetOffice === 'dean' && offName.includes('dean')) return true;
           if ((targetOffice === 'ids_principal' || targetOffice === 'principal') && offName.includes('principal')) return true;
           if (targetOffice === 'ovcaa' && offName.includes('ovcaa')) return true;
-          if (targetOffice === 'vcaf' && offName.includes('vcaf')) return true;
+          if ((targetOffice === 'vcaf' || targetOffice === 'ovcaf') && (offName.includes('vcaf') || offName.includes('ovcaf'))) return true;
+          if (targetOffice === 'ovcsas' && offName.includes('ovcsas')) return true;
           if ((targetOffice === 'chancellor' || targetOffice === 'office of the chancellor') && offName.includes('chancellor')) return true;
         }
         return false;
@@ -635,6 +636,7 @@ const AccessControlService = {
       ROLES.IDS_PRINCIPAL,
       ROLES.OVCAA,
       ROLES.VCAF,
+      ROLES.OVCSAS,
       ROLES.CHANCELLOR,
     ];
     if (!ALLOWED_ROLES.includes(user.role)) {
@@ -726,6 +728,7 @@ const AccessControlService = {
       ROLES.PRINCIPAL,
       ROLES.OVCAA,
       ROLES.VCAF,
+      ROLES.OVCSAS,
       ROLES.CHANCELLOR,
       'admin',
     ];
@@ -759,6 +762,7 @@ const AccessControlService = {
       ROLES.PRINCIPAL,
       ROLES.OVCAA,
       ROLES.VCAF,
+      ROLES.OVCSAS,
       ROLES.CHANCELLOR,
       'admin',
     ];

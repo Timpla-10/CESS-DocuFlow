@@ -152,7 +152,7 @@ function resolveNextOfficeFromDecision(actionType, actingOfficeName, origin = 'C
     if (actingOfficeName === 'College Dean') {
       return officeLookupByName['OVCAA'] || null;
     }
-    if (actingOfficeName === 'OVCAA' || actingOfficeName === 'VCAF') {
+    if (actingOfficeName === 'OVCAA' || actingOfficeName === 'VCAF' || actingOfficeName === 'OVCSAS') {
       return officeLookupByName['Office of the Chancellor'] || null;
     }
   }

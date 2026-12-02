@@ -48,5 +48,6 @@ router.put('/users/:id', verifyUser, requireRole(ROLES.SECRETARY), AuthControlle
 router.patch('/users/:id', verifyUser, requireRole(ROLES.SECRETARY), AuthController.updateUser);
 router.patch('/users/:id/role', verifyUser, requireRole(ROLES.SECRETARY), AuthController.updateUserRole);
 router.patch('/users/:id/status', verifyUser, requireRole(ROLES.SECRETARY), AuthController.updateUserStatus);
+router.delete('/users/:id', verifyUser, requireRole(ROLES.SECRETARY), AuthController.deleteUser);
 
 module.exports = router;

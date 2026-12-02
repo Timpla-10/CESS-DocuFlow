@@ -109,6 +109,10 @@ function normalizeUserRow(row) {
     active: row.account_status === 'Active' && row.is_whitelisted === true,
     officeIds,
     officeNames,
+    avatarUrl: row.avatar_url || null,
+    avatar_url: row.avatar_url || null,
+    signatureUrl: row.signature_url || null,
+    signature_url: row.signature_url || null,
     created_at: row.created_at,
   };
 }

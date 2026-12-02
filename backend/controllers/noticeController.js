@@ -113,11 +113,11 @@ const NoticeController = {
   async previewNoticeAttachment(req, res, next) {
     try {
       const file = await NoticeService.getNoticeAttachmentBinary(req.user, req.params.id);
-      return FileStorageService.streamFileResponse(res, {
+      return FileStorageService.streamPreviewResponse(res, {
         buffer: file.buffer,
         mimeType: file.mimeType,
         fileName: file.fileName,
-        disposition: 'inline',
+        raw: req.query.raw === 'true',
       });
     } catch (err) {
       next(err);
