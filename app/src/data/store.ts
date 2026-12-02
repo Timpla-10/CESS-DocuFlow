@@ -587,11 +587,12 @@ export const api = {
     name: string
     email: string
     password: string
+    confirmPassword?: string
     idNumber?: string
     requestedRole: Role
     department: string
     origin?: Origin
-  }) => postJson<{ status: 'pending'; message: string }>('/api/auth/register', input),
+  }) => postJson<{ status: 'pending' | 'approved' | 'verified'; verified?: boolean; message: string }>('/api/auth/register', input),
 
   updateProcessingDays: (actor: User, typeId: string, days: [number, number]) =>
     mutate((d) => {

@@ -543,6 +543,7 @@ export function SignInPage() {
   const [originFocused, setOriginFocused] = useState(false)
   const [deptFocused, setDeptFocused] = useState(false)
   const [regBusy, setRegBusy] = useState(false)
+  const regFeedbackRef = useRef<HTMLDivElement>(null)
   const [regFeedback, setRegFeedback] = useState<{
     type: 'success' | 'pending' | 'error'
     title: string
@@ -593,6 +594,9 @@ export function SignInPage() {
       errs.email = 'Email must be an official @msunaawan.edu.ph address.'
     }
     if (regPassword.length < 8) errs.password = 'Choose a password of at least 8 characters.'
+    else if (!/[A-Z]/.test(regPassword) || !/[a-z]/.test(regPassword) || !/\d/.test(regPassword)) {
+      errs.password = 'Password must include at least 1 uppercase letter, 1 lowercase letter, and 1 number.'
+    }
     if (!regConfirmPassword) errs.confirmPassword = 'Please confirm your password.'
     else if (regConfirmPassword !== regPassword) errs.confirmPassword = 'Passwords do not match.'
     if (!regDept.trim()) errs.dept = 'Please specify your department or degree program.'
@@ -604,26 +608,35 @@ export function SignInPage() {
     setRegBusy(true)
     try {
       const result = await api.registerUser({
-        name: regName,
-        email: regEmail,
+        name: regName.trim(),
+        email: regEmail.trim().toLowerCase(),
         password: regPassword,
-        idNumber: regIdNumber,
+        confirmPassword: regConfirmPassword,
+        idNumber: regIdNumber.trim() || undefined,
         requestedRole: regRole,
         department: regDept,
         origin: regOrigin,
       })
 
+      const isVerified = Boolean(result.verified || result.status === 'approved' || result.status === 'verified')
       setRegFeedback({
-        type: 'pending',
-        title: 'Submitted to College Secretary',
+        type: isVerified ? 'success' : 'pending',
+        title: isVerified ? 'Account Created & Verified' : 'Account Created — Pending Verification',
         message: result.message,
       })
+      if (isVerified) {
+        setEmail(regEmail.trim().toLowerCase())
+      }
+      setRegPassword('')
+      setRegConfirmPassword('')
+      requestAnimationFrame(() => regFeedbackRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
     } catch (err) {
       setRegFeedback({
         type: 'error',
         title: 'Registration Error',
         message: friendlyError(err),
       })
+      requestAnimationFrame(() => regFeedbackRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
     } finally {
       setRegBusy(false)
     }
@@ -662,13 +675,26 @@ export function SignInPage() {
             )}
 
             {regFeedback && (
-              <Callout
-                tone={regFeedback.type === 'success' ? 'success' : regFeedback.type === 'pending' ? 'warning' : 'danger'}
-                className="mt-5"
-                title={regFeedback.title}
-              >
-                {regFeedback.message}
-              </Callout>
+              <div ref={regFeedbackRef}>
+                <Callout
+                  tone={regFeedback.type === 'success' ? 'success' : regFeedback.type === 'pending' ? 'warning' : 'danger'}
+                  className="mt-5"
+                  title={regFeedback.title}
+                >
+                  {regFeedback.message}
+                  {regFeedback.type === 'success' && (
+                    <div className="mt-2">
+                      <button
+                        type="button"
+                        onClick={() => setAuthMode('signin')}
+                        className="font-bold text-brand-800 underline hover:text-brand-950 cursor-pointer"
+                      >
+                        Proceed to Sign In →
+                      </button>
+                    </div>
+                  )}
+                </Callout>
+              </div>
             )}
 
             {state.signedOut && !errors.form && !regFeedback && (
@@ -829,13 +855,26 @@ export function SignInPage() {
             </p>
 
             {regFeedback && (
-              <Callout
-                tone={regFeedback.type === 'success' ? 'success' : regFeedback.type === 'pending' ? 'warning' : 'danger'}
-                className="mt-5"
-                title={regFeedback.title}
-              >
-                {regFeedback.message}
-              </Callout>
+              <div ref={regFeedbackRef}>
+                <Callout
+                  tone={regFeedback.type === 'success' ? 'success' : regFeedback.type === 'pending' ? 'warning' : 'danger'}
+                  className="mt-5"
+                  title={regFeedback.title}
+                >
+                  {regFeedback.message}
+                  {regFeedback.type === 'success' && (
+                    <div className="mt-2">
+                      <button
+                        type="button"
+                        onClick={() => setAuthMode('signin')}
+                        className="font-bold text-brand-800 underline hover:text-brand-950 cursor-pointer"
+                      >
+                        Proceed to Sign In →
+                      </button>
+                    </div>
+                  )}
+                </Callout>
+              </div>
             )}
 
             <form onSubmit={submitRegister} noValidate className="mt-6 space-y-3.5">
@@ -1103,10 +1142,14 @@ export function SignInPage() {
                     {showRegPassword ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
                   </button>
                 </div>
-                {regErrors.password && (
+                {regErrors.password ? (
                   <p id={`${regPasswordId}-error`} role="alert" className="mt-1 flex items-center gap-1.5 pl-3 text-xs font-medium text-danger-700">
                     <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
                     {regErrors.password}
+                  </p>
+                ) : (
+                  <p className="mt-1 pl-3 text-[11px] text-[#6B7280]">
+                    At least 8 characters with 1 uppercase, 1 lowercase, and 1 number.
                   </p>
                 )}
               </div>
