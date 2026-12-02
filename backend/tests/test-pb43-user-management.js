@@ -225,15 +225,18 @@ async function runTests() {
     });
     assert.strictEqual(rogueReg.status, 202);
     assert.strictEqual(rogueReg.body.status, 'pending');
-    assert.strictEqual(rogueReg.body.pending.role, 'student', 'Unapproved registrant must NEVER receive claimed privileged role');
-    assert.strictEqual(rogueReg.body.pending.account_status, 'Pending_Verification');
-    assert.strictEqual(rogueReg.body.pending.is_whitelisted, false);
+    assert.strictEqual(rogueReg.body.pending, undefined, 'Public registration must not leak internal user details');
+    const rogueUser = await UserModel.findByEmail(rogueEmail);
+    assert(rogueUser, 'Pending rogue applicant must exist in User table');
+    assert.strictEqual(rogueUser.role, 'student', 'Unapproved registrant must NEVER receive claimed privileged role');
+    assert.strictEqual(rogueUser.account_status, 'Pending_Verification');
+    assert.strictEqual(rogueUser.is_whitelisted, false);
 
     // Check DB user_office has ZERO rows for unapproved registrant
     const { data: rogueOffices } = await supabase
       .from('user_office')
       .select('*')
-      .eq('user_id', rogueReg.body.pending.id);
+      .eq('user_id', rogueUser.id);
     assert.strictEqual((rogueOffices || []).length, 0, 'Unapproved registrant must have zero privileged user_office rows');
 
     // Unapproved user cannot sign in, cannot call privileged endpoints, cannot self-approve
@@ -247,7 +250,7 @@ async function runTests() {
     assert.strictEqual((await request('GET', '/api/auth/users', { email: rogueEmail })).status, 403);
     assert.strictEqual((await request('GET', '/api/documents', { email: rogueEmail })).status, 403);
     assert.strictEqual(
-      (await request('POST', `/api/auth/pending/${rogueReg.body.pending.id}/approve`, { email: rogueEmail })).status,
+      (await request('POST', `/api/auth/pending/${rogueUser.id}/approve`, { email: rogueEmail })).status,
       403
     );
 
@@ -262,20 +265,25 @@ async function runTests() {
       },
     });
     assert.strictEqual(rejReg.status, 202);
-    const rejId = rejReg.body.pending.id;
+    const rejUser = await UserModel.findByEmail(rejEmail);
+    const rejId = rejUser.id;
     const rejAction = await request('POST', `/api/auth/pending/${rejId}/reject`, {
       email: secretary.email,
       body: { reason: 'Not verified in HR/Registrar masterlist.' },
     });
     assert.strictEqual(rejAction.status, 200);
     assert.strictEqual(rejAction.body.account_status, 'Inactive');
+    const retryRejRes = await request('POST', '/api/auth/register', {
+      body: { name: 'Retry Rejected', email: rejEmail, password: 'rejPassword123' },
+    });
     assert.strictEqual(
-      (await request('POST', '/api/auth/register', {
-        body: { name: 'Retry Rejected', email: rejEmail, password: 'rejPassword123' },
-      })).status,
-      403,
-      'Rejected/deactivated user cannot bypass rejection via self-registration'
+      retryRejRes.status,
+      202,
+      'Rejected/deactivated re-registration returns neutral 202 (anti-enumeration) without reactivating'
     );
+    const rejUserAfterRetry = await UserModel.findByEmail(rejEmail);
+    assert.strictEqual(rejUserAfterRetry.account_status, 'Inactive', 'Rejected user must remain Inactive');
+    assert.strictEqual(rejUserAfterRetry.is_whitelisted, false);
     console.log('  ✅ Unapproved & rejected users strictly blocked from privileged roles and access.');
 
     // =========================================================================
@@ -337,7 +345,7 @@ async function runTests() {
     assert.strictEqual(delWlRes.body.user.active, false);
 
     // Approve rogue pending user cleanly by explicit Secretary decision
-    const approveRes = await request('POST', `/api/auth/pending/${rogueReg.body.pending.id}/approve`, {
+    const approveRes = await request('POST', `/api/auth/pending/${rogueUser.id}/approve`, {
       email: secretary.email,
       body: { role: 'student', origin: 'CESS', department: 'BSEd Science', reason: 'Verified ID' },
     });
@@ -358,7 +366,7 @@ async function runTests() {
 
     // Duplicate approve of already processed user must fail (409)
     assert.strictEqual(
-      (await request('POST', `/api/auth/pending/${rogueReg.body.pending.id}/approve`, {
+      (await request('POST', `/api/auth/pending/${rogueUser.id}/approve`, {
         email: secretary.email,
       })).status,
       409

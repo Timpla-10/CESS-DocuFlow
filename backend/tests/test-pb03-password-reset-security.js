@@ -125,19 +125,18 @@ async function runTests() {
     );
     console.log(`   ✅ Non-university email rejected (400): "${externalEmailRes.body.error}"`);
 
-    // 1C: Unregistered university email rejected with clear failure message
+    // 1C: Unregistered university email returns uniform non-enumerating 200 without issuing a token
     const unregisteredEmailRes = await request('/auth/forgot-password', {
       method: 'POST',
       body: JSON.stringify({ email: 'unregistered.user.pb03@msunaawan.edu.ph' }),
     });
-    assert.strictEqual(unregisteredEmailRes.status, 404);
-    assert.ok(
-      unregisteredEmailRes.body.error && unregisteredEmailRes.body.error.includes('No registered university account'),
-      `Expected clear unregistered error, got: ${JSON.stringify(unregisteredEmailRes.body)}`
-    );
-    console.log(`   ✅ Unregistered university email rejected (404): "${unregisteredEmailRes.body.error}"`);
+    assert.strictEqual(unregisteredEmailRes.status, 200);
+    assert.strictEqual(unregisteredEmailRes.body.success, true);
+    assert.strictEqual(unregisteredEmailRes.body.resetToken, undefined, 'Unregistered email must not receive resetToken');
+    assert.strictEqual(unregisteredEmailRes.body.code, undefined, 'Unregistered email must not receive OTP code');
+    console.log(`   ✅ Unregistered university email suppressed without enumeration (200): "${unregisteredEmailRes.body.message}"`);
 
-    // 1D: Pending verification account cannot reset password until verified
+    // 1D: Pending verification account returns uniform non-enumerating 200 without issuing a token
     const pendingEmail = `pending.pb03.${Date.now().toString().slice(-5)}@msunaawan.edu.ph`;
     const pendingReg = await provisionVerifiedUser({
       email: pendingEmail,
@@ -154,14 +153,13 @@ async function runTests() {
       method: 'POST',
       body: JSON.stringify({ email: pendingEmail }),
     });
-    assert.strictEqual(pendingResetRes.status, 403);
-    assert.ok(
-      pendingResetRes.body.error && pendingResetRes.body.error.includes('pending verification'),
-      `Expected clear pending verification error, got: ${JSON.stringify(pendingResetRes.body)}`
-    );
-    console.log(`   ✅ Unverified/pending account reset denied (403): "${pendingResetRes.body.error}"`);
+    assert.strictEqual(pendingResetRes.status, 200);
+    assert.strictEqual(pendingResetRes.body.success, true);
+    assert.strictEqual(pendingResetRes.body.resetToken, undefined, 'Pending account must not receive resetToken');
+    assert.strictEqual(pendingResetRes.body.code, undefined, 'Pending account must not receive OTP code');
+    console.log(`   ✅ Unverified/pending account reset suppressed without enumeration (200): "${pendingResetRes.body.message}"`);
 
-    // 1E: Registered & active university email succeeds with clear confirmation message
+    // 1E: Registered & active university email succeeds with uniform message
     const validResetReq = await request('/auth/forgot-password', {
       method: 'POST',
       body: JSON.stringify({ email: TEST_USERS.student.email }),
@@ -170,9 +168,10 @@ async function runTests() {
     assert.strictEqual(validResetReq.body.success, true);
     assert.strictEqual(validResetReq.body.email, TEST_USERS.student.email);
     assert.ok(validResetReq.body.resetToken, 'Expected one-time resetToken for verification');
-    assert.ok(
-      validResetReq.body.message && validResetReq.body.message.includes(TEST_USERS.student.email),
-      `Expected clear success message, got: ${JSON.stringify(validResetReq.body)}`
+    assert.strictEqual(
+      validResetReq.body.message,
+      unregisteredEmailRes.body.message,
+      'Active and unregistered emails must receive identical neutral message to prevent enumeration'
     );
     console.log(`   ✅ Registered university email accepted (200): "${validResetReq.body.message}"\n`);
 

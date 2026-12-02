@@ -433,11 +433,25 @@ async function runTests() {
     });
     assert.strictEqual(regRes.status, 202, `Expected 202 pending registration, got ${regRes.status}: ${JSON.stringify(regRes.body)}`);
     assert.strictEqual(regRes.body.status, 'pending');
-    assert.strictEqual(regRes.body.pending.idNumber, userIdNumber, 'Pending registration must persist idNumber');
-    const pendingUserId = regRes.body.pending.id;
+    assert.strictEqual(regRes.body.pending, undefined, 'Public registration response must not leak internal pending record');
+
+    // Verify pending user appears in GET /api/auth/pending with idNumber, and NOT in GET /api/auth/users by default
+    const pendingListRes = await request('GET', '/api/auth/pending', null, secAuthHeader);
+    assert.strictEqual(pendingListRes.status, 200);
+    const pendingRecord = pendingListRes.body.pendingRegistrations.find((u) => u.email === userEmail);
+    assert(pendingRecord, 'Newly registered user must appear in GET /api/auth/pending');
+    assert.strictEqual(pendingRecord.idNumber, userIdNumber, 'Pending registration must persist idNumber');
+    const pendingUserId = pendingRecord.id;
     assert.strictEqual(authUsers.get(pendingUserId).password, userChosenPassword);
     assert.strictEqual(authUsers.get(pendingUserId).user_metadata.idNumber, userIdNumber);
-    console.log('PASS 2: Self-registration queues pending account with user-chosen password and idNumber.');
+
+    const activeDirBeforeApprove = await request('GET', '/api/auth/users', null, secAuthHeader);
+    assert.strictEqual(activeDirBeforeApprove.status, 200);
+    assert(
+      !activeDirBeforeApprove.body.users.some((u) => u.id === pendingUserId),
+      'Pending_Verification user must NOT appear in default GET /api/auth/users Active User Directory'
+    );
+    console.log('PASS 2: Self-registration queues pending account with user-chosen password and idNumber (hidden from Active User Directory).');
 
     // 3. Attempting to sign in while pending returns clear 403 pending message
     const pendingLogin = await request('POST', '/api/auth/login', {
@@ -551,12 +565,10 @@ async function runTests() {
     );
 
     const inactiveReset = await request('POST', '/api/auth/forgot-password', { email: userEmail });
-    assert.strictEqual(inactiveReset.status, 403);
-    assert(
-      inactiveReset.body.error.toLowerCase().includes('deactivated'),
-      `Deactivated user forgot-password must report deactivated, got: ${inactiveReset.body.error}`
-    );
-    console.log('PASS 7: Deactivated accounts receive accurate deactivated 403 errors (not pending).');
+    assert.strictEqual(inactiveReset.status, 200, 'Forgot-password must return uniform 200 to prevent account enumeration');
+    assert.strictEqual(inactiveReset.body.success, true);
+    assert.strictEqual(inactiveReset.body.code, undefined, 'Deactivated account must not receive an OTP code');
+    console.log('PASS 7: Deactivated accounts receive accurate deactivated 403 on login and non-enumerating 200 on forgot-password.');
 
     // 8. Paginated lookup (>200 Supabase Auth users) finds user on page 2 without creating duplicate
     for (let i = 1; i <= 205; i += 1) {

@@ -7,6 +7,69 @@ const { fromDbRoleName } = require('../utils/roles');
  */
 const USER_ID_NUMBERS = new Map();
 
+function extractAuthMetadataIdNumber(authUser) {
+  if (!authUser || !authUser.user_metadata) return '';
+  const raw = authUser.user_metadata.idNumber ?? authUser.user_metadata.id_number ?? '';
+  return String(raw || '').trim().slice(0, 50);
+}
+
+async function hydrateSingleUserIdNumberFromAuth(user) {
+  if (!user || user.idNumber) return user;
+  if (typeof supabase.auth?.admin?.getUserById !== 'function') return user;
+
+  try {
+    const { data, error } = await supabase.auth.admin.getUserById(user.id);
+    if (error || !data?.user) return user;
+    const metaId = extractAuthMetadataIdNumber(data.user);
+    if (metaId) {
+      USER_ID_NUMBERS.set(user.id, metaId);
+      user.idNumber = metaId;
+      user.id_number = metaId;
+    }
+  } catch {
+    // Best-effort fallback when "User".id_number is not yet migrated or populated
+  }
+
+  return user;
+}
+
+async function hydrateUsersIdNumbersFromAuth(users) {
+  if (!Array.isArray(users) || users.length === 0) return users;
+  const missing = users.filter((u) => u && !u.idNumber);
+  if (missing.length === 0) return users;
+  if (typeof supabase.auth?.admin?.listUsers !== 'function') return users;
+
+  try {
+    const missingById = new Map(missing.map((u) => [u.id, u]));
+    const perPage = 200;
+    const maxPages = 50;
+    for (let page = 1; page <= maxPages && missingById.size > 0; page += 1) {
+      const { data: usersList, error } = await supabase.auth.admin.listUsers({
+        page,
+        perPage,
+      });
+      if (error) break;
+      const batch = usersList?.users || [];
+      for (const authUser of batch) {
+        const target = missingById.get(authUser.id);
+        if (!target) continue;
+        const metaId = extractAuthMetadataIdNumber(authUser);
+        if (metaId) {
+          USER_ID_NUMBERS.set(target.id, metaId);
+          target.idNumber = metaId;
+          target.id_number = metaId;
+        }
+        missingById.delete(authUser.id);
+      }
+      if (batch.length < perPage || usersList?.nextPage === null) break;
+    }
+  } catch {
+    // Best-effort fallback; never fail directory queries if Auth metadata lookup is unavailable
+  }
+
+  return users;
+}
+
 /**
  * Formats a raw `"User"` row + `user_role` + `user_office` into the unified profile object
  */
@@ -91,7 +154,7 @@ const UserModel = {
       .eq('user_id', id)
       .maybeSingle();
     if (error) throw error;
-    return normalizeUserRow(data);
+    return hydrateSingleUserIdNumberFromAuth(normalizeUserRow(data));
   },
 
   async findByEmail(email) {
@@ -103,7 +166,7 @@ const UserModel = {
       .ilike('university_email', escapedEmail)
       .maybeSingle();
     if (error) throw error;
-    return normalizeUserRow(data);
+    return hydrateSingleUserIdNumberFromAuth(normalizeUserRow(data));
   },
 
   async findAll() {
@@ -112,7 +175,8 @@ const UserModel = {
       .select(USER_SELECT)
       .order('created_at', { ascending: true });
     if (error) throw error;
-    return (data || []).map(normalizeUserRow);
+    const normalized = (data || []).map(normalizeUserRow);
+    return hydrateUsersIdNumbersFromAuth(normalized);
   },
 
   async getRoleIdByName(dbRoleName) {

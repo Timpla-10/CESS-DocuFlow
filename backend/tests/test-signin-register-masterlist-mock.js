@@ -556,15 +556,21 @@ async function runTests() {
     assert.strictEqual(mariaLogin.body.rememberMe, true);
     assert.strictEqual(mariaLogin.body.session.ttlMs, SessionModel.SEVEN_DAYS_MS);
 
-    // Duplicate registration AFTER already claimed -> clean 409 Conflict
+    // Duplicate registration AFTER already claimed -> uniform 202 (anti-enumeration), account & password unchanged
     const mariaDupReg = await request('POST', '/api/auth/register', {
       name: 'Maria Clara Santos',
       email: 'maria.santos@msunaawan.edu.ph',
       idNumber: '2026-8801',
       password: 'AnotherPassword2026',
     });
-    assert.strictEqual(mariaDupReg.status, 409, 'Already-claimed masterlist account must block re-registration with 409');
-    console.log('PASS 3 & 4: Masterlist scan auto-verifies matching applicants (201), enforces official role, supports firstName/lastName, and blocks re-registration (409).');
+    assert.strictEqual(mariaDupReg.status, 202, 'Already-claimed account must return neutral 202 to prevent account enumeration');
+    assert.strictEqual(mariaDupReg.body.verified, false);
+    const mariaStillOriginalPwd = await request('POST', '/api/auth/login', {
+      email: 'maria.santos@msunaawan.edu.ph',
+      password: 'MariaPassword2026',
+    });
+    assert.strictEqual(mariaStillOriginalPwd.status, 200, 'Duplicate registration must not overwrite existing account password');
+    console.log('PASS 3 & 4: Masterlist scan auto-verifies matching applicants (201), enforces official role, supports firstName/lastName, and blocks duplicate re-registration without enumeration.');
 
     // -----------------------------------------------------------------------
     // 5. Masterlist ID Mismatch (400) & Email/ID Conflict (409)

@@ -23,6 +23,10 @@ const {
  * - Maintains sanitized account security logs where passwords are NEVER exposed
  */
 const RESET_TOKEN_TTL_MS = 15 * 60 * 1000; // 15 minutes
+const UNIFORM_REGISTRATION_PENDING_MESSAGE =
+  'Your registration request has been received. If this institutional email is eligible for a new account, it will be verified and you will receive an update via email.';
+const UNIFORM_PASSWORD_RESET_MESSAGE =
+  'If an active institutional account exists for this email address, a 6-digit verification code has been sent.';
 const MIN_PASSWORD_LENGTH = 8;
 const MAX_PASSWORD_LENGTH = 64;
 const MAX_OTP_ATTEMPTS = 5;
@@ -489,14 +493,18 @@ async function provisionVerifiedUser({
     });
     if (authErr) {
       const msg = String(authErr.message || 'Unable to create authentication account.');
+      const isDuplicateAuthEmail = /already been registered|already exists/i.test(msg);
       const err = new Error(
-        /already been registered|already exists/i.test(msg)
-          ? 'An account with this institutional email already exists. Please proceed to Sign In.'
+        isDuplicateAuthEmail
+          ? 'Unable to complete registration for this institutional email. Please check your details or contact the College Secretary.'
           : /password/i.test(msg)
           ? 'Your password does not meet account security requirements. Please choose a stronger password.'
           : `Account provisioning failed: ${msg}`
       );
-      err.status = /already been registered|already exists/i.test(msg)
+      if (isDuplicateAuthEmail) {
+        err.code = 'EMAIL_ALREADY_REGISTERED';
+      }
+      err.status = isDuplicateAuthEmail
         ? 409
         : /password|email|invalid/i.test(msg)
         ? 400
@@ -800,18 +808,21 @@ const AuthService = {
     }
 
     const profile = await UserModel.findByEmail(cleanEmail);
+    const neutralResetResponse = () => ({
+      success: true,
+      email: cleanEmail,
+      message: UNIFORM_PASSWORD_RESET_MESSAGE,
+      expiresAt: new Date(Date.now() + RESET_TOKEN_TTL_MS).toISOString(),
+    });
+
     if (!profile) {
       recordSecurityEvent({
         event: 'password_reset_request_failed',
         email: cleanEmail,
         status: 'failure',
-        message: 'Password reset request rejected: unregistered university email.',
+        message: 'Password reset request suppressed: unregistered university email.',
       });
-      const err = new Error(
-        'No registered university account was found for this email address. Please register or contact the College Secretary.'
-      );
-      err.status = 404;
-      throw err;
+      return neutralResetResponse();
     }
 
     if (profile.account_status === 'Inactive') {
@@ -820,13 +831,9 @@ const AuthService = {
         email: cleanEmail,
         userId: profile.id,
         status: 'failure',
-        message: 'Password reset request rejected: account is deactivated.',
+        message: 'Password reset request suppressed: account is deactivated.',
       });
-      const err = new Error(
-        'Password reset is unavailable because this account has been deactivated by the College Secretary.'
-      );
-      err.status = 403;
-      throw err;
+      return neutralResetResponse();
     }
 
     if (profile.account_status === 'Pending_Verification' || !profile.is_whitelisted) {
@@ -835,13 +842,9 @@ const AuthService = {
         email: cleanEmail,
         userId: profile.id,
         status: 'failure',
-        message: 'Password reset request rejected: account pending College Secretary verification.',
+        message: 'Password reset request suppressed: account pending College Secretary verification.',
       });
-      const err = new Error(
-        'Password reset is unavailable because your registration is still pending verification by the College Secretary.'
-      );
-      err.status = 403;
-      throw err;
+      return neutralResetResponse();
     }
 
     if (!profile.active) {
@@ -850,13 +853,9 @@ const AuthService = {
         email: cleanEmail,
         userId: profile.id,
         status: 'failure',
-        message: 'Password reset request rejected: account is deactivated.',
+        message: 'Password reset request suppressed: account is deactivated.',
       });
-      const err = new Error(
-        'Password reset is unavailable because this account has been deactivated by the College Secretary.'
-      );
-      err.status = 403;
-      throw err;
+      return neutralResetResponse();
     }
 
     // Generate cryptographically secure one-time recovery token & dynamic 6-digit OTP code
@@ -964,7 +963,7 @@ const AuthService = {
     const response = {
       success: true,
       email: cleanEmail,
-      message: `A 6-digit verification code has been sent to your registered university email (${cleanEmail}).`,
+      message: UNIFORM_PASSWORD_RESET_MESSAGE,
       expiresAt: new Date(expiresAt).toISOString(),
     };
 
@@ -1564,6 +1563,13 @@ const AuthService = {
     });
 
     const existingUser = await UserModel.findByEmail(cleanEmail);
+    const neutralPendingResponse = () => ({
+      status: 'pending',
+      verified: false,
+      masterlistMatched: false,
+      verificationSource: 'admin_verification_queue',
+      message: UNIFORM_REGISTRATION_PENDING_MESSAGE,
+    });
 
     if (existingUser && existingUser.account_status === 'Pending_Verification') {
       recordUserManagementEvent({
@@ -1572,11 +1578,7 @@ const AuthService = {
         targetEmail: cleanEmail,
         reason: 'Duplicate registration attempted while already pending verification.',
       });
-      const err = new Error(
-        'Your registration is already pending verification with the College Secretary.'
-      );
-      err.status = 409;
-      throw err;
+      return neutralPendingResponse();
     }
 
     if (existingUser && existingUser.account_status === 'Inactive') {
@@ -1586,11 +1588,7 @@ const AuthService = {
         targetEmail: cleanEmail,
         reason: 'Deactivated or previously rejected account attempted self-registration.',
       });
-      const err = new Error(
-        'This account is deactivated or was previously rejected by the College Secretary. Please contact the administrator.'
-      );
-      err.status = 403;
-      throw err;
+      return neutralPendingResponse();
     }
 
     // Check if an existing Active account is already claimed vs a legacy pre-loaded unclaimed whitelist row
@@ -1618,11 +1616,7 @@ const AuthService = {
           targetEmail: cleanEmail,
           reason: 'Self-registration attempted for an already registered active account.',
         });
-        const err = new Error(
-          'An account with this institutional email already exists. Please proceed to Sign In.'
-        );
-        err.status = 409;
-        throw err;
+        return neutralPendingResponse();
       }
     }
 
@@ -1732,18 +1726,31 @@ const AuthService = {
     const safePendingRole = claimedRole === ROLES.FACULTY ? ROLES.FACULTY : ROLES.STUDENT;
     pendingRequestedRoles.set(cleanEmail, claimedRole);
 
-    const pendingUser = await provisionVerifiedUser({
-      email: cleanEmail,
-      password: rawPassword,
-      name: cleanName,
-      idNumber: cleanIdNumber || undefined,
-      role: safePendingRole,
-      origin: input.origin === 'IDS' ? 'IDS' : 'CESS',
-      department: cleanDepartment,
-      accountStatus: 'Pending_Verification',
-      isWhitelisted: false,
-      accountClaimed: true,
-    });
+    let pendingUser;
+    try {
+      pendingUser = await provisionVerifiedUser({
+        email: cleanEmail,
+        password: rawPassword,
+        name: cleanName,
+        idNumber: cleanIdNumber || undefined,
+        role: safePendingRole,
+        origin: input.origin === 'IDS' ? 'IDS' : 'CESS',
+        department: cleanDepartment,
+        accountStatus: 'Pending_Verification',
+        isWhitelisted: false,
+        accountClaimed: true,
+      });
+    } catch (provErr) {
+      if (provErr?.code === 'EMAIL_ALREADY_REGISTERED' || provErr?.status === 409) {
+        recordUserManagementEvent({
+          action: 'duplicate_account_blocked',
+          targetEmail: cleanEmail,
+          reason: 'Concurrent or Auth-level duplicate self-registration suppressed cleanly.',
+        });
+        return neutralPendingResponse();
+      }
+      throw provErr;
+    }
 
     if (isPrivilegedClaim) {
       recordUserManagementEvent({
@@ -1772,18 +1779,7 @@ const AuthService = {
       console.warn(`[Nodemailer] Warning: Could not deliver queued registration email to ${cleanEmail}:`, mailErr.message);
     });
 
-    return {
-      status: 'pending',
-      verified: false,
-      masterlistMatched: false,
-      verificationSource: 'admin_verification_queue',
-      message:
-        'Your email was not found on the current official masterlist. Your registration has been queued for College Secretary verification.',
-      pending: {
-        ...pendingUser,
-        claimedRole: isPrivilegedClaim ? claimedRole : safePendingRole,
-      },
-    };
+    return neutralPendingResponse();
   },
 
   /**
@@ -2333,8 +2329,24 @@ const AuthService = {
       throw err;
     }
 
-    const accountStatus = input.accountStatus || (input.active === false ? 'Inactive' : 'Active');
-    const isWhitelisted = input.isWhitelisted !== undefined ? input.isWhitelisted : (accountStatus === 'Active');
+    let accountStatus;
+    if (input.accountStatus) {
+      accountStatus = input.accountStatus;
+    } else if (before) {
+      if (input.active === true) {
+        accountStatus = 'Active';
+      } else if (input.active === false) {
+        // Preserve Pending_Verification when editing a pending user whose UI echoes active: false
+        accountStatus =
+          before.account_status === 'Pending_Verification' ? 'Pending_Verification' : 'Inactive';
+      } else {
+        accountStatus = before.account_status;
+      }
+    } else {
+      accountStatus = input.active === false ? 'Inactive' : 'Active';
+    }
+    const isWhitelisted =
+      input.isWhitelisted !== undefined ? Boolean(input.isWhitelisted) : accountStatus === 'Active';
 
     if (before && before.id === actor.id && (accountStatus !== 'Active' || verifiedRole !== ROLES.SECRETARY)) {
       const err = new Error('You cannot deactivate or demote your own active College Secretary account.');
@@ -2420,8 +2432,20 @@ const AuthService = {
     const nextOrigin = input.origin ? (String(input.origin).toUpperCase() === 'IDS' ? 'IDS' : 'CESS') : existing.origin;
     const nextDepartment = input.department !== undefined ? String(input.department).trim() : existing.department;
     const nextName = input.name !== undefined ? String(input.name).trim() : existing.name;
-    const nextStatus = input.accountStatus || (input.active === false ? 'Inactive' : input.active === true ? 'Active' : existing.account_status);
-    const nextWhitelisted = input.isWhitelisted !== undefined ? Boolean(input.isWhitelisted) : (nextStatus === 'Active');
+    let nextStatus;
+    if (input.accountStatus) {
+      nextStatus = input.accountStatus;
+    } else if (input.active === true) {
+      nextStatus = 'Active';
+    } else if (input.active === false) {
+      // Preserve Pending_Verification when editing a pending user whose UI echoes active: false
+      nextStatus =
+        existing.account_status === 'Pending_Verification' ? 'Pending_Verification' : 'Inactive';
+    } else {
+      nextStatus = existing.account_status;
+    }
+    const nextWhitelisted =
+      input.isWhitelisted !== undefined ? Boolean(input.isWhitelisted) : nextStatus === 'Active';
 
     if (existing.id === actor.id && (nextStatus !== 'Active' || nextRole !== ROLES.SECRETARY)) {
       const err = new Error('You cannot deactivate or remove your own College Secretary role.');

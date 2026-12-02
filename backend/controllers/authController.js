@@ -223,7 +223,19 @@ const AuthController = {
         roleLabel: getRoleLabel(u.role, u.origin),
       }));
 
-      const { role, origin, status, search } = req.query || {};
+      const { role, origin, status, search, includePending } = req.query || {};
+      const statusNorm = status ? String(status).toLowerCase() : '';
+      const explicitlyRequestedPending =
+        statusNorm === 'pending' ||
+        statusNorm === 'pending_verification' ||
+        String(includePending || '').toLowerCase() === 'true';
+
+      // Exclude Pending_Verification accounts from the Active User Directory by default
+      // so unapproved signups remain strictly in GET /api/auth/pending instead of showing as Deactivated.
+      if (!explicitlyRequestedPending) {
+        formatted = formatted.filter((u) => u.account_status !== 'Pending_Verification');
+      }
+
       if (role && role !== 'all') {
         formatted = formatted.filter((u) => u.role === String(role).toLowerCase());
       }
@@ -232,13 +244,14 @@ const AuthController = {
           (u) => String(u.origin || 'CESS').toUpperCase() === String(origin).toUpperCase()
         );
       }
-      if (status && status !== 'all') {
-        const s = String(status).toLowerCase();
+      if (status && statusNorm !== 'all') {
         formatted = formatted.filter((u) => {
-          if (s === 'active') return u.active;
-          if (s === 'inactive') return u.account_status === 'Inactive' || !u.active;
-          if (s === 'pending') return u.account_status === 'Pending_Verification';
-          return String(u.account_status || '').toLowerCase() === s;
+          if (statusNorm === 'active') return u.active;
+          if (statusNorm === 'inactive') return u.account_status === 'Inactive';
+          if (statusNorm === 'pending' || statusNorm === 'pending_verification') {
+            return u.account_status === 'Pending_Verification';
+          }
+          return String(u.account_status || '').toLowerCase() === statusNorm;
         });
       }
       if (search && String(search).trim()) {
