@@ -1179,11 +1179,15 @@ export function UserManagementPage() {
         }
       >
         <form onSubmit={handleSaveUser} className="space-y-5">
-          <Field label="ID Number (Student / Employee ID)">
+          <Field
+            label={uRole === 'student' ? 'Student ID Number' : 'Employee ID Number'}
+            hint="Official 7-digit university ID number."
+          >
             <Input
+              inputMode="numeric"
               value={uIdNumber}
               onChange={(e) => setUIdNumber(e.target.value)}
-              placeholder="e.g. 2023-0142 or EMP-2020-05"
+              placeholder="e.g. 1270635"
             />
           </Field>
 

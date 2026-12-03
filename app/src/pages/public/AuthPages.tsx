@@ -522,6 +522,7 @@ export function SignInPage() {
   const [regConfirmPassword, setRegConfirmPassword] = useState('')
   const [showRegPassword, setShowRegPassword] = useState(false)
   const [showRegConfirmPassword, setShowRegConfirmPassword] = useState(false)
+  const regIdNumberId = useId()
   const regPasswordId = useId()
   const regConfirmPasswordId = useId()
   const [regIdNumber, setRegIdNumber] = useState('')
@@ -885,14 +886,19 @@ export function SignInPage() {
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold text-[#1E1035]">
-                  Student / Employee ID Number
-                </label>
+                <div className="mb-1 flex items-center justify-between">
+                  <label htmlFor={regIdNumberId} className="block text-xs font-semibold text-[#1E1035]">
+                    Student / Employee ID Number
+                  </label>
+                  <span className="text-[11px] font-medium text-purple-700">7-digit university ID</span>
+                </div>
                 <input
+                  id={regIdNumberId}
                   type="text"
+                  inputMode="numeric"
                   value={regIdNumber}
                   onChange={(e) => setRegIdNumber(e.target.value)}
-                  placeholder="e.g. 2024-0012 or EMP-2024-003"
+                  placeholder="e.g. 1270635"
                   className="h-10 w-full rounded-full bg-[#F1ECF9] px-4 text-sm text-[#1E1035] ring-1 ring-inset ring-purple-300/85 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-700"
                 />
               </div>
