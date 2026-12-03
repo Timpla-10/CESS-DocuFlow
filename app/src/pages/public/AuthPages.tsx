@@ -767,10 +767,17 @@ export function SignInPage() {
 
       requestAnimationFrame(() => regFeedbackRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }))
     } catch (err) {
+      const rawMessage = friendlyError(err)
+      const leaksAccountExistence =
+        /already\s+(exists|registered|pending)|account\s+.*already|use\s+forgot\s+password|pending\s+verification/i.test(
+          rawMessage,
+        )
       setRegFeedback({
         type: 'error',
-        title: 'Registration Error',
-        message: friendlyError(err),
+        title: 'Unable to Complete Registration',
+        message: leaksAccountExistence
+          ? 'We couldn’t complete registration with these details. Please double-check your information, or try signing in or using Forgot Password if you already have an account.'
+          : rawMessage,
       })
       requestAnimationFrame(() => regFeedbackRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
     } finally {

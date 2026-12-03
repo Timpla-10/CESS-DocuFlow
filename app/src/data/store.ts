@@ -37,7 +37,69 @@ import type {
 
 const KEY = 'docuflow.db'
 const ID_NUMBER_CACHE_KEY = 'docuflow.user-id-numbers'
+const REMOVED_USERS_KEY = 'docuflow.removed-users'
 const listeners = new Set<() => void>()
+
+type RemovedUsersCache = { ids: string[]; emails: string[] }
+
+function loadRemovedUsers(): RemovedUsersCache {
+  try {
+    const raw = localStorage.getItem(REMOVED_USERS_KEY)
+    if (!raw) return { ids: [], emails: [] }
+    const parsed = JSON.parse(raw) as Partial<RemovedUsersCache>
+    return {
+      ids: Array.isArray(parsed.ids) ? parsed.ids : [],
+      emails: Array.isArray(parsed.emails) ? parsed.emails : [],
+    }
+  } catch {
+    return { ids: [], emails: [] }
+  }
+}
+
+function markUserRemoved(id?: string, email?: string) {
+  try {
+    const cache = loadRemovedUsers()
+    if (id && !cache.ids.includes(id)) cache.ids.push(id)
+    const cleanEmail = (email ?? '').trim().toLowerCase()
+    if (cleanEmail && !cache.emails.includes(cleanEmail)) cache.emails.push(cleanEmail)
+    localStorage.setItem(REMOVED_USERS_KEY, JSON.stringify(cache))
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function unmarkUserRemoved(id?: string, email?: string) {
+  try {
+    const cache = loadRemovedUsers()
+    const cleanEmail = (email ?? '').trim().toLowerCase()
+    const next: RemovedUsersCache = {
+      ids: id ? cache.ids.filter((item) => item !== id) : cache.ids,
+      emails: cleanEmail ? cache.emails.filter((item) => item !== cleanEmail) : cache.emails,
+    }
+    localStorage.setItem(REMOVED_USERS_KEY, JSON.stringify(next))
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function isUserRemoved(id?: string, email?: string, cache = loadRemovedUsers()): boolean {
+  const cleanEmail = (email ?? '').trim().toLowerCase()
+  return (!!id && cache.ids.includes(id)) || (!!cleanEmail && cache.emails.includes(cleanEmail))
+}
+
+function forgetUserIdNumber(email?: string) {
+  const cleanEmail = (email ?? '').trim().toLowerCase()
+  if (!cleanEmail) return
+  try {
+    const cache = loadIdNumberCache()
+    if (cleanEmail in cache) {
+      delete cache[cleanEmail]
+      localStorage.setItem(ID_NUMBER_CACHE_KEY, JSON.stringify(cache))
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function loadIdNumberCache(): Record<string, string> {
   try {
@@ -270,8 +332,10 @@ async function syncDocumentCatalog() {
 
 async function syncDirectory() {
   const { users } = await requestJson<{ users: User[] }>('/api/auth/directory')
+  const removed = loadRemovedUsers()
   await mutate((draft) => {
     for (const user of users) {
+      if (isUserRemoved(user.id, user.email, removed)) continue
       const index = draft.users.findIndex((entry) => entry.id === user.id)
       const resolvedId = user.idNumber || (index >= 0 ? draft.users[index].idNumber : undefined) || getRememberedIdNumber(user.email)
       if (user.idNumber) rememberUserIdNumber(user.email, user.idNumber)
@@ -514,15 +578,51 @@ export const api = {
 
   /** REQ-AUTH-3: Create or edit user account and assign role. */
   async refreshAccountManagement() {
+    type ApiUser = User & { created_at?: string; account_status?: string; is_whitelisted?: boolean }
     const [directory, whitelist, pending] = await Promise.all([
-      requestJson<{ users: User[] }>('/api/auth/users'),
-      requestJson<{ whitelist: (User & { created_at?: string })[] }>('/api/auth/whitelist'),
-      requestJson<{ pendingRegistrations: (User & { created_at?: string })[] }>('/api/auth/pending'),
+      requestJson<{ users: ApiUser[] }>('/api/auth/users'),
+      requestJson<{ whitelist: ApiUser[] }>('/api/auth/whitelist'),
+      requestJson<{ pendingRegistrations: ApiUser[] }>('/api/auth/pending'),
     ])
+    const removed = loadRemovedUsers()
     await mutate((draft) => {
       const prevPending = draft.pendingRegistrations
-      const cachedUsers = draft.users.filter((user) => /^u-\d+$/.test(user.id) && !directory.users.some((item) => item.email === user.email))
-      draft.users = [...cachedUsers, ...directory.users.map((user) => {
+      const pendingByEmail = new Map<string, ApiUser>()
+      for (const item of pending.pendingRegistrations) {
+        if (!isUserRemoved(item.id, item.email, removed)) {
+          pendingByEmail.set(item.email.toLowerCase(), item)
+        }
+      }
+      for (const item of directory.users) {
+        if (
+          item.account_status === 'Pending_Verification' &&
+          !item.is_whitelisted &&
+          !isUserRemoved(item.id, item.email, removed) &&
+          !pendingByEmail.has(item.email.toLowerCase())
+        ) {
+          pendingByEmail.set(item.email.toLowerCase(), item)
+        }
+      }
+      const pendingList = Array.from(pendingByEmail.values())
+      const pendingIds = new Set(pendingList.map((item) => item.id))
+      const pendingEmails = new Set(pendingList.map((item) => item.email.toLowerCase()))
+
+      const directoryUsers = directory.users.filter((user) => {
+        const emailLower = user.email.toLowerCase()
+        if (isUserRemoved(user.id, user.email, removed)) return false
+        if (pendingIds.has(user.id) || pendingEmails.has(emailLower)) return false
+        if (user.account_status === 'Pending_Verification') return false
+        return true
+      })
+
+      const cachedUsers = draft.users.filter(
+        (user) =>
+          /^u-\d+$/.test(user.id) &&
+          !isUserRemoved(user.id, user.email, removed) &&
+          !pendingEmails.has(user.email.toLowerCase()) &&
+          !directory.users.some((item) => item.email.toLowerCase() === user.email.toLowerCase()),
+      )
+      draft.users = [...cachedUsers, ...directoryUsers.map((user) => {
         const emailLower = user.email.toLowerCase()
         const cached = draft.users.find((item) => item.id === user.id || item.email.toLowerCase() === emailLower)
         const whitelistEntry = draft.whitelist.find((w) => w.email.toLowerCase() === emailLower)
@@ -535,8 +635,15 @@ export const api = {
           idNumber: resolvedId,
         }
       })]
-      const cachedWhitelist = draft.whitelist.filter((entry) => /^wl-\d+$/.test(entry.id) && !whitelist.whitelist.some((item) => item.email === entry.email))
-      draft.whitelist = [...cachedWhitelist, ...whitelist.whitelist.map((user): WhitelistEntry => {
+
+      const visibleWhitelist = whitelist.whitelist.filter((user) => !isUserRemoved(user.id, user.email, removed))
+      const cachedWhitelist = draft.whitelist.filter(
+        (entry) =>
+          /^wl-\d+$/.test(entry.id) &&
+          !isUserRemoved(entry.id, entry.email, removed) &&
+          !visibleWhitelist.some((item) => item.email.toLowerCase() === entry.email.toLowerCase()),
+      )
+      draft.whitelist = [...cachedWhitelist, ...visibleWhitelist.map((user): WhitelistEntry => {
         const emailLower = user.email.toLowerCase()
         const cached = draft.whitelist.find((item) => item.email.toLowerCase() === emailLower)
         const matchedUser = draft.users.find((item) => item.email.toLowerCase() === emailLower)
@@ -549,8 +656,14 @@ export const api = {
           importedAt: cached?.importedAt || user.created_at || '', importedBy: cached?.importedBy ?? '',
         }
       })]
-      const cachedPending = prevPending.filter((entry) => /^pr-\d+$/.test(entry.id) && !directory.users.some((item) => item.email === entry.email))
-      draft.pendingRegistrations = [...cachedPending, ...pending.pendingRegistrations.map((user) => {
+
+      const cachedPending = prevPending.filter(
+        (entry) =>
+          /^pr-\d+$/.test(entry.id) &&
+          !isUserRemoved(entry.id, entry.email, removed) &&
+          !directory.users.some((item) => item.email.toLowerCase() === entry.email.toLowerCase()),
+      )
+      draft.pendingRegistrations = [...cachedPending, ...pendingList.map((user) => {
         const emailLower = user.email.toLowerCase()
         const cached = prevPending.find((item) => item.id === user.id || item.email.toLowerCase() === emailLower)
         const resolvedId = user.idNumber || cached?.idNumber || getRememberedIdNumber(user.email)
@@ -607,6 +720,48 @@ export const api = {
     })
   },
 
+  async removeUserAccount(actor: User, userId: string) {
+    if (actor.id === userId) throw new FriendlyError('You can’t remove your own account.')
+    const user = db.users.find((item) => item.id === userId)
+    if (!user) throw new FriendlyError('Account not found.')
+
+    let deletedOnServer = false
+    try {
+      const res = await apiFetch('/api/auth/users/' + encodeURIComponent(userId), { method: 'DELETE' })
+      if (res.ok) {
+        deletedOnServer = true
+      } else if (res.status !== 404 && res.status !== 405) {
+        const payload = await res.json().catch(() => null)
+        if (typeof payload?.error === 'string' && res.status < 500) {
+          throw new FriendlyError(payload.error)
+        }
+      }
+    } catch (err) {
+      if (err instanceof FriendlyError) throw err
+    }
+
+    if (!deletedOnServer) {
+      await postJson<{ user: User }>('/api/auth/users', {
+        ...user,
+        active: false,
+        accountStatus: 'Inactive',
+        isWhitelisted: false,
+      })
+    }
+
+    markUserRemoved(user.id, user.email)
+    forgetUserIdNumber(user.email)
+
+    const emailLower = user.email.toLowerCase()
+    await mutate((draft) => {
+      draft.users = draft.users.filter((item) => item.id !== userId && item.email.toLowerCase() !== emailLower)
+      draft.whitelist = draft.whitelist.filter((item) => item.id !== userId && item.email.toLowerCase() !== emailLower)
+      draft.pendingRegistrations = draft.pendingRegistrations.filter(
+        (item) => item.id !== userId && item.email.toLowerCase() !== emailLower,
+      )
+    })
+  },
+
   async importWhitelist(actor: User, entries: Omit<WhitelistEntry, 'id' | 'status' | 'term' | 'importedAt' | 'importedBy'>[], term: string) {
     if (!term.trim()) throw new FriendlyError('Specify the academic term for this masterlist.')
     const result = await postJson<{ entries: User[] }>('/api/auth/whitelist/import', { entries, term })
@@ -644,6 +799,7 @@ export const api = {
     })
     const resolvedId = result.user.idNumber || carriedId
     if (resolvedId) rememberUserIdNumber(result.user.email, resolvedId)
+    unmarkUserRemoved(result.user.id, result.user.email)
     const mergedUser = { ...result.user, idNumber: resolvedId }
     await mutate((draft) => {
       draft.pendingRegistrations = draft.pendingRegistrations.filter((item) => item.id !== id)
@@ -653,8 +809,16 @@ export const api = {
   },
 
   async rejectPendingRegistration(_actor: User, id: string, reason: string) {
+    const pendingItem = db.pendingRegistrations.find((item) => item.id === id)
     await postJson('/api/auth/pending/' + encodeURIComponent(id) + '/reject', { reason })
-    await mutate((draft) => { draft.pendingRegistrations = draft.pendingRegistrations.filter((item) => item.id !== id) })
+    if (pendingItem) markUserRemoved(pendingItem.id, pendingItem.email)
+    await mutate((draft) => {
+      draft.pendingRegistrations = draft.pendingRegistrations.filter((item) => item.id !== id)
+      if (pendingItem) {
+        const emailLower = pendingItem.email.toLowerCase()
+        draft.users = draft.users.filter((item) => item.id !== id && item.email.toLowerCase() !== emailLower)
+      }
+    })
   },
 
   async registerUser(input: {
@@ -668,6 +832,7 @@ export const api = {
     origin?: Origin
   }) {
     const result = await postJson<{ status: 'pending' | 'approved' | 'verified' | 'activated'; verified?: boolean; message: string }>('/api/auth/register', input)
+    unmarkUserRemoved(undefined, input.email)
     if (input.idNumber?.trim()) {
       rememberUserIdNumber(input.email, input.idNumber)
     }

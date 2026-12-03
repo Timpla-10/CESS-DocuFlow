@@ -107,6 +107,8 @@ export function UserManagementPage() {
   const [uNotifPref, setUNotifPref] = useState<NotificationPreference>('both')
   const [userBusy, setUserBusy] = useState(false)
   const [userErrors, setUserErrors] = useState<Record<string, string>>({})
+  const [deleteUserTarget, setDeleteUserTarget] = useState<User | null>(null)
+  const [deleteUserBusy, setDeleteUserBusy] = useState(false)
 
   // ---------------------------------------------------------------------------
   // TAB 2: Masterlist & Whitelist Import State
@@ -139,8 +141,23 @@ export function UserManagementPage() {
   // ---------------------------------------------------------------------------
   // Derived Data
   // ---------------------------------------------------------------------------
-  const filteredUsers = useMemo(() => {
+  const pendingRegistrations = useMemo(() => {
+    return (db.pendingRegistrations ?? []).filter((p) => p.status === 'pending')
+  }, [db.pendingRegistrations])
+
+  const directoryUsers = useMemo(() => {
+    const pendingIds = new Set(pendingRegistrations.map((p) => p.id))
+    const pendingEmails = new Set(pendingRegistrations.map((p) => p.email.toLowerCase()))
     return db.users.filter((u) => {
+      const accountStatus = (u as User & { account_status?: string }).account_status
+      if (accountStatus === 'Pending_Verification') return false
+      if (pendingIds.has(u.id) || pendingEmails.has(u.email.toLowerCase())) return false
+      return true
+    })
+  }, [db.users, pendingRegistrations])
+
+  const filteredUsers = useMemo(() => {
+    return directoryUsers.filter((u) => {
       if (userSearch.trim()) {
         const q = userSearch.toLowerCase()
         const matchedWhitelist = db.whitelist.find((w) => w.email.toLowerCase() === u.email.toLowerCase())
@@ -159,7 +176,7 @@ export function UserManagementPage() {
       if (statusFilter === 'deactivated' && u.active) return false
       return true
     })
-  }, [db.users, db.whitelist, userSearch, roleFilter, originFilter, statusFilter])
+  }, [directoryUsers, db.whitelist, userSearch, roleFilter, originFilter, statusFilter])
 
   const filteredWhitelist = useMemo(() => {
     const list = db.whitelist ?? []
@@ -178,13 +195,9 @@ export function UserManagementPage() {
     })
   }, [db.whitelist, whitelistSearch, whitelistRoleFilter])
 
-  const pendingRegistrations = useMemo(() => {
-    return (db.pendingRegistrations ?? []).filter((p) => p.status === 'pending')
-  }, [db.pendingRegistrations])
-
   // Metric counts
-  const totalUsers = db.users.length
-  const activeUsersCount = db.users.filter((u) => u.active).length
+  const totalUsers = directoryUsers.length
+  const activeUsersCount = directoryUsers.filter((u) => u.active).length
   const whitelistCount = (db.whitelist ?? []).length
   const pendingCount = pendingRegistrations.length
 
@@ -353,6 +366,21 @@ export function UserManagementPage() {
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Action failed.'
       toast.error('Action Failed', msg)
+    }
+  }
+
+  const handleConfirmDeleteUser = async () => {
+    if (!deleteUserTarget) return
+    setDeleteUserBusy(true)
+    try {
+      await api.removeUserAccount(currentUser, deleteUserTarget.id)
+      toast.info('Account Removed', `${deleteUserTarget.name} (${deleteUserTarget.email}) was removed from the directory.`)
+      setDeleteUserTarget(null)
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Unable to remove user account.'
+      toast.error('Remove Failed', msg)
+    } finally {
+      setDeleteUserBusy(false)
     }
   }
 
@@ -786,14 +814,25 @@ export function UserManagementPage() {
                               Edit / Role
                             </Button>
                             {u.id !== currentUser.id && (
-                              <Button
-                                size="sm"
-                                variant={u.active ? 'danger-soft' : 'secondary'}
-                                onClick={() => handleToggleUser(u.id, u.active)}
-                                icon={u.active ? UserX : UserCheck}
-                              >
-                                {u.active ? 'Deactivate' : 'Activate'}
-                              </Button>
+                              <>
+                                <Button
+                                  size="sm"
+                                  variant={u.active ? 'danger-soft' : 'secondary'}
+                                  onClick={() => handleToggleUser(u.id, u.active)}
+                                  icon={u.active ? UserX : UserCheck}
+                                >
+                                  {u.active ? 'Deactivate' : 'Activate'}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => setDeleteUserTarget(u)}
+                                  icon={Trash2}
+                                  className="text-danger-700 hover:bg-danger-50 hover:text-danger-800"
+                                >
+                                  Remove
+                                </Button>
+                              </>
                             )}
                           </div>
                         </td>
@@ -1545,6 +1584,57 @@ export function UserManagementPage() {
 
             <p className="text-xs text-ink-600 leading-relaxed">
               Removing this record will revoke pre-authorized verification for this individual. They will no longer activate automatically when signing in.
+            </p>
+          </div>
+        )}
+      </Dialog>
+
+      {/* ========================================================================= */}
+      {/* DIALOG: CONFIRM REMOVE USER ACCOUNT                                       */}
+      {/* ========================================================================= */}
+      <Dialog
+        open={!!deleteUserTarget}
+        onClose={() => setDeleteUserTarget(null)}
+        size="md"
+        title="Remove User Account"
+        description="Remove this account from the Active User Directory and revoke system access."
+        busy={deleteUserBusy}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setDeleteUserTarget(null)} disabled={deleteUserBusy}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={handleConfirmDeleteUser}
+              loading={deleteUserBusy}
+              icon={Trash2}
+            >
+              Remove Account
+            </Button>
+          </>
+        }
+      >
+        {deleteUserTarget && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-ink-200 bg-ink-50/70 p-3.5 space-y-1 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-ink-900 text-sm">{deleteUserTarget.name}</span>
+                <Badge tone="neutral">{ROLE_LABEL[deleteUserTarget.role]}</Badge>
+              </div>
+              <div className="flex items-center gap-2 text-ink-600 font-mono">
+                <span>{deleteUserTarget.idNumber || 'No ID'}</span>
+                <span>•</span>
+                <span>{deleteUserTarget.email}</span>
+              </div>
+              <div className="text-ink-500">
+                {deleteUserTarget.department}
+                {deleteUserTarget.origin ? ` (${deleteUserTarget.origin})` : ''}
+              </div>
+            </div>
+
+            <p className="text-xs text-ink-600 leading-relaxed">
+              This will deactivate and remove the account from User Management so it can no longer access CESS DocuFlow.
             </p>
           </div>
         )}
