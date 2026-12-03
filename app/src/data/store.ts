@@ -592,7 +592,7 @@ export const api = {
     requestedRole: Role
     department: string
     origin?: Origin
-  }) => postJson<{ status: 'pending' | 'approved' | 'verified'; verified?: boolean; message: string }>('/api/auth/register', input),
+  }) => postJson<{ status: 'pending' | 'approved' | 'verified' | 'activated'; verified?: boolean; message: string }>('/api/auth/register', input),
 
   updateProcessingDays: (actor: User, typeId: string, days: [number, number]) =>
     mutate((d) => {

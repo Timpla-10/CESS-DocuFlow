@@ -2,6 +2,7 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
+  CheckCircle2,
   ChevronDown,
   Clock,
   Eye,
@@ -10,12 +11,14 @@ import {
   Lock,
   Mail,
   ShieldCheck,
+  X,
 } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { homeFor } from '../../app/nav'
 import { useSession } from '../../app/session'
 import { Logo } from '../../components/Logo'
+import { useToast } from '../../components/Toast'
 import { ButtonLink, Callout, cn } from '../../components/ui'
 import { MESSAGES, friendlyError } from '../../content/language'
 import { api } from '../../data/store'
@@ -497,6 +500,83 @@ function AuthLayout({ children }: { children: ReactNode }) {
   )
 }
 
+type RegistrationFeedback = {
+  type: 'success' | 'pending' | 'error'
+  title: string
+  message: string
+}
+
+type SignInLocationState = {
+  from?: string | { pathname?: string }
+  signedOut?: boolean
+  registrationNotice?: RegistrationFeedback
+}
+
+function RegistrationFeedbackBanner({
+  feedback,
+  onDismiss,
+}: {
+  feedback: RegistrationFeedback
+  onDismiss: () => void
+}) {
+  const styles = {
+    pending: {
+      container: 'bg-warning-50 ring-warning-200',
+      icon: 'text-warning-600',
+      title: 'text-warning-900',
+      body: 'text-warning-800',
+      close: 'text-warning-700/75 hover:bg-warning-100 hover:text-warning-900',
+      Icon: Clock,
+    },
+    success: {
+      container: 'bg-success-50 ring-success-200',
+      icon: 'text-success-600',
+      title: 'text-success-900',
+      body: 'text-success-800',
+      close: 'text-success-700/75 hover:bg-success-100 hover:text-success-900',
+      Icon: CheckCircle2,
+    },
+    error: {
+      container: 'bg-danger-50 ring-danger-200',
+      icon: 'text-danger-600',
+      title: 'text-danger-900',
+      body: 'text-danger-800',
+      close: 'text-danger-700/75 hover:bg-danger-100 hover:text-danger-900',
+      Icon: AlertCircle,
+    },
+  }[feedback.type]
+
+  const Icon = styles.Icon
+
+  return (
+    <div
+      role={feedback.type === 'error' ? 'alert' : 'status'}
+      aria-live={feedback.type === 'error' ? 'assertive' : 'polite'}
+      className={cn(
+        'mt-5 flex items-start gap-3 rounded-xl p-3.5 sm:p-4 ring-1 ring-inset animate-fade-in',
+        styles.container,
+      )}
+    >
+      <Icon className={cn('mt-0.5 size-5 shrink-0', styles.icon)} aria-hidden="true" />
+      <div className="min-w-0 flex-1">
+        <p className={cn('text-sm font-bold leading-snug', styles.title)}>{feedback.title}</p>
+        <p className={cn('mt-1 text-xs leading-relaxed', styles.body)}>{feedback.message}</p>
+      </div>
+      <button
+        type="button"
+        onClick={onDismiss}
+        aria-label="Dismiss notification"
+        className={cn(
+          '-mr-1 -mt-1 grid size-7 shrink-0 place-items-center rounded-lg transition-colors cursor-pointer',
+          styles.close,
+        )}
+      >
+        <X className="size-4" aria-hidden="true" />
+      </button>
+    </div>
+  )
+}
+
 function defaultDeptForRole(role: Role, origin: Origin): string {
   if (role === 'dean') return 'Office of the College Dean'
   if (role === 'vcaf') return 'Office of the Vice Chancellor for Administration and Finance (OVCAF)'
@@ -509,9 +589,10 @@ function defaultDeptForRole(role: Role, origin: Origin): string {
 
 export function SignInPage() {
   const { user, signIn, signOut } = useSession()
+  const toast = useToast()
   const navigate = useNavigate()
   const location = useLocation()
-  const state = (location.state ?? {}) as { from?: string | { pathname?: string }; signedOut?: boolean }
+  const state = (location.state ?? {}) as SignInLocationState
 
   const emailId = useId()
   const passwordId = useId()
@@ -545,14 +626,31 @@ export function SignInPage() {
   const [deptFocused, setDeptFocused] = useState(false)
   const [regBusy, setRegBusy] = useState(false)
   const regFeedbackRef = useRef<HTMLDivElement>(null)
-  const [regFeedback, setRegFeedback] = useState<{
-    type: 'success' | 'pending' | 'error'
-    title: string
-    message: string
-  } | null>(null)
+  const [regFeedback, setRegFeedback] = useState<RegistrationFeedback | null>(() => state.registrationNotice ?? null)
 
   // After signing in, submit() navigates directly to homeFor(u.role).
   // Avoid redirecting to a stale state.from path that may belong to a different role.
+
+  const dismissRegFeedback = () => {
+    setRegFeedback(null)
+    if (state.registrationNotice) {
+      navigate('/sign-in', { replace: true, state: state.from ? { from: state.from } : {} })
+    }
+  }
+
+  const resetRegisterForm = () => {
+    setRegName('')
+    setRegEmail('')
+    setRegIdNumber('')
+    setRegRole('student')
+    setRegOrigin('CESS')
+    setRegDept(defaultDeptForRole('student', 'CESS'))
+    setRegPassword('')
+    setRegConfirmPassword('')
+    setShowRegPassword(false)
+    setShowRegConfirmPassword(false)
+    setRegErrors({})
+  }
 
   const handleEmailChange = (nextEmail: string) => {
     setEmail(nextEmail)
@@ -608,9 +706,10 @@ export function SignInPage() {
 
     setRegBusy(true)
     try {
+      const cleanEmail = regEmail.trim().toLowerCase()
       const result = await api.registerUser({
         name: regName.trim(),
-        email: regEmail.trim().toLowerCase(),
+        email: cleanEmail,
         password: regPassword,
         confirmPassword: regConfirmPassword,
         idNumber: regIdNumber.trim() || undefined,
@@ -619,18 +718,49 @@ export function SignInPage() {
         origin: regOrigin,
       })
 
-      const isVerified = Boolean(result.verified || result.status === 'approved' || result.status === 'verified')
-      setRegFeedback({
-        type: isVerified ? 'success' : 'pending',
-        title: isVerified ? 'Account Created & Verified' : 'Account Created — Pending Verification',
-        message: result.message,
-      })
+      const isVerified = Boolean(
+        result.verified ||
+          result.status === 'approved' ||
+          result.status === 'verified' ||
+          result.status === 'activated',
+      )
+
+      const notice: RegistrationFeedback = isVerified
+        ? {
+            type: 'success',
+            title: 'Account Created & Verified',
+            message: result.message || 'Your account is verified. You can now sign in with your credentials.',
+          }
+        : {
+            type: 'pending',
+            title: 'Account Created - Pending Verification',
+            message:
+              'Your registration has been submitted to the College Secretary. Account verification is required before you can log in.',
+          }
+
+      resetRegisterForm()
+      setErrors({})
+      setPassword('')
       if (isVerified) {
-        setEmail(regEmail.trim().toLowerCase())
+        setEmail(cleanEmail)
       }
-      setRegPassword('')
-      setRegConfirmPassword('')
-      requestAnimationFrame(() => regFeedbackRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
+      setRegFeedback(notice)
+      setAuthMode('signin')
+      navigate('/sign-in', {
+        replace: true,
+        state: {
+          ...(state.from ? { from: state.from } : {}),
+          registrationNotice: notice,
+        },
+      })
+
+      if (isVerified) {
+        toast.success(notice.title, 'You can now sign in with your institutional email and password.')
+      } else {
+        toast.warning(notice.title, 'Verification by the College Secretary is required before logging in.')
+      }
+
+      requestAnimationFrame(() => regFeedbackRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }))
     } catch (err) {
       setRegFeedback({
         type: 'error',
@@ -675,26 +805,9 @@ export function SignInPage() {
               </Callout>
             )}
 
-            {regFeedback && (
+            {regFeedback && !errors.form && (
               <div ref={regFeedbackRef}>
-                <Callout
-                  tone={regFeedback.type === 'success' ? 'success' : regFeedback.type === 'pending' ? 'warning' : 'danger'}
-                  className="mt-5"
-                  title={regFeedback.title}
-                >
-                  {regFeedback.message}
-                  {regFeedback.type === 'success' && (
-                    <div className="mt-2">
-                      <button
-                        type="button"
-                        onClick={() => setAuthMode('signin')}
-                        className="font-bold text-brand-800 underline hover:text-brand-950 cursor-pointer"
-                      >
-                        Proceed to Sign In →
-                      </button>
-                    </div>
-                  )}
-                </Callout>
+                <RegistrationFeedbackBanner feedback={regFeedback} onDismiss={dismissRegFeedback} />
               </div>
             )}
 
@@ -834,8 +947,9 @@ export function SignInPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    setRegFeedback(null)
+                    dismissRegFeedback()
                     setErrors({})
+                    setRegErrors({})
                     setAuthMode('register')
                   }}
                   className="font-bold text-purple-800 hover:text-purple-950 hover:underline cursor-pointer"
@@ -857,24 +971,7 @@ export function SignInPage() {
 
             {regFeedback && (
               <div ref={regFeedbackRef}>
-                <Callout
-                  tone={regFeedback.type === 'success' ? 'success' : regFeedback.type === 'pending' ? 'warning' : 'danger'}
-                  className="mt-5"
-                  title={regFeedback.title}
-                >
-                  {regFeedback.message}
-                  {regFeedback.type === 'success' && (
-                    <div className="mt-2">
-                      <button
-                        type="button"
-                        onClick={() => setAuthMode('signin')}
-                        className="font-bold text-brand-800 underline hover:text-brand-950 cursor-pointer"
-                      >
-                        Proceed to Sign In →
-                      </button>
-                    </div>
-                  )}
-                </Callout>
+                <RegistrationFeedbackBanner feedback={regFeedback} onDismiss={dismissRegFeedback} />
               </div>
             )}
 
@@ -1222,7 +1319,7 @@ export function SignInPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    setRegFeedback(null)
+                    dismissRegFeedback()
                     setErrors({})
                     setAuthMode('signin')
                   }}
