@@ -316,12 +316,16 @@ export function SubmittedDocumentsPage({ audience }: { audience: 'faculty' | 'st
       <PageHeader
         eyebrow={audience === 'faculty' ? 'Faculty Workspace' : 'Student Workspace'}
         title="My Documents"
-        description="Browse available document folders to download templates and checklists, or open your submitted requests."
+        description={
+          audience === 'student'
+            ? 'View, filter, and track all of your submitted document requests.'
+            : 'Browse available document folders to download templates and checklists, or open your submitted requests.'
+        }
         actions={<ButtonLink to="/app/requests/new" icon={FilePlus2}>Submit Document Request</ButtonLink>}
       />
 
-      {/* Available Document Folders for this User's Role & Unit */}
-      {availableFolders.length > 0 && (
+      {/* Available Document Folders for this User's Role & Unit (hidden for students) */}
+      {audience !== 'student' && availableFolders.length > 0 && (
         <Card className="p-5 sm:p-6">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div>

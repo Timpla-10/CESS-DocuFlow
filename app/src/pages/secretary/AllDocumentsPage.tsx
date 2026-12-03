@@ -956,7 +956,7 @@ export function AllDocumentsPage() {
                   type="file"
                   ref={templateInputRef}
                   className="hidden"
-                  accept=".doc,.docx"
+                  accept=".pdf,.doc,.docx"
                   onChange={(e) => handleUploadTemplate(e, selectedFolderType)}
                 />
               </div>

@@ -30,11 +30,11 @@ import { DocumentNumberField } from '../../components/DocumentNumberField'
 import { Checkbox, Field, InfoTooltip, Input, Select, Textarea, Tooltip } from '../../components/form'
 import { useToast } from '../../components/Toast'
 import { Badge, Button, ButtonLink, Card, CardHeader, PageHeader } from '../../components/ui'
-import { controlNumber, formatRoleTitle } from '../../content/language'
+import { OFFICE_HELP, OFFICE_LABEL, SHORT_OFFICE_LABEL, controlNumber, formatRoleTitle } from '../../content/language'
 import { formatDateTime } from '../../lib/time'
 import { CUSTOM_DOCUMENT_TYPE_LIMIT, customDocumentTypeError, isCustomDocumentType } from '../../data/customDocumentTypes'
 import { documentNumberError } from '../../data/documentNumbers'
-import { ACCEPTED_EXT, MAX_FILE_MB, type NewFile } from '../../data/engine'
+import { ACCEPTED_EXT, MAX_FILE_MB, buildRoute, type NewFile } from '../../data/engine'
 import { api, useDb } from '../../data/store'
 import type { DocRecord, DocumentType, Origin, Requirement } from '../../data/types'
 
@@ -96,6 +96,10 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
     : '/app/my-documents'
   const selectedType: DocumentType | undefined = types.find((t) => t.id === selectedTypeId)
   const isCustom = isCustomDocumentType(selectedTypeId)
+  const plannedRoute = useMemo(
+    () => buildRoute(derivedOrigin, selectedType, user.role),
+    [derivedOrigin, selectedType, user.role],
+  )
 
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
@@ -620,29 +624,36 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                 </div>
                 <span className="font-mono text-2xs font-semibold text-brand-700">
                   Routing:{' '}
-                  {user.role === 'ids_principal'
-                    ? 'Secretary → Chairperson → Dean → Release'
-                    : derivedOrigin === 'IDS'
-                      ? 'Secretary → Chairperson → IDS Principal → Dean → Release'
-                      : 'Secretary → Chairperson → Dean → Release'}
+                  {plannedRoute
+                    .map((step) =>
+                      step.stage === 'check'
+                        ? 'Secretary'
+                        : step.stage === 'final'
+                          ? 'Release'
+                          : step.label ?? SHORT_OFFICE_LABEL[step.office],
+                    )
+                    .join(' → ')}
                 </span>
               </div>
               <div className="mt-2.5 rounded-lg bg-white p-2.5 ring-1 ring-brand-100 text-ink-700">
                 <span className="font-semibold text-ink-900">Official Routing Path: </span>
-                {user.role === 'ids_principal' ? (
-                  <span>
-                    Secretary Check → Chairperson → Dean Endorsement → Release{' '}
-                    <span className="text-brand-700 font-medium">(Self-endorsement omitted)</span>
-                  </span>
-                ) : derivedOrigin === 'IDS' ? (
-                  <span>
-                    Secretary Check → Chairperson →{' '}
-                    <strong className="text-warning-800 underline decoration-warning-400">IDS Principal (Review)</strong>{' '}
-                    → Dean Endorsement → Release
-                  </span>
-                ) : (
-                  <span>Secretary Check → Chairperson → Dean Endorsement → Release</span>
-                )}
+                <span>
+                  {plannedRoute
+                    .map((step) =>
+                      step.stage === 'check'
+                        ? 'Secretary Check'
+                        : step.stage === 'final'
+                          ? 'Release'
+                          : step.label ?? OFFICE_LABEL[step.office],
+                    )
+                    .join(' → ')}
+                  {user.role === 'ids_principal' && (
+                    <>
+                      {' '}
+                      <span className="text-brand-700 font-medium">(Self-endorsement omitted)</span>
+                    </>
+                  )}
+                </span>
               </div>
               {user.role === 'ids_principal' ? (
                 <p className="mt-2 flex items-start gap-1.5 text-2xs text-ink-600">
@@ -1309,43 +1320,40 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
               </div>
               <div className="mt-3 text-xs">
                 <ol className="relative ml-2.5 space-y-3 border-l-2 border-brand-200 pl-4 text-xs">
-                  <li className="relative">
-                    <span className="absolute -left-[23px] top-0.5 size-3 rounded-full bg-brand-600 ring-4 ring-white" />
-                    <span className="inline-flex items-center gap-1.5 font-bold text-ink-900">
-                      <span>1. College Secretary</span>
-                      <InfoTooltip content="Completeness & content verification" />
-                    </span>
-                  </li>
-                  <li className="relative">
-                    <span className="absolute -left-[23px] top-0.5 size-3 rounded-full bg-brand-400 ring-4 ring-white" />
-                    <span className="inline-flex items-center gap-1.5 font-bold text-ink-900">
-                      <span>2. Department Chairperson</span>
-                      <InfoTooltip content="Academic & curricular recommendation" />
-                    </span>
-                  </li>
-                  {derivedOrigin === 'IDS' && user.role !== 'ids_principal' && (
-                    <li className="relative">
-                      <span className="absolute -left-[23px] top-0.5 size-3 rounded-full bg-warning-500 ring-4 ring-white" />
-                      <span className="inline-flex items-center gap-1.5 font-bold text-warning-900">
-                        <span>3. IDS Principal Review</span>
-                        <InfoTooltip content="Developmental school review & sign-off" />
-                      </span>
-                    </li>
-                  )}
-                  <li className="relative">
-                    <span className="absolute -left-[23px] top-0.5 size-3 rounded-full bg-brand-300 ring-4 ring-white" />
-                    <span className="inline-flex items-center gap-1.5 font-bold text-ink-900">
-                      <span>{derivedOrigin === 'IDS' && user.role !== 'ids_principal' ? '4. College Dean' : '3. College Dean'}</span>
-                      <InfoTooltip content="Final collegiate endorsement & seal" />
-                    </span>
-                  </li>
-                  <li className="relative">
-                    <span className="absolute -left-[23px] top-0.5 size-3 rounded-full bg-success-500 ring-4 ring-white" />
-                    <span className="inline-flex items-center gap-1.5 font-bold text-ink-900">
-                      <span>{derivedOrigin === 'IDS' && user.role !== 'ids_principal' ? '5. Document Release' : '4. Document Release'}</span>
-                      <InfoTooltip content="Signed document collection & record" />
-                    </span>
-                  </li>
+                  {plannedRoute.map((step, idx) => {
+                    const isCheck = step.stage === 'check'
+                    const isFinal = step.stage === 'final'
+                    const label = isCheck
+                      ? 'College Secretary'
+                      : isFinal
+                        ? 'Document Release'
+                        : step.label ?? OFFICE_LABEL[step.office]
+                    const tooltip = isCheck
+                      ? 'Completeness & content verification'
+                      : isFinal
+                        ? 'Signed document collection & record'
+                        : OFFICE_HELP[step.office]
+                    const dotColor = isCheck
+                      ? 'bg-brand-600'
+                      : isFinal
+                        ? 'bg-success-500'
+                        : step.office === 'ids_principal'
+                          ? 'bg-warning-500'
+                          : 'bg-brand-400'
+                    return (
+                      <li key={`${step.office}-${step.stage}-${idx}`} className="relative">
+                        <span className={`absolute -left-[23px] top-0.5 size-3 rounded-full ${dotColor} ring-4 ring-white`} />
+                        <span
+                          className={`inline-flex items-center gap-1.5 font-bold ${
+                            step.office === 'ids_principal' ? 'text-warning-900' : 'text-ink-900'
+                          }`}
+                        >
+                          <span>{idx + 1}. {label}</span>
+                          <InfoTooltip content={tooltip} />
+                        </span>
+                      </li>
+                    )
+                  })}
                 </ol>
               </div>
             </Card>

@@ -497,6 +497,16 @@ function AuthLayout({ children }: { children: ReactNode }) {
   )
 }
 
+function defaultDeptForRole(role: Role, origin: Origin): string {
+  if (role === 'dean') return 'Office of the College Dean'
+  if (role === 'vcaf') return 'Office of the Vice Chancellor for Administration and Finance (OVCAF)'
+  if (role === 'ovcsas') return 'Office of the Vice Chancellor for Student Affairs and Services (OVCSAS)'
+  if (origin === 'IDS') {
+    return role === 'student' ? 'IDS Grade 12 - STEM' : 'Integrated Developmental School'
+  }
+  return role === 'student' ? 'BSEd English' : 'Department of Secondary and Elementary Education'
+}
+
 export function SignInPage() {
   const { user, signIn, signOut } = useSession()
   const navigate = useNavigate()
@@ -534,6 +544,7 @@ export function SignInPage() {
   const [originFocused, setOriginFocused] = useState(false)
   const [deptFocused, setDeptFocused] = useState(false)
   const [regBusy, setRegBusy] = useState(false)
+  const regFeedbackRef = useRef<HTMLDivElement>(null)
   const [regFeedback, setRegFeedback] = useState<{
     type: 'success' | 'pending' | 'error'
     title: string
@@ -584,6 +595,9 @@ export function SignInPage() {
       errs.email = 'Email must be an official @msunaawan.edu.ph address.'
     }
     if (regPassword.length < 8) errs.password = 'Choose a password of at least 8 characters.'
+    else if (!/[A-Z]/.test(regPassword) || !/[a-z]/.test(regPassword) || !/\d/.test(regPassword)) {
+      errs.password = 'Password must include at least 1 uppercase letter, 1 lowercase letter, and 1 number.'
+    }
     if (!regConfirmPassword) errs.confirmPassword = 'Please confirm your password.'
     else if (regConfirmPassword !== regPassword) errs.confirmPassword = 'Passwords do not match.'
     if (!regDept.trim()) errs.dept = 'Please specify your department or degree program.'
@@ -595,26 +609,35 @@ export function SignInPage() {
     setRegBusy(true)
     try {
       const result = await api.registerUser({
-        name: regName,
-        email: regEmail,
+        name: regName.trim(),
+        email: regEmail.trim().toLowerCase(),
         password: regPassword,
-        idNumber: regIdNumber,
+        confirmPassword: regConfirmPassword,
+        idNumber: regIdNumber.trim() || undefined,
         requestedRole: regRole,
         department: regDept,
         origin: regOrigin,
       })
 
+      const isVerified = Boolean(result.verified || result.status === 'approved' || result.status === 'verified')
       setRegFeedback({
-        type: 'pending',
-        title: 'Submitted to College Secretary',
+        type: isVerified ? 'success' : 'pending',
+        title: isVerified ? 'Account Created & Verified' : 'Account Created — Pending Verification',
         message: result.message,
       })
+      if (isVerified) {
+        setEmail(regEmail.trim().toLowerCase())
+      }
+      setRegPassword('')
+      setRegConfirmPassword('')
+      requestAnimationFrame(() => regFeedbackRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
     } catch (err) {
       setRegFeedback({
         type: 'error',
         title: 'Registration Error',
         message: friendlyError(err),
       })
+      requestAnimationFrame(() => regFeedbackRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
     } finally {
       setRegBusy(false)
     }
@@ -653,13 +676,26 @@ export function SignInPage() {
             )}
 
             {regFeedback && (
-              <Callout
-                tone={regFeedback.type === 'success' ? 'success' : regFeedback.type === 'pending' ? 'warning' : 'danger'}
-                className="mt-5"
-                title={regFeedback.title}
-              >
-                {regFeedback.message}
-              </Callout>
+              <div ref={regFeedbackRef}>
+                <Callout
+                  tone={regFeedback.type === 'success' ? 'success' : regFeedback.type === 'pending' ? 'warning' : 'danger'}
+                  className="mt-5"
+                  title={regFeedback.title}
+                >
+                  {regFeedback.message}
+                  {regFeedback.type === 'success' && (
+                    <div className="mt-2">
+                      <button
+                        type="button"
+                        onClick={() => setAuthMode('signin')}
+                        className="font-bold text-brand-800 underline hover:text-brand-950 cursor-pointer"
+                      >
+                        Proceed to Sign In →
+                      </button>
+                    </div>
+                  )}
+                </Callout>
+              </div>
             )}
 
             {state.signedOut && !errors.form && !regFeedback && (
@@ -820,13 +856,26 @@ export function SignInPage() {
             </p>
 
             {regFeedback && (
-              <Callout
-                tone={regFeedback.type === 'success' ? 'success' : regFeedback.type === 'pending' ? 'warning' : 'danger'}
-                className="mt-5"
-                title={regFeedback.title}
-              >
-                {regFeedback.message}
-              </Callout>
+              <div ref={regFeedbackRef}>
+                <Callout
+                  tone={regFeedback.type === 'success' ? 'success' : regFeedback.type === 'pending' ? 'warning' : 'danger'}
+                  className="mt-5"
+                  title={regFeedback.title}
+                >
+                  {regFeedback.message}
+                  {regFeedback.type === 'success' && (
+                    <div className="mt-2">
+                      <button
+                        type="button"
+                        onClick={() => setAuthMode('signin')}
+                        className="font-bold text-brand-800 underline hover:text-brand-950 cursor-pointer"
+                      >
+                        Proceed to Sign In →
+                      </button>
+                    </div>
+                  )}
+                </Callout>
+              </div>
             )}
 
             <form onSubmit={submitRegister} noValidate className="mt-6 space-y-3.5">
@@ -914,11 +963,7 @@ export function SignInPage() {
                         e.currentTarget.blur()
                         const nextRole = e.target.value as Role
                         setRegRole(nextRole)
-                        if (regOrigin === 'IDS') {
-                          setRegDept(nextRole === 'faculty' ? 'Integrated Developmental School' : 'IDS Grade 12 - STEM')
-                        } else {
-                          setRegDept(nextRole === 'faculty' ? 'Department of Secondary and Elementary Education' : 'BSEd English')
-                        }
+                        setRegDept(defaultDeptForRole(nextRole, regOrigin))
                       }}
                       onFocus={() => setRoleFocused(true)}
                       onBlur={() => setRoleFocused(false)}
@@ -926,6 +971,10 @@ export function SignInPage() {
                     >
                       <option value="student">Student</option>
                       <option value="faculty">Faculty Member</option>
+                      <option value="chairperson">Department Chairperson</option>
+                      <option value="dean">College Dean</option>
+                      <option value="vcaf">OVCAF</option>
+                      <option value="ovcsas">OVCSAS</option>
                     </select>
                     <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-3">
                       <ChevronDown
@@ -953,11 +1002,7 @@ export function SignInPage() {
                         e.currentTarget.blur()
                         const nextOrigin = e.target.value as Origin
                         setRegOrigin(nextOrigin)
-                        if (nextOrigin === 'IDS') {
-                          setRegDept(regRole === 'faculty' ? 'Integrated Developmental School' : 'IDS Grade 12 - STEM')
-                        } else {
-                          setRegDept(regRole === 'faculty' ? 'Department of Secondary and Elementary Education' : 'BSEd English')
-                        }
+                        setRegDept(defaultDeptForRole(regRole, nextOrigin))
                       }}
                       onFocus={() => setOriginFocused(true)}
                       onBlur={() => setOriginFocused(false)}
@@ -1001,8 +1046,18 @@ export function SignInPage() {
                       regErrors.dept && 'bg-danger-50/50 ring-danger-500 focus:ring-danger-500',
                     )}
                   >
-                    {regOrigin === 'CESS' ? (
-                      regRole === 'faculty' ? (
+                    {regRole === 'dean' ? (
+                      <option value="Office of the College Dean">Office of the College Dean</option>
+                    ) : regRole === 'vcaf' ? (
+                      <option value="Office of the Vice Chancellor for Administration and Finance (OVCAF)">
+                        Office of the Vice Chancellor for Administration and Finance (OVCAF)
+                      </option>
+                    ) : regRole === 'ovcsas' ? (
+                      <option value="Office of the Vice Chancellor for Student Affairs and Services (OVCSAS)">
+                        Office of the Vice Chancellor for Student Affairs and Services (OVCSAS)
+                      </option>
+                    ) : regOrigin === 'CESS' ? (
+                      regRole === 'faculty' || regRole === 'chairperson' ? (
                         <>
                           <option value="Department of Secondary and Elementary Education">
                             Department of Secondary and Elementary Education (DSEE)
@@ -1022,7 +1077,7 @@ export function SignInPage() {
                           <option value="BA Social Sciences">BA Social Sciences</option>
                         </>
                       )
-                    ) : regRole === 'faculty' ? (
+                    ) : regRole === 'faculty' || regRole === 'chairperson' ? (
                       <>
                         <option value="Integrated Developmental School">Integrated Developmental School (IDS Faculty)</option>
                       </>
@@ -1093,10 +1148,14 @@ export function SignInPage() {
                     {showRegPassword ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
                   </button>
                 </div>
-                {regErrors.password && (
+                {regErrors.password ? (
                   <p id={`${regPasswordId}-error`} role="alert" className="mt-1 flex items-center gap-1.5 pl-3 text-xs font-medium text-danger-700">
                     <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
                     {regErrors.password}
+                  </p>
+                ) : (
+                  <p className="mt-1 pl-3 text-[11px] text-[#6B7280]">
+                    At least 8 characters with 1 uppercase, 1 lowercase, and 1 number.
                   </p>
                 )}
               </div>
