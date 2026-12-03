@@ -620,7 +620,7 @@ export function SignInPage() {
   const [regRole, setRegRole] = useState<Role>('student')
   const [regOrigin, setRegOrigin] = useState<'CESS' | 'IDS'>('CESS')
   const [regDept, setRegDept] = useState('BSEd English')
-  const [regErrors, setRegErrors] = useState<{ name?: string; email?: string; dept?: string; password?: string; confirmPassword?: string }>({})
+  const [regErrors, setRegErrors] = useState<{ name?: string; email?: string; idNumber?: string; dept?: string; password?: string; confirmPassword?: string }>({})
   const [roleFocused, setRoleFocused] = useState(false)
   const [originFocused, setOriginFocused] = useState(false)
   const [deptFocused, setDeptFocused] = useState(false)
@@ -686,11 +686,16 @@ export function SignInPage() {
   const submitRegister = async (e: FormEvent) => {
     e.preventDefault()
     setRegFeedback(null)
-    const errs: { name?: string; email?: string; dept?: string; password?: string; confirmPassword?: string } = {}
+    const errs: { name?: string; email?: string; idNumber?: string; dept?: string; password?: string; confirmPassword?: string } = {}
     if (!regName.trim()) errs.name = 'Please enter your full name.'
     if (!regEmail.trim()) errs.email = 'Please enter your institutional email.'
     else if (!/^[^@\s]+@msunaawan\.edu\.ph$/i.test(regEmail.trim())) {
       errs.email = 'Email must be an official @msunaawan.edu.ph address.'
+    }
+    const cleanIdNumber = regIdNumber.trim()
+    if (!cleanIdNumber) errs.idNumber = 'Please enter your 7-digit Student / Employee ID number.'
+    else if (!/^\d{7}$/.test(cleanIdNumber)) {
+      errs.idNumber = 'ID number must be exactly 7 numeric digits (e.g. 1270635).'
     }
     if (regPassword.length < 8) errs.password = 'Choose a password of at least 8 characters.'
     else if (!/[A-Z]/.test(regPassword) || !/[a-z]/.test(regPassword) || !/\d/.test(regPassword)) {
@@ -1042,11 +1047,29 @@ export function SignInPage() {
                   id={regIdNumberId}
                   type="text"
                   inputMode="numeric"
+                  maxLength={7}
+                  pattern="\d{7}"
+                  required
                   value={regIdNumber}
-                  onChange={(e) => setRegIdNumber(e.target.value)}
+                  onChange={(e) => {
+                    const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 7)
+                    setRegIdNumber(digitsOnly)
+                    if (regErrors.idNumber) setRegErrors((prev) => ({ ...prev, idNumber: undefined }))
+                  }}
                   placeholder="e.g. 1270635"
-                  className="h-10 w-full rounded-full bg-[#F1ECF9] px-4 text-sm text-[#1E1035] ring-1 ring-inset ring-purple-300/85 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-700"
+                  aria-invalid={!!regErrors.idNumber}
+                  aria-describedby={regErrors.idNumber ? `${regIdNumberId}-error` : undefined}
+                  className={cn(
+                    'h-10 w-full rounded-full bg-[#F1ECF9] px-4 text-sm text-[#1E1035] ring-1 ring-inset ring-purple-300/85 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-700 transition-all',
+                    regErrors.idNumber && 'bg-danger-50/50 ring-danger-500 focus:ring-danger-500',
+                  )}
                 />
+                {regErrors.idNumber && (
+                  <p id={`${regIdNumberId}-error`} role="alert" className="mt-1 flex items-center gap-1.5 pl-3 text-xs font-medium text-danger-700">
+                    <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
+                    {regErrors.idNumber}
+                  </p>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3">

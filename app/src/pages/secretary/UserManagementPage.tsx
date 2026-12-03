@@ -260,6 +260,12 @@ export function UserManagementPage() {
   const handleSaveUser = async (e: FormEvent) => {
     e.preventDefault()
     const errors: Record<string, string> = {}
+    const trimmedIdNumber = uIdNumber.trim()
+    if (!trimmedIdNumber) {
+      errors.idNumber = uRole === 'student' ? 'Student ID number is required.' : 'Employee ID number is required.'
+    } else if (!/^\d{7}$/.test(trimmedIdNumber)) {
+      errors.idNumber = 'ID number must be exactly 7 numeric digits (e.g. 1270635).'
+    }
     if (!uName.trim()) {
       errors.name = 'Full name is required.'
     }
@@ -1182,12 +1188,21 @@ export function UserManagementPage() {
           <Field
             label={uRole === 'student' ? 'Student ID Number' : 'Employee ID Number'}
             hint="Official 7-digit university ID number."
+            required
+            error={userErrors.idNumber}
           >
             <Input
               inputMode="numeric"
+              maxLength={7}
+              pattern="\d{7}"
               value={uIdNumber}
-              onChange={(e) => setUIdNumber(e.target.value)}
+              onChange={(e) => {
+                const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 7)
+                setUIdNumber(digitsOnly)
+                if (userErrors.idNumber) setUserErrors((prev) => ({ ...prev, idNumber: '' }))
+              }}
               placeholder="e.g. 1270635"
+              required
             />
           </Field>
 

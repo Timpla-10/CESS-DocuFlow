@@ -36,7 +36,39 @@ import type {
 } from './types'
 
 const KEY = 'docuflow.db'
+const ID_NUMBER_CACHE_KEY = 'docuflow.user-id-numbers'
 const listeners = new Set<() => void>()
+
+function loadIdNumberCache(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(ID_NUMBER_CACHE_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {}
+  } catch {
+    return {}
+  }
+}
+
+function rememberUserIdNumber(email: string, idNumber?: string) {
+  const cleanEmail = email.trim().toLowerCase()
+  const cleanId = (idNumber ?? '').trim()
+  if (!cleanEmail || !cleanId) return
+  try {
+    const cache = loadIdNumberCache()
+    cache[cleanEmail] = cleanId
+    localStorage.setItem(ID_NUMBER_CACHE_KEY, JSON.stringify(cache))
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function getRememberedIdNumber(email: string): string | undefined {
+  const cleanEmail = email.trim().toLowerCase()
+  if (!cleanEmail) return undefined
+  const value = loadIdNumberCache()[cleanEmail]
+  return value ? value.trim() : undefined
+}
 
 function load(): Database {
   try {
@@ -241,8 +273,10 @@ async function syncDirectory() {
   await mutate((draft) => {
     for (const user of users) {
       const index = draft.users.findIndex((entry) => entry.id === user.id)
-      if (index === -1) draft.users.push(user)
-      else draft.users[index] = { ...draft.users[index], ...user }
+      const resolvedId = user.idNumber || (index >= 0 ? draft.users[index].idNumber : undefined) || getRememberedIdNumber(user.email)
+      if (user.idNumber) rememberUserIdNumber(user.email, user.idNumber)
+      if (index === -1) draft.users.push({ ...user, idNumber: resolvedId })
+      else draft.users[index] = { ...draft.users[index], ...user, idNumber: resolvedId }
       if (user.role === 'faculty' && !draft.faculty.some((entry) => entry.userId === user.id || entry.name === user.name)) {
         draft.faculty.push({ id: user.id, userId: user.id, name: user.name, department: user.department, subjects: [] })
       }
@@ -269,8 +303,10 @@ export const api = {
     storeAuthToken(result.token, rememberMe)
     await mutate((draft) => {
       const index = draft.users.findIndex((entry) => entry.id === user.id || entry.email === user.email)
-      if (index === -1) draft.users.push(user)
-      else draft.users[index] = { ...draft.users[index], ...user }
+      const resolvedId = user.idNumber || (index >= 0 ? draft.users[index].idNumber : undefined) || getRememberedIdNumber(user.email)
+      if (user.idNumber) rememberUserIdNumber(user.email, user.idNumber)
+      if (index === -1) draft.users.push({ ...user, idNumber: resolvedId })
+      else draft.users[index] = { ...draft.users[index], ...user, idNumber: resolvedId }
     })
     await Promise.allSettled([syncDocumentCatalog(), syncDirectory()])
     return user
@@ -484,31 +520,46 @@ export const api = {
       requestJson<{ pendingRegistrations: (User & { created_at?: string })[] }>('/api/auth/pending'),
     ])
     await mutate((draft) => {
+      const prevPending = draft.pendingRegistrations
       const cachedUsers = draft.users.filter((user) => /^u-\d+$/.test(user.id) && !directory.users.some((item) => item.email === user.email))
       draft.users = [...cachedUsers, ...directory.users.map((user) => {
-        const cached = draft.users.find((item) => item.id === user.id)
-        const whitelistEntry = draft.whitelist.find((w) => w.email.toLowerCase() === user.email.toLowerCase())
+        const emailLower = user.email.toLowerCase()
+        const cached = draft.users.find((item) => item.id === user.id || item.email.toLowerCase() === emailLower)
+        const whitelistEntry = draft.whitelist.find((w) => w.email.toLowerCase() === emailLower)
+        const pendingEntry = prevPending.find((p) => p.email.toLowerCase() === emailLower)
+        const resolvedId = user.idNumber || cached?.idNumber || whitelistEntry?.idNumber || pendingEntry?.idNumber || getRememberedIdNumber(user.email)
+        if (resolvedId) rememberUserIdNumber(user.email, resolvedId)
         return {
           ...cached,
           ...user,
-          idNumber: user.idNumber || cached?.idNumber || whitelistEntry?.idNumber,
+          idNumber: resolvedId,
         }
       })]
       const cachedWhitelist = draft.whitelist.filter((entry) => /^wl-\d+$/.test(entry.id) && !whitelist.whitelist.some((item) => item.email === entry.email))
       draft.whitelist = [...cachedWhitelist, ...whitelist.whitelist.map((user): WhitelistEntry => {
-        const cached = draft.whitelist.find((item) => item.email === user.email)
+        const emailLower = user.email.toLowerCase()
+        const cached = draft.whitelist.find((item) => item.email.toLowerCase() === emailLower)
+        const matchedUser = draft.users.find((item) => item.email.toLowerCase() === emailLower)
+        const resolvedId = user.idNumber || cached?.idNumber || matchedUser?.idNumber || getRememberedIdNumber(user.email) || ''
+        if (resolvedId) rememberUserIdNumber(user.email, resolvedId)
         return {
-          id: user.id, idNumber: cached?.idNumber ?? '', name: user.name, email: user.email,
+          id: user.id, idNumber: resolvedId, name: user.name, email: user.email,
           role: user.role as WhitelistEntry['role'], department: user.department, origin: user.origin,
           term: cached?.term ?? '', status: user.active ? 'activated' : 'pre_registered',
           importedAt: cached?.importedAt || user.created_at || '', importedBy: cached?.importedBy ?? '',
         }
       })]
-      const cachedPending = draft.pendingRegistrations.filter((entry) => /^pr-\d+$/.test(entry.id) && !directory.users.some((item) => item.email === entry.email))
-      draft.pendingRegistrations = [...cachedPending, ...pending.pendingRegistrations.map((user) => ({
-        id: user.id, name: user.name, email: user.email, requestedRole: user.role, department: user.department,
-        origin: user.origin, submittedAt: user.created_at ?? '', status: 'pending' as const,
-      }))]
+      const cachedPending = prevPending.filter((entry) => /^pr-\d+$/.test(entry.id) && !directory.users.some((item) => item.email === entry.email))
+      draft.pendingRegistrations = [...cachedPending, ...pending.pendingRegistrations.map((user) => {
+        const emailLower = user.email.toLowerCase()
+        const cached = prevPending.find((item) => item.id === user.id || item.email.toLowerCase() === emailLower)
+        const resolvedId = user.idNumber || cached?.idNumber || getRememberedIdNumber(user.email)
+        if (resolvedId) rememberUserIdNumber(user.email, resolvedId)
+        return {
+          id: user.id, idNumber: resolvedId, name: user.name, email: user.email, requestedRole: user.role, department: user.department,
+          origin: user.origin, submittedAt: user.created_at ?? '', status: 'pending' as const,
+        }
+      })]
     })
   },
 
@@ -525,14 +576,23 @@ export const api = {
   }) {
     const existing = db.users.find((user) => user.id === input.id)
     if (existing && existing.email !== input.email) throw new FriendlyError('An existing university email cannot be changed here.')
-    const result = await postJson<{ user: User }>('/api/auth/users', { ...input, active: existing?.active ?? true })
+    const cleanIdNumber = input.idNumber?.trim() || undefined
+    const result = await postJson<{ user: User }>('/api/auth/users', { ...input, idNumber: cleanIdNumber, active: existing?.active ?? true })
+    const resolvedId = cleanIdNumber || result.user.idNumber || existing?.idNumber
+    if (resolvedId) rememberUserIdNumber(input.email, resolvedId)
     await mutate((draft) => {
       const index = draft.users.findIndex((user) => user.id === result.user.id)
-      const user = { ...result.user, idNumber: input.idNumber || result.user.idNumber, position: input.position, notificationPreference: input.notificationPreference }
+      const user = { ...result.user, idNumber: resolvedId, position: input.position, notificationPreference: input.notificationPreference }
       if (index < 0) draft.users.push(user)
       else draft.users[index] = user
+      if (resolvedId) {
+        const emailLower = input.email.toLowerCase()
+        draft.whitelist = draft.whitelist.map((entry) =>
+          entry.email.toLowerCase() === emailLower ? { ...entry, idNumber: resolvedId } : entry,
+        )
+      }
     })
-    return result.user
+    return { ...result.user, idNumber: resolvedId }
   },
 
   async setUserActive(actor: User, userId: string, active: boolean) {
@@ -540,7 +600,11 @@ export const api = {
     const user = db.users.find((item) => item.id === userId)
     if (!user) throw new FriendlyError('Account not found.')
     const saved = await postJson<{ user: User }>('/api/auth/users', { ...user, active })
-    await mutate((draft) => { draft.users = draft.users.map((item) => item.id === userId ? { ...item, ...saved.user } : item) })
+    await mutate((draft) => {
+      draft.users = draft.users.map((item) =>
+        item.id === userId ? { ...item, ...saved.user, idNumber: saved.user.idNumber || item.idNumber } : item,
+      )
+    })
   },
 
   async importWhitelist(actor: User, entries: Omit<WhitelistEntry, 'id' | 'status' | 'term' | 'importedAt' | 'importedBy'>[], term: string) {
@@ -551,9 +615,11 @@ export const api = {
       let updated = 0
       for (const user of result.entries) {
         const input = entries.find((item) => item.email.toLowerCase() === user.email.toLowerCase())
+        const resolvedId = input?.idNumber?.trim() || user.idNumber || ''
+        if (resolvedId) rememberUserIdNumber(user.email, resolvedId)
         const index = draft.whitelist.findIndex((item) => item.email.toLowerCase() === user.email.toLowerCase())
         const entry: WhitelistEntry = {
-          id: user.id, idNumber: input?.idNumber ?? '', name: user.name, email: user.email, role: user.role as WhitelistEntry['role'],
+          id: user.id, idNumber: resolvedId, name: user.name, email: user.email, role: user.role as WhitelistEntry['role'],
           department: user.department, origin: user.origin, term, status: user.active ? 'activated' : 'pre_registered',
           importedAt: at, importedBy: actor.name,
         }
@@ -569,13 +635,21 @@ export const api = {
     await mutate((draft) => { draft.whitelist = draft.whitelist.filter((item) => item.id !== entryId) })
   },
 
-  async approvePendingRegistration(_actor: User, id: string, overrides?: { role?: Role; department?: string; origin?: Origin }) {
-    const result = await postJson<{ user: User }>('/api/auth/pending/' + encodeURIComponent(id) + '/approve', overrides ?? {})
+  async approvePendingRegistration(_actor: User, id: string, overrides?: { role?: Role; department?: string; origin?: Origin; idNumber?: string }) {
+    const pendingItem = db.pendingRegistrations.find((item) => item.id === id)
+    const carriedId = overrides?.idNumber?.trim() || pendingItem?.idNumber || (pendingItem ? getRememberedIdNumber(pendingItem.email) : undefined)
+    const result = await postJson<{ user: User }>('/api/auth/pending/' + encodeURIComponent(id) + '/approve', {
+      ...(overrides ?? {}),
+      ...(carriedId ? { idNumber: carriedId } : {}),
+    })
+    const resolvedId = result.user.idNumber || carriedId
+    if (resolvedId) rememberUserIdNumber(result.user.email, resolvedId)
+    const mergedUser = { ...result.user, idNumber: resolvedId }
     await mutate((draft) => {
       draft.pendingRegistrations = draft.pendingRegistrations.filter((item) => item.id !== id)
-      draft.users = [...draft.users.filter((user) => user.id !== result.user.id), result.user]
+      draft.users = [...draft.users.filter((user) => user.id !== mergedUser.id), mergedUser]
     })
-    return result.user
+    return mergedUser
   },
 
   async rejectPendingRegistration(_actor: User, id: string, reason: string) {
@@ -583,7 +657,7 @@ export const api = {
     await mutate((draft) => { draft.pendingRegistrations = draft.pendingRegistrations.filter((item) => item.id !== id) })
   },
 
-  registerUser: (input: {
+  async registerUser(input: {
     name: string
     email: string
     password: string
@@ -592,7 +666,13 @@ export const api = {
     requestedRole: Role
     department: string
     origin?: Origin
-  }) => postJson<{ status: 'pending' | 'approved' | 'verified' | 'activated'; verified?: boolean; message: string }>('/api/auth/register', input),
+  }) {
+    const result = await postJson<{ status: 'pending' | 'approved' | 'verified' | 'activated'; verified?: boolean; message: string }>('/api/auth/register', input)
+    if (input.idNumber?.trim()) {
+      rememberUserIdNumber(input.email, input.idNumber)
+    }
+    return result
+  },
 
   updateProcessingDays: (actor: User, typeId: string, days: [number, number]) =>
     mutate((d) => {
