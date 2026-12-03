@@ -4,13 +4,17 @@
 --            office endorsements, Dean/Chancellor approvals, and document
 --            releases with SHA-256 tamper-integrity hashes.
 -- Security:  Row Level Security (RLS) enabled with NO anon/authenticated
---            policies; backend accesses strictly via service_role with
---            append-only privileges (SELECT, INSERT).
+--            policies; all privileges revoked from PUBLIC/anon/authenticated/
+--            service_role before granting strictly append-only SELECT, INSERT
+--            to service_role (zero UPDATE/DELETE/TRUNCATE privileges).
 -- Audit:     ON DELETE RESTRICT on document_id preserves signature audit
---            records alongside PB-48 soft-delete/archive rules. A BEFORE
---            UPDATE OR DELETE trigger blocks tampering while permitting only
---            PostgreSQL's FK ON DELETE SET NULL on signer_id when a User row
---            is deleted.
+--            records alongside PB-48 soft-delete/archive rules. Immutability
+--            triggers block all DELETE, TRUNCATE, and direct UPDATE statements
+--            (including direct SET signer_id = NULL); only PostgreSQL's own
+--            FK ON DELETE SET NULL cascade (pg_trigger_depth() > 1 AND the
+--            referenced public."User" row no longer exists, with all other
+--            columns unchanged) is permitted so user deletion preserves the
+--            snapshotted signer audit record.
 -- Note:      Purely additive & idempotent migration.
 -- ============================================================================
 
@@ -43,20 +47,30 @@ CREATE INDEX IF NOT EXISTS idx_document_signature_doc
 CREATE INDEX IF NOT EXISTS idx_document_signature_signer
     ON public.document_signature (signer_id);
 
--- Enforce append-only immutability while permitting FK ON DELETE SET NULL on signer_id
+-- Enforce strict append-only immutability: block DELETE, TRUNCATE, and all
+-- direct UPDATE statements; allow ONLY PostgreSQL's FK ON DELETE SET NULL
+-- cascade when the referenced public."User" row has actually been deleted.
 CREATE OR REPLACE FUNCTION public.prevent_document_signature_tampering()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SET search_path = ''
 AS $$
 BEGIN
+    IF TG_OP = 'TRUNCATE' THEN
+        RAISE EXCEPTION 'E-signature audit records in document_signature are immutable and cannot be truncated.';
+    END IF;
+
     IF TG_OP = 'DELETE' THEN
         RAISE EXCEPTION 'E-signature audit records in document_signature are immutable and cannot be deleted.';
     END IF;
 
     IF TG_OP = 'UPDATE'
+       AND pg_catalog.pg_trigger_depth() > 1
        AND OLD.signer_id IS NOT NULL
        AND NEW.signer_id IS NULL
+       AND NOT EXISTS (
+           SELECT 1 FROM public."User" u WHERE u.user_id = OLD.signer_id
+       )
        AND NEW.signature_id = OLD.signature_id
        AND NEW.document_id = OLD.document_id
        AND NEW.signer_name = OLD.signer_name
@@ -82,9 +96,14 @@ CREATE TRIGGER trg_document_signature_immutable
 BEFORE UPDATE OR DELETE ON public.document_signature
 FOR EACH ROW EXECUTE FUNCTION public.prevent_document_signature_tampering();
 
+DROP TRIGGER IF EXISTS trg_document_signature_no_truncate ON public.document_signature;
+CREATE TRIGGER trg_document_signature_no_truncate
+BEFORE TRUNCATE ON public.document_signature
+FOR EACH STATEMENT EXECUTE FUNCTION public.prevent_document_signature_tampering();
+
 ALTER TABLE public.document_signature ENABLE ROW LEVEL SECURITY;
 
-REVOKE ALL ON TABLE public.document_signature FROM PUBLIC, anon, authenticated;
-REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.document_signature FROM service_role;
+-- Strip default privileges (including UPDATE/DELETE/TRUNCATE) before granting append-only access
+REVOKE ALL ON TABLE public.document_signature FROM PUBLIC, anon, authenticated, service_role;
 GRANT USAGE ON SCHEMA public TO service_role;
 GRANT SELECT, INSERT ON TABLE public.document_signature TO service_role;

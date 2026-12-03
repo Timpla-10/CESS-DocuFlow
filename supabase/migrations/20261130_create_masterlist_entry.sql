@@ -9,9 +9,16 @@
 -- Security:  Row Level Security (RLS) enabled with NO anon/authenticated
 --            policies; backend accesses strictly via service_role.
 -- Integrity: Enforces lowercase @msunaawan.edu.ph emails, unique active
---            case-insensitive id_number, unique claimed_user_id, valid
---            role/origin values, and automatic unclaim sync if a User row is
---            deleted (clearing claimed_at alongside claimed_user_id).
+--            case-insensitive id_number (intra-table), unique claimed_user_id,
+--            valid role/origin values, claim immutability against silent user
+--            hijacking, inactive-claim blocking, and automatic claimed_at
+--            synchronization when a User row is deleted (ON DELETE SET NULL).
+-- Scope:     uq_masterlist_id_number_active enforces intra-table uniqueness
+--            among active masterlist rows only; cross-table ID ownership
+--            between public."User" and public.masterlist_entry must be
+--            validated by Backend (and/or a future ownership registry table)
+--            because a claimed user legitimately shares their id_number across
+--            both tables.
 -- Note:      Purely additive & idempotent migration. Does not alter or drop
 --            any existing tables or rows.
 -- ============================================================================
@@ -64,7 +71,7 @@ CREATE INDEX IF NOT EXISTS idx_masterlist_email_active
     ON public.masterlist_entry (LOWER(university_email))
     WHERE is_active = TRUE;
 
--- Replace non-unique indexes with unique partial indexes preventing duplicate IDs & double-claims
+-- Replace non-unique indexes with unique partial indexes preventing duplicate active IDs & double-claims
 DROP INDEX IF EXISTS public.idx_masterlist_id_number_active;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_masterlist_id_number_active
     ON public.masterlist_entry (LOWER(BTRIM(id_number)))
@@ -75,7 +82,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_masterlist_claimed_user
     ON public.masterlist_entry (claimed_user_id)
     WHERE claimed_user_id IS NOT NULL;
 
--- Normalize email/id/role/origin and keep claimed_at synchronized with claimed_user_id
+-- Normalize fields, enforce safe claim state transitions, and keep claimed_at
+-- strictly synchronized with claimed_user_id (including ON DELETE SET NULL).
 CREATE OR REPLACE FUNCTION public.sync_masterlist_entry_fields()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -100,10 +108,29 @@ BEGIN
         NEW.department := NULLIF(BTRIM(NEW.department), '');
     END IF;
 
+    -- Prevent silent reassignment of an already-claimed entry to a different user
+    IF TG_OP = 'UPDATE'
+       AND OLD.claimed_user_id IS NOT NULL
+       AND NEW.claimed_user_id IS NOT NULL
+       AND NEW.claimed_user_id <> OLD.claimed_user_id THEN
+        RAISE EXCEPTION 'Masterlist entry % is already claimed by another user and must be unclaimed before reassignment.', OLD.entry_id;
+    END IF;
+
+    -- Prevent claiming an inactive masterlist entry (while still allowing deactivation of already-claimed rows)
+    IF NEW.is_active = FALSE
+       AND NEW.claimed_user_id IS NOT NULL
+       AND (TG_OP = 'INSERT' OR OLD.claimed_user_id IS NULL) THEN
+        RAISE EXCEPTION 'Inactive masterlist entries cannot be claimed.';
+    END IF;
+
+    -- Synchronize claimed_at strictly with claimed_user_id transitions
     IF NEW.claimed_user_id IS NULL THEN
         NEW.claimed_at := NULL;
-    ELSIF NEW.claimed_at IS NULL THEN
-        NEW.claimed_at := CURRENT_TIMESTAMP;
+    ELSIF TG_OP = 'INSERT' OR OLD.claimed_user_id IS NULL THEN
+        NEW.claimed_at := COALESCE(NEW.claimed_at, CURRENT_TIMESTAMP);
+    ELSE
+        -- Preserve original claim timestamp across unrelated metadata updates
+        NEW.claimed_at := COALESCE(OLD.claimed_at, NEW.claimed_at, CURRENT_TIMESTAMP);
     END IF;
 
     IF TG_OP = 'UPDATE' THEN

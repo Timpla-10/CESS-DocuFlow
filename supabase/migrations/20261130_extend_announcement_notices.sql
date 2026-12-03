@@ -3,7 +3,8 @@
 -- Purpose:   1. Extend public.announcement for full Notices & Announcements
 --               delivery (draft/published lifecycle, audience targeting,
 --               attachments, publish/expiry dates, per-user read tracking,
---               status backfill, constraints, indexes, and updated_at trigger).
+--               rerun-safe initial status backfill, constraints, indexes, and
+--               updated_at trigger).
 --            2. Extend public.document_type with template_name,
 --               template_mime_type, and template_storage_path for Secretary
 --               folder template uploads.
@@ -12,17 +13,19 @@
 --               file_type from VARCHAR(50) to VARCHAR(100) so 71-character
 --               DOCX MIME types are stored without truncation.
 -- Note:      Purely additive & idempotent migration. Preserves all existing
---            columns and data.
+--            columns and data; reruns never overwrite non-null status/kind.
 -- ============================================================================
 
+-- Add kind & status with NULL default first so only genuinely unbackfilled
+-- rows receive initial values, and reruns never overwrite existing values.
 ALTER TABLE public.announcement
-    ADD COLUMN IF NOT EXISTS kind VARCHAR(30) DEFAULT 'notice';
+    ADD COLUMN IF NOT EXISTS kind VARCHAR(30) DEFAULT NULL;
 
 ALTER TABLE public.announcement
     ADD COLUMN IF NOT EXISTS summary TEXT DEFAULT NULL;
 
 ALTER TABLE public.announcement
-    ADD COLUMN IF NOT EXISTS status VARCHAR(20) DEFAULT 'published';
+    ADD COLUMN IF NOT EXISTS status VARCHAR(20) DEFAULT NULL;
 
 ALTER TABLE public.announcement
     ADD COLUMN IF NOT EXISTS posted_by_name VARCHAR(150) DEFAULT 'College Secretary';
@@ -51,17 +54,15 @@ ALTER TABLE public.announcement
 ALTER TABLE public.announcement
     ADD COLUMN IF NOT EXISTS read_by JSONB NOT NULL DEFAULT '[]'::jsonb;
 
--- Backfill existing announcement rows so status matches legacy is_published and kind is valid
+-- Rerun-safe initial backfill: populate ONLY NULL rows so reruns never overwrite
+-- existing status or kind values.
 UPDATE public.announcement
 SET status = CASE WHEN is_published THEN 'published' ELSE 'draft' END
-WHERE status IS NULL
-   OR status NOT IN ('draft', 'published')
-   OR status IS DISTINCT FROM (CASE WHEN is_published THEN 'published' ELSE 'draft' END);
+WHERE status IS NULL;
 
 UPDATE public.announcement
 SET kind = 'notice'
-WHERE kind IS NULL
-   OR kind NOT IN ('notice', 'minutes');
+WHERE kind IS NULL;
 
 ALTER TABLE public.announcement
     ALTER COLUMN kind SET DEFAULT 'notice',
