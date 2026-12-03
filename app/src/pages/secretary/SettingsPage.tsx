@@ -526,7 +526,7 @@ export function SettingsPage() {
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1">
               <p className="text-sm font-semibold text-ink-900">
-                {db.users.length} University Accounts · {(db.whitelist ?? []).length} Whitelisted Records · {(db.pendingRegistrations ?? []).filter((p) => p.status === 'pending').length} Pending Verifications
+                {db.users.length} University Accounts · {(db.whitelist ?? []).length} Whitelisted Records · {(db.pendingRegistrations ?? []).filter((p) => p.status === 'pending').length} Pending Account Verifications
               </p>
               <p className="text-xs text-ink-600">
                 Bulk imports for student enrollment rosters, faculty records, automated role assignments, and instant whitelist matching have moved to the dedicated module.

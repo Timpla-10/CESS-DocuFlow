@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react'
 import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { Field, Input, Select } from '../../components/form'
@@ -77,7 +78,11 @@ export function UserManagementPage() {
     return () => { mounted = false }
   }, [])
 
-  const [activeTab, setActiveTab] = useState<'users' | 'masterlist' | 'pending'>('users')
+  const [searchParams] = useSearchParams()
+  const initialTab = searchParams.get('tab')
+  const [activeTab, setActiveTab] = useState<'users' | 'masterlist' | 'pending'>(
+    initialTab === 'pending' || initialTab === 'masterlist' ? initialTab : 'users',
+  )
 
   // ---------------------------------------------------------------------------
   // TAB 1: User Directory State & Filters
@@ -599,7 +604,7 @@ export function UserManagementPage() {
         <Card className={cn('p-5 transition-all', pendingCount > 0 ? 'border-warning-300 bg-warning-50/20' : '')}>
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">Pending Verifications</p>
+              <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">Pending Account Verifications</p>
               <div className="mt-1 flex items-baseline gap-2">
                 <span className="text-2xl font-bold text-ink-900">{pendingCount}</span>
                 <span className="text-xs text-ink-500 font-medium">
@@ -640,7 +645,7 @@ export function UserManagementPage() {
             },
             {
               value: 'pending',
-              label: 'Pending Verifications',
+              label: 'Pending Account Verifications',
               icon: ShieldAlert,
               count: pendingCount,
             },
@@ -1109,7 +1114,7 @@ export function UserManagementPage() {
           {pendingRegistrations.length === 0 ? (
             <div className="p-8">
               <EmptyState icon={CheckCircle2} title="All Registrations Verified">
-                There are currently no pending registration requests awaiting College Secretary review.
+                There are currently no pending account registration requests for College Secretary review.
               </EmptyState>
             </div>
           ) : (
