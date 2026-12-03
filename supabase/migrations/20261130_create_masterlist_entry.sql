@@ -3,16 +3,20 @@
 -- Purpose:   Dedicated institutional masterlist storage for automatic account
 --            verification during self-registration (PB-02 / PB-43).
 --            Separates pre-loaded official roster entries (Unclaimed) from
---            registered user accounts in "User" (Claimed), preventing false
---            409 duplicate errors when whitelisted students/faculty register
---            and supporting automated email + ID number masterlist scanning.
+--            registered user accounts in public."User" (Claimed), preventing
+--            false 409 duplicate errors when whitelisted students/faculty
+--            register and supporting automated email + ID number scanning.
 -- Security:  Row Level Security (RLS) enabled with NO anon/authenticated
 --            policies; backend accesses strictly via service_role.
+-- Integrity: Enforces lowercase @msunaawan.edu.ph emails, unique active
+--            case-insensitive id_number, unique claimed_user_id, valid
+--            role/origin values, and automatic unclaim sync if a User row is
+--            deleted (clearing claimed_at alongside claimed_user_id).
 -- Note:      Purely additive & idempotent migration. Does not alter or drop
 --            any existing tables or rows.
 -- ============================================================================
 
-CREATE TABLE IF NOT EXISTS masterlist_entry (
+CREATE TABLE IF NOT EXISTS public.masterlist_entry (
     entry_id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     id_number        VARCHAR(50) DEFAULT NULL,
     university_email VARCHAR(255) UNIQUE NOT NULL,
@@ -22,25 +26,101 @@ CREATE TABLE IF NOT EXISTS masterlist_entry (
     department       VARCHAR(150) DEFAULT 'CESS',
     academic_term    VARCHAR(80) DEFAULT NULL,
     is_active        BOOLEAN NOT NULL DEFAULT TRUE,
-    claimed_user_id  UUID REFERENCES "User"(user_id) ON DELETE SET NULL,
+    claimed_user_id  UUID REFERENCES public."User"(user_id) ON DELETE SET NULL,
     claimed_at       TIMESTAMPTZ DEFAULT NULL,
     created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT chk_masterlist_email CHECK (university_email ~* '^[a-z0-9][a-z0-9._+-]*@msunaawan\.edu\.ph$')
+    CONSTRAINT chk_masterlist_email
+        CHECK (
+            university_email ~ '^[a-z0-9][a-z0-9._+-]*@msunaawan\.edu\.ph$'
+            AND university_email = LOWER(BTRIM(university_email))
+        ),
+    CONSTRAINT chk_masterlist_id_number_nonempty
+        CHECK (id_number IS NULL OR BTRIM(id_number) <> ''),
+    CONSTRAINT chk_masterlist_role
+        CHECK (
+            role IN (
+                'student',
+                'faculty',
+                'secretary',
+                'chairperson',
+                'ids_principal',
+                'dean',
+                'ovcaa',
+                'vcaf',
+                'ovcsas',
+                'chancellor'
+            )
+        ),
+    CONSTRAINT chk_masterlist_origin
+        CHECK (origin IN ('CESS', 'IDS')),
+    CONSTRAINT chk_masterlist_department_nonempty
+        CHECK (department IS NULL OR BTRIM(department) <> ''),
+    CONSTRAINT chk_masterlist_claim_consistency
+        CHECK ((claimed_user_id IS NULL) = (claimed_at IS NULL))
 );
 
 CREATE INDEX IF NOT EXISTS idx_masterlist_email_active
-    ON masterlist_entry (LOWER(university_email))
+    ON public.masterlist_entry (LOWER(university_email))
     WHERE is_active = TRUE;
 
-CREATE INDEX IF NOT EXISTS idx_masterlist_id_number_active
-    ON masterlist_entry (LOWER(id_number))
-    WHERE id_number IS NOT NULL AND is_active = TRUE;
+-- Replace non-unique indexes with unique partial indexes preventing duplicate IDs & double-claims
+DROP INDEX IF EXISTS public.idx_masterlist_id_number_active;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_masterlist_id_number_active
+    ON public.masterlist_entry (LOWER(BTRIM(id_number)))
+    WHERE id_number IS NOT NULL AND BTRIM(id_number) <> '' AND is_active = TRUE;
 
-CREATE INDEX IF NOT EXISTS idx_masterlist_claimed
-    ON masterlist_entry (claimed_user_id);
+DROP INDEX IF EXISTS public.idx_masterlist_claimed;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_masterlist_claimed_user
+    ON public.masterlist_entry (claimed_user_id)
+    WHERE claimed_user_id IS NOT NULL;
 
-ALTER TABLE masterlist_entry ENABLE ROW LEVEL SECURITY;
+-- Normalize email/id/role/origin and keep claimed_at synchronized with claimed_user_id
+CREATE OR REPLACE FUNCTION public.sync_masterlist_entry_fields()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+BEGIN
+    NEW.university_email := LOWER(BTRIM(NEW.university_email));
 
+    IF NEW.id_number IS NOT NULL THEN
+        NEW.id_number := NULLIF(BTRIM(NEW.id_number), '');
+    END IF;
+
+    IF NEW.role IS NOT NULL THEN
+        NEW.role := LOWER(BTRIM(NEW.role));
+    END IF;
+
+    IF NEW.origin IS NOT NULL THEN
+        NEW.origin := UPPER(BTRIM(NEW.origin));
+    END IF;
+
+    IF NEW.department IS NOT NULL THEN
+        NEW.department := NULLIF(BTRIM(NEW.department), '');
+    END IF;
+
+    IF NEW.claimed_user_id IS NULL THEN
+        NEW.claimed_at := NULL;
+    ELSIF NEW.claimed_at IS NULL THEN
+        NEW.claimed_at := CURRENT_TIMESTAMP;
+    END IF;
+
+    IF TG_OP = 'UPDATE' THEN
+        NEW.updated_at := CURRENT_TIMESTAMP;
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_masterlist_entry_sync ON public.masterlist_entry;
+CREATE TRIGGER trg_masterlist_entry_sync
+BEFORE INSERT OR UPDATE ON public.masterlist_entry
+FOR EACH ROW EXECUTE FUNCTION public.sync_masterlist_entry_fields();
+
+ALTER TABLE public.masterlist_entry ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON TABLE public.masterlist_entry FROM PUBLIC, anon, authenticated;
 GRANT USAGE ON SCHEMA public TO service_role;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.masterlist_entry TO service_role;
