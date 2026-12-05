@@ -173,6 +173,64 @@ const UserModel = {
     return hydrateSingleUserIdNumberFromAuth(normalizeUserRow(data));
   },
 
+  /**
+   * Case-insensitive institutional ID number lookup (supports DevOps's unique
+   * `uq_user_id_number_lower` constraint + pre-migration in-memory cache fallback).
+   */
+  async findByIdNumber(idNumber) {
+    const clean = String(idNumber || '').trim();
+    if (!clean) return null;
+
+    const escaped = clean.replace(/[\\%_]/g, '\\$&');
+    try {
+      const { data, error } = await supabase
+        .from('User')
+        .select(USER_SELECT)
+        .ilike('id_number', escaped)
+        .maybeSingle();
+
+      if (!error && data) {
+        return hydrateSingleUserIdNumberFromAuth(normalizeUserRow(data));
+      }
+      if (error) {
+        const code = String(error.code || '').toUpperCase();
+        const msg = String(error.message || '');
+        const isMissingCol =
+          code === '42703' ||
+          code === 'PGRST204' ||
+          /column .* does not exist/i.test(msg) ||
+          /could not find the .* column/i.test(msg);
+        if (!isMissingCol) {
+          throw error;
+        }
+      }
+    } catch (err) {
+      const code = String(err?.code || '').toUpperCase();
+      const msg = String(err?.message || '');
+      const isMissingCol =
+        code === '42703' ||
+        code === 'PGRST204' ||
+        /column .* does not exist/i.test(msg) ||
+        /could not find the .* column/i.test(msg);
+      if (!isMissingCol) throw err;
+    }
+
+    // Fallback check against in-memory ID cache when pre-migration or stubbed
+    const needle = clean.toLowerCase();
+    for (const [cachedUserId, cachedId] of USER_ID_NUMBERS.entries()) {
+      if (String(cachedId || '').trim().toLowerCase() === needle) {
+        try {
+          const found = await this.findById(cachedUserId);
+          if (found) return found;
+        } catch {
+          // Ignore stale cached ID
+        }
+      }
+    }
+
+    return null;
+  },
+
   async findAll() {
     const { data, error } = await supabase
       .from('User')

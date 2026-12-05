@@ -426,7 +426,7 @@ async function findSupabaseAuthUser({ existingUserId = null, email }) {
 
 const ID_NUMBER_MIN_LENGTH = 4;
 const ID_NUMBER_MAX_LENGTH = 20;
-const ID_NUMBER_MAX_PURE_DIGITS = 12;
+const ID_NUMBER_MAX_PURE_DIGITS = 10;
 
 const ID_NUMBER_POLICY = {
   minLength: ID_NUMBER_MIN_LENGTH,
@@ -434,11 +434,11 @@ const ID_NUMBER_POLICY = {
   maxPureDigits: ID_NUMBER_MAX_PURE_DIGITS,
   pattern: '^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$',
   examples: {
-    student: ['2024-0012', '2026-0145', '1016773'],
-    employee: ['EMP-2026-10', 'FAC-2026-01', 'IDS-2026-01'],
+    student: ['1270635', '2024-0012', '2026-0145'],
+    employee: ['1016773', 'EMP-2026-10', 'FAC-2026-01'],
   },
   summary:
-    '4 to 20 characters using letters, numbers, and single hyphens only (at least 1 digit; max 12 pure digits; e.g. 2024-0012 or EMP-2026-10).',
+    'Numeric ID up to 10 digits (e.g. 1270635) or institutional format 4–20 characters using letters, numbers, and single hyphens (e.g. 2024-0012 or EMP-2026-10).',
 };
 
 function normalizeIdNumber(value) {
@@ -521,6 +521,55 @@ function isMissingColumnError(error) {
     /column .* does not exist/i.test(msg) ||
     /could not find the .* column/i.test(msg)
   );
+}
+
+function isUniqueViolationError(error) {
+  if (!error) return false;
+  const code = String(error.code || '').toUpperCase();
+  const msg = String(error.message || '');
+  return code === '23505' || /duplicate key value violates unique constraint/i.test(msg);
+}
+
+/**
+ * Cross-table institutional ID ownership guard matching DevOps's `uq_user_id_number_lower`
+ * and `uq_masterlist_id_number_active` constraints.
+ * Prevents two different accounts from claiming the same Student / Employee ID number.
+ */
+async function assertIdNumberAvailable(idNumber, { excludeUserId = null, email = null } = {}) {
+  const cleanId = String(idNumber || '').trim();
+  if (!cleanId) return;
+
+  const cleanEmail = email ? String(email).trim().toLowerCase() : null;
+
+  const existingUserOwner = await UserModel.findByIdNumber(cleanId).catch(() => null);
+  if (
+    existingUserOwner &&
+    (!excludeUserId || existingUserOwner.id !== excludeUserId) &&
+    (!cleanEmail || String(existingUserOwner.email || '').toLowerCase() !== cleanEmail)
+  ) {
+    const err = new Error(
+      `Duplicate ID number prevented: ID '${cleanId}' is already assigned to another user account.`
+    );
+    err.status = 409;
+    err.code = 'DUPLICATE_ID_NUMBER';
+    throw err;
+  }
+
+  const existingMasterOwner = await MasterlistModel.findByIdNumber(cleanId, {
+    includeInactive: false,
+  }).catch(() => null);
+  if (
+    existingMasterOwner &&
+    (!cleanEmail || String(existingMasterOwner.email || '').toLowerCase() !== cleanEmail) &&
+    (!excludeUserId || existingMasterOwner.claimedUserId !== excludeUserId)
+  ) {
+    const err = new Error(
+      `Duplicate ID number prevented: ID '${cleanId}' is already registered to another person on the official masterlist.`
+    );
+    err.status = 409;
+    err.code = 'DUPLICATE_ID_NUMBER';
+    throw err;
+  }
 }
 
 /**
@@ -680,7 +729,24 @@ async function provisionVerifiedUser({
       .from('User')
       .upsert(coreUserRecord, { onConflict: 'user_id' }));
   }
-  if (userErr) throw new Error(`"User" upsert failed: ${userErr.message}`);
+  if (userErr) {
+    if (isUniqueViolationError(userErr)) {
+      const msg = String(userErr.message || '');
+      if (/id_number/i.test(msg)) {
+        const err = new Error(
+          'This Student / Employee ID number is already assigned to another account.'
+        );
+        err.status = 409;
+        err.code = 'DUPLICATE_ID_NUMBER';
+        throw err;
+      }
+      const err = new Error('An account with these unique institutional details already exists.');
+      err.status = 409;
+      err.code = 'EMAIL_ALREADY_REGISTERED';
+      throw err;
+    }
+    throw new Error(`"User" upsert failed: ${userErr.message}`);
+  }
 
   if (shouldWriteIdNumber) {
     UserModel.setCachedIdNumber(authUserId, resolvedIdNumber);
@@ -1741,6 +1807,21 @@ const AuthService = {
       throw err;
     }
 
+    // Cross-table ID uniqueness guard against `"User".id_number` (`uq_user_id_number_lower`)
+    if (cleanIdNumber) {
+      const idOwner = await UserModel.findByIdNumber(cleanIdNumber).catch(() => null);
+      if (idOwner && (!existingUser || idOwner.id !== existingUser.id)) {
+        recordUserManagementEvent({
+          action: 'duplicate_id_number_blocked',
+          targetUser: idOwner,
+          targetEmail: cleanEmail,
+          reason: 'Self-registration attempted with an institutional ID number already assigned to another account.',
+          metadata: { providedIdNumber: cleanIdNumber },
+        });
+        return neutralPendingResponse();
+      }
+    }
+
     // 2. Match found in Masterlist (or legacy unclaimed whitelisted row) -> Auto-Verify & Activate immediately!
     if (masterlistScan.matched || isLegacyUnclaimedWhitelist) {
       const matchedEntry = masterlistScan.entry;
@@ -2047,8 +2128,28 @@ const AuthService = {
       let entryIdNumber = '';
       try {
         entryIdNumber = validateIdNumber(item.idNumber ?? item.id_number);
+        if (entryIdNumber) {
+          await assertIdNumberAvailable(entryIdNumber, {
+            excludeUserId: existingUser?.id || null,
+            email: cleanEmail,
+          });
+        }
       } catch (idErr) {
         invalidEntries.push({ email: cleanEmail, reason: idErr.message });
+        continue;
+      }
+
+      // Guard against violating DevOps's `sync_masterlist_entry_fields` trigger
+      // (already-claimed masterlist entry cannot be silently reassigned to a different user).
+      if (
+        existingMaster?.claimedUserId &&
+        existingUser?.id &&
+        existingMaster.claimedUserId !== existingUser.id
+      ) {
+        invalidEntries.push({
+          email: cleanEmail,
+          reason: 'Masterlist entry is already claimed by another user account and must be unclaimed first.',
+        });
         continue;
       }
       const cleanOrigin = String(item.origin || 'CESS').toUpperCase() === 'IDS' ? 'IDS' : 'CESS';
@@ -2182,6 +2283,25 @@ const AuthService = {
     }
 
     const entryIdNumber = validateIdNumber(input.idNumber ?? input.id_number);
+    if (entryIdNumber) {
+      await assertIdNumberAvailable(entryIdNumber, {
+        excludeUserId: existingUser?.id || null,
+        email: cleanEmail,
+      });
+    }
+    const existingAnyMaster = await MasterlistModel.findByEmail(cleanEmail, { includeInactive: true });
+    if (
+      existingAnyMaster?.claimedUserId &&
+      existingUser?.id &&
+      existingAnyMaster.claimedUserId !== existingUser.id
+    ) {
+      const err = new Error(
+        'Masterlist entry is already claimed by another user account and must be unclaimed before reassignment.'
+      );
+      err.status = 409;
+      err.code = 'MASTERLIST_CLAIM_CONFLICT';
+      throw err;
+    }
     const cleanOrigin = String(input.origin || 'CESS').toUpperCase() === 'IDS' ? 'IDS' : 'CESS';
     const cleanName = String(input.name || existingUser?.name || 'University User').trim();
     const cleanDept = String(input.department || existingUser?.department || 'CESS').trim();
@@ -2463,6 +2583,13 @@ const AuthService = {
         ? validateIdNumber(input.idNumber ?? input.id_number)
         : (before?.idNumber || undefined);
 
+    if (nextIdNumber) {
+      await assertIdNumberAvailable(nextIdNumber, {
+        excludeUserId: before?.id || null,
+        email: cleanEmail,
+      });
+    }
+
     const saved = await provisionVerifiedUser({
       existingUserId: before?.id || null,
       email: cleanEmail,
@@ -2561,6 +2688,13 @@ const AuthService = {
       input.idNumber !== undefined || input.id_number !== undefined
         ? validateIdNumber(input.idNumber ?? input.id_number)
         : (existing.idNumber || undefined);
+
+    if (nextIdNumber) {
+      await assertIdNumberAvailable(nextIdNumber, {
+        excludeUserId: existing.id,
+        email: targetEmail,
+      });
+    }
 
     const updated = await provisionVerifiedUser({
       existingUserId: existing.id,

@@ -77,6 +77,8 @@ const db = {
   deletedAuthIds: [],
   revokedSessionUserIds: [],
   masterlist: new Map(), // entry_id -> row
+  announcements: new Map(), // announcement_id -> row
+  announcementSeq: 500,
 };
 
 function seedUser({
@@ -379,7 +381,36 @@ function makeBuilder(table) {
       return { data: null, error: null };
     }
 
-    // Default safe no-op for auxiliary tables (announcement, notification_log, notification_preference, document_type)
+    if (table === 'announcement') {
+      if (state.op === 'select') {
+        const rows = Array.from(db.announcements.values()).filter(matchesFilters);
+        return { data: state.singleMode ? rows[0] || null : rows, error: null };
+      }
+      if (state.op === 'insert') {
+        const id = ++db.announcementSeq;
+        const row = {
+          announcement_id: id,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          ...state.payload,
+        };
+        db.announcements.set(id, row);
+        return { data: row, error: null };
+      }
+      if (state.op === 'update') {
+        const updated = [];
+        for (const [aid, row] of db.announcements.entries()) {
+          if (matchesFilters(row)) {
+            const next = { ...row, ...state.payload };
+            db.announcements.set(aid, next);
+            updated.push(next);
+          }
+        }
+        return { data: state.singleMode ? updated[0] || null : updated, error: null };
+      }
+    }
+
+    // Default safe no-op for auxiliary tables (notification_log, notification_preference, document_type)
     return { data: state.singleMode ? null : [], error: null };
   }
 
@@ -592,11 +623,11 @@ async function runTests() {
     assert(policyRes.body.idNumberPolicy, 'GET /api/auth/password-policy must expose idNumberPolicy');
     assert.strictEqual(policyRes.body.idNumberPolicy.minLength, 4);
     assert.strictEqual(policyRes.body.idNumberPolicy.maxLength, 20);
-    assert.strictEqual(policyRes.body.idNumberPolicy.maxPureDigits, 12);
+    assert.strictEqual(policyRes.body.idNumberPolicy.maxPureDigits, 10);
 
     const invalidIds = [
       '123123123123123123123', // exact 21-digit QA screenshot input
-      '1234567890123',         // 13 pure digits (> 12 max)
+      '12345678901',           // 11 pure digits (> 10 max matching Frontend)
       '00000000',              // repeated single character
       '12',                    // too short
       'ABCDEFG',               // letters-only (no digit)
@@ -665,14 +696,43 @@ async function runTests() {
         entries: [
           { email: 'good.wl@msunaawan.edu.ph', name: 'Good WL', idNumber: 'EMP-2026-44', role: 'faculty' },
           { email: 'bad.wl@msunaawan.edu.ph', name: 'Bad WL', idNumber: '123123123123123123123', role: 'student' },
+          { email: 'dupid.wl@msunaawan.edu.ph', name: 'Dup ID WL', idNumber: '2024-0012', role: 'student' },
         ],
       },
     });
     assert.strictEqual(mixedImport.status, 201);
     assert.strictEqual(mixedImport.body.importedCount, 1);
-    assert.strictEqual(mixedImport.body.invalidEntries.length, 1);
+    assert.strictEqual(mixedImport.body.invalidEntries.length, 2);
 
-    console.log('✅ Test 2 passed: idNumber validation enforces 4–20 char institutional format across register, admin user CRUD, and masterlist import.');
+    // Cross-table & intra-table duplicate idNumber ownership checks (matching DevOps uq_user_id_number_lower)
+    const dupIdAdminCreate = await request(port, 'POST', '/api/auth/users', {
+      token: TOKENS.sec,
+      body: {
+        name: 'Duplicate ID User',
+        email: 'dup.id.user@msunaawan.edu.ph',
+        idNumber: '2024-0012', // already owned by STU_ID (juan.student)
+        role: 'student',
+      },
+    });
+    assert.strictEqual(dupIdAdminCreate.status, 409, 'Admin duplicate idNumber must return 409');
+    assert.strictEqual(dupIdAdminCreate.body.code, 'DUPLICATE_ID_NUMBER');
+
+    // Public self-registration with another user's existing idNumber -> neutral 202 (anti-enumeration, no 500, no duplicate row)
+    const beforeCount = db.users.size;
+    const dupIdPublicReg = await request(port, 'POST', '/api/auth/register', {
+      body: {
+        name: 'Impostor Student',
+        email: 'impostor.id@msunaawan.edu.ph',
+        idNumber: '2024-0012',
+        password: 'ValidPassword2026',
+        confirmPassword: 'ValidPassword2026',
+        requestedRole: 'student',
+      },
+    });
+    assert.strictEqual(dupIdPublicReg.status, 202, 'Duplicate idNumber on public register must suppress with neutral 202');
+    assert.strictEqual(db.users.size, beforeCount, 'Duplicate idNumber registration must NOT create a conflicting User row');
+
+    console.log('✅ Test 2 passed: idNumber 10-digit cap, format validation, and cross-table duplicate ID uniqueness guard verified.');
 
     // =========================================================================
     // TEST 3: Vercel-safe /api/document-types/files Upload, Download & DOCX HTML Preview
@@ -923,6 +983,45 @@ async function runTests() {
     assert.strictEqual(ovcsasToOc.targetOffice, 'Office of the Chancellor');
 
     console.log('✅ Test 5 passed: OVCSAS role/routing, privilege-escalation cap, and avatarUrl/signatureUrl profile sync verified.');
+
+    // =========================================================================
+    // TEST 6: Notice expiryDate >= publishDate Validation (DevOps chk_announcement_dates)
+    // =========================================================================
+    const badNoticeDateRes = await request(port, 'POST', '/api/notices', {
+      token: TOKENS.sec,
+      body: {
+        kind: 'notice',
+        title: 'Invalid Date Notice',
+        summary: 'Expiry earlier than publish must return 400.',
+        status: 'draft',
+        publishDate: '2026-12-10T08:00:00.000Z',
+        expiryDate: '2026-12-05T08:00:00.000Z',
+      },
+    });
+    assert.strictEqual(badNoticeDateRes.status, 400, 'Notice with expiryDate < publishDate must return 400');
+
+    const goodNoticeRes = await request(port, 'POST', '/api/notices', {
+      token: TOKENS.sec,
+      body: {
+        kind: 'notice',
+        title: 'Valid Date Notice',
+        summary: 'Valid schedule range.',
+        status: 'draft',
+        publishDate: '2026-12-10T08:00:00.000Z',
+        expiryDate: '2026-12-20T08:00:00.000Z',
+      },
+    });
+    assert.strictEqual(goodNoticeRes.status, 201);
+    const createdNoticeId = goodNoticeRes.body.notice.id;
+
+    // Updating expiryDate earlier than existing publishDate must also return 400
+    const badNoticeUpdate = await request(port, 'PUT', `/api/notices/${createdNoticeId}`, {
+      token: TOKENS.sec,
+      body: { expiryDate: '2026-12-01T00:00:00.000Z' },
+    });
+    assert.strictEqual(badNoticeUpdate.status, 400, 'Updating notice expiryDate < publishDate must return 400');
+
+    console.log('✅ Test 6 passed: Notice publishDate / expiryDate validation prevents PostgreSQL chk_announcement_dates violations (400).');
 
     console.log('\n========================================================================');
     console.log('🎉 ALL REMAINING QA FIXES, DOCX PREVIEW & OVCSAS SYNC TESTS PASSED!');

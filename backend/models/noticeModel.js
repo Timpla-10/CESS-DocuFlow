@@ -11,10 +11,46 @@ const VALID_AUDIENCES = new Set(['all', 'students', 'faculty', 'reviewers', 'sta
 const VALID_KINDS = new Set(['notice', 'minutes']);
 const VALID_STATUSES = new Set(['draft', 'published']);
 
-function createHttpError(message, status = 400) {
+function createHttpError(message, status = 400, code = null) {
   const err = new Error(message);
   err.status = status;
+  if (code) err.code = code;
   return err;
+}
+
+/**
+ * Validates notice `publishDate` & `expiryDate` and enforces `expiryDate >= publishDate`
+ * before hitting PostgreSQL's `chk_announcement_dates` check constraint.
+ */
+function parseAndValidateNoticeDates(publishDateRaw, expiryDateRaw) {
+  let publishIso = null;
+  let expiryIso = null;
+
+  if (publishDateRaw !== undefined && publishDateRaw !== null && String(publishDateRaw).trim() !== '') {
+    const parsed = new Date(publishDateRaw);
+    if (Number.isNaN(parsed.getTime())) {
+      throw createHttpError('Invalid publishDate value. Please provide a valid ISO date/time.', 400, 'INVALID_DATE');
+    }
+    publishIso = parsed.toISOString();
+  }
+
+  if (expiryDateRaw !== undefined && expiryDateRaw !== null && String(expiryDateRaw).trim() !== '') {
+    const parsed = new Date(expiryDateRaw);
+    if (Number.isNaN(parsed.getTime())) {
+      throw createHttpError('Invalid expiryDate value. Please provide a valid ISO date/time.', 400, 'INVALID_DATE');
+    }
+    expiryIso = parsed.toISOString();
+  }
+
+  if (publishIso && expiryIso && new Date(expiryIso).getTime() < new Date(publishIso).getTime()) {
+    throw createHttpError(
+      'Expiry date cannot be earlier than the publish date.',
+      400,
+      'INVALID_DATE_RANGE'
+    );
+  }
+
+  return { publishDate: publishIso, expiryDate: expiryIso };
 }
 
 function isMissingSchemaError(error) {
@@ -212,8 +248,9 @@ const NoticeModel = {
     const status = normalizeStatus(payload.status, payload.is_published);
     const targetAudience = normalizeAudience(payload.targetAudience ?? payload.target_audience ?? 'all');
     const nowIso = new Date().toISOString();
-    const publishDate = payload.publishDate || payload.publish_date || (status === 'published' ? nowIso : null);
-    const expiryDate = payload.expiryDate || payload.expiry_date || null;
+    const rawPublishDate = payload.publishDate || payload.publish_date || (status === 'published' ? nowIso : null);
+    const rawExpiryDate = payload.expiryDate || payload.expiry_date || null;
+    const { publishDate, expiryDate } = parseAndValidateNoticeDates(rawPublishDate, rawExpiryDate);
 
     const coreRow = {
       title,
@@ -331,6 +368,18 @@ const NoticeModel = {
     }
     if (updates.expiryDate !== undefined || updates.expiry_date !== undefined) {
       extPatch.expiry_date = updates.expiryDate ?? updates.expiry_date ?? null;
+    }
+
+    const effectivePublishRaw =
+      extPatch.publish_date !== undefined ? extPatch.publish_date : existing.publishDate;
+    const effectiveExpiryRaw =
+      extPatch.expiry_date !== undefined ? extPatch.expiry_date : existing.expiryDate;
+    const validatedDates = parseAndValidateNoticeDates(effectivePublishRaw, effectiveExpiryRaw);
+    if (extPatch.publish_date !== undefined) {
+      extPatch.publish_date = validatedDates.publishDate;
+    }
+    if (extPatch.expiry_date !== undefined) {
+      extPatch.expiry_date = validatedDates.expiryDate;
     }
     if (updates.fileName !== undefined) extPatch.file_name = updates.fileName;
     if (updates.fileUrl !== undefined) extPatch.file_url = updates.fileUrl;
