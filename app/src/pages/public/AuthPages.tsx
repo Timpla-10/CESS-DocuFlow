@@ -693,9 +693,9 @@ export function SignInPage() {
       errs.email = 'Email must be an official @msunaawan.edu.ph address.'
     }
     const cleanIdNumber = regIdNumber.trim()
-    if (!cleanIdNumber) errs.idNumber = 'Please enter your 7-digit Student / Employee ID number.'
-    else if (!/^\d{7}$/.test(cleanIdNumber)) {
-      errs.idNumber = 'ID number must be exactly 7 numeric digits (e.g. 1270635).'
+    if (!cleanIdNumber) errs.idNumber = 'Please enter your Student / Employee ID number.'
+    else if (!/^\d{1,10}$/.test(cleanIdNumber)) {
+      errs.idNumber = 'ID number must be numeric and up to 10 digits (e.g. 1270635).'
     }
     if (regPassword.length < 8) errs.password = 'Choose a password of at least 8 characters.'
     else if (!/[A-Z]/.test(regPassword) || !/[a-z]/.test(regPassword) || !/\d/.test(regPassword)) {
@@ -1048,18 +1048,18 @@ export function SignInPage() {
                   <label htmlFor={regIdNumberId} className="block text-xs font-semibold text-[#1E1035]">
                     Student / Employee ID Number
                   </label>
-                  <span className="text-[11px] font-medium text-purple-700">7-digit university ID</span>
+                  <span className="text-[11px] font-medium text-purple-700">Up to 10 digits</span>
                 </div>
                 <input
                   id={regIdNumberId}
                   type="text"
                   inputMode="numeric"
-                  maxLength={7}
-                  pattern="\d{7}"
+                  maxLength={10}
+                  pattern="\d{1,10}"
                   required
                   value={regIdNumber}
                   onChange={(e) => {
-                    const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 7)
+                    const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 10)
                     setRegIdNumber(digitsOnly)
                     if (regErrors.idNumber) setRegErrors((prev) => ({ ...prev, idNumber: undefined }))
                   }}

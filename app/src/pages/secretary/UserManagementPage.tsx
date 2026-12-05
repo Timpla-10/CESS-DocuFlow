@@ -281,8 +281,8 @@ export function UserManagementPage() {
     const trimmedIdNumber = uIdNumber.trim()
     if (!trimmedIdNumber) {
       errors.idNumber = uRole === 'student' ? 'Student ID number is required.' : 'Employee ID number is required.'
-    } else if (!/^\d{7}$/.test(trimmedIdNumber)) {
-      errors.idNumber = 'ID number must be exactly 7 numeric digits (e.g. 1270635).'
+    } else if (!/^\d{1,10}$/.test(trimmedIdNumber)) {
+      errors.idNumber = 'ID number must be numeric and up to 10 digits (e.g. 1270635).'
     }
     if (!uName.trim()) {
       errors.name = 'Full name is required.'
@@ -884,7 +884,7 @@ export function UserManagementPage() {
                 </div>
 
                 <div className="flex flex-col justify-end">
-                  <label className="mb-1 block text-xs font-semibold text-ink-700">Blank CSV Templates (7-Digit IDs)</label>
+                  <label className="mb-1 block text-xs font-semibold text-ink-700">Blank CSV Templates (Up to 10-Digit IDs)</label>
                   <div className="flex gap-2">
                     {importTargetRole === 'student' ? (
                       <>
@@ -940,7 +940,7 @@ export function UserManagementPage() {
                     {fileName ? `Selected: ${fileName}` : 'Click to select or drag & drop semester CSV file'}
                   </p>
                   <p className="mt-1 text-xs text-ink-500">
-                    Expected columns: ID Number (strictly 7 numeric digits), Full Name, Institutional Email (@msunaawan.edu.ph), Department, Unit (CESS or IDS)
+                    Expected columns: ID Number (up to 10 numeric digits), Full Name, Institutional Email (@msunaawan.edu.ph), Department, Unit (CESS or IDS)
                   </p>
                   <div className="mt-3 flex items-center justify-center gap-3 text-xs text-brand-700">
                     <span className="text-ink-400">Download templates:</span>
@@ -1231,17 +1231,17 @@ export function UserManagementPage() {
         <form onSubmit={handleSaveUser} className="space-y-5">
           <Field
             label={uRole === 'student' ? 'Student ID Number' : 'Employee ID Number'}
-            hint="Official 7-digit university ID number."
+            hint="Official university ID number (up to 10 numeric digits)."
             required
             error={userErrors.idNumber}
           >
             <Input
               inputMode="numeric"
-              maxLength={7}
-              pattern="\d{7}"
+              maxLength={10}
+              pattern="\d{1,10}"
               value={uIdNumber}
               onChange={(e) => {
-                const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 7)
+                const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 10)
                 setUIdNumber(digitsOnly)
                 if (userErrors.idNumber) setUserErrors((prev) => ({ ...prev, idNumber: '' }))
               }}
