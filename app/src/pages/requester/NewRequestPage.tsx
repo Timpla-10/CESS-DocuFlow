@@ -23,7 +23,7 @@ import {
   X,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { DocumentNumberField } from '../../components/DocumentNumberField'
@@ -45,6 +45,11 @@ interface SelectedFileItem {
   fileObj?: File
 }
 
+interface NewRequestLocationState {
+  from?: string
+  fromLabel?: string
+}
+
 export function NewRequestPage() {
   const [searchParams] = useSearchParams()
   const initialType = searchParams.get('type')
@@ -56,6 +61,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
   const db = useDb()
   const toast = useToast()
   const navigate = useNavigate()
+  const location = useLocation()
 
   // Allowed document types for this user's role (REQ-SUB-1)
   const userAudience = user.role === 'student' ? 'student' : 'faculty'
@@ -94,6 +100,18 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
   const repositoryPath = user.role !== 'student' && user.role !== 'faculty' && selectedTypeId
     ? `/app/my-documents?folder=${selectedTypeId}`
     : '/app/my-documents'
+  const navState = (location.state as NewRequestLocationState | null) ?? null
+  const safeFrom =
+    typeof navState?.from === 'string' && navState.from.startsWith('/app/')
+      ? navState.from
+      : null
+  const defaultBackLabel =
+    user.role === 'student' || user.role === 'faculty' ? 'My Documents' : 'Document Repository'
+  const backPath = safeFrom ?? repositoryPath
+  const backLabel =
+    safeFrom && typeof navState?.fromLabel === 'string' && navState.fromLabel.trim()
+      ? navState.fromLabel.trim()
+      : defaultBackLabel
   const selectedType: DocumentType | undefined = types.find((t) => t.id === selectedTypeId)
   const isCustom = isCustomDocumentType(selectedTypeId)
   const plannedRoute = useMemo(
@@ -437,10 +455,10 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
   return (
     <div className="w-full space-y-6">
       <Link
-        to={repositoryPath}
+        to={backPath}
         className="inline-flex items-center gap-1.5 text-sm font-semibold text-brand-700 hover:underline"
       >
-        <ArrowLeft className="size-4" aria-hidden /> Back to Document Repository
+        <ArrowLeft className="size-4" aria-hidden /> Back to {backLabel}
       </Link>
 
       <PageHeader
@@ -1248,7 +1266,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
 
           <div className="flex flex-wrap items-center gap-3">
             <ButtonLink
-              to={user.role === 'ids_principal' ? '/app/for-review' : '/app/my-documents'}
+              to={safeFrom ?? (user.role === 'ids_principal' ? '/app/for-review' : repositoryPath)}
               variant="secondary"
               size="lg"
             >
@@ -1421,7 +1439,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                   navigate(repositoryPath)
                 }}
               >
-                Go to Document Repository
+                {user.role === 'student' || user.role === 'faculty' ? 'Go to My Documents' : 'Go to Document Repository'}
               </Button>
               <div className="flex flex-wrap items-center gap-2">
                 <Button

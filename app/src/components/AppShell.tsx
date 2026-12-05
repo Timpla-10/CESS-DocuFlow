@@ -1,4 +1,4 @@
-import { Bell, ChevronDown, LogOut, Mail, Menu, PanelLeftClose, PanelLeftOpen, UserCog, X } from 'lucide-react'
+import { Bell, ChevronDown, FilePlus2, LogOut, Mail, Menu, PanelLeftClose, PanelLeftOpen, UserCog, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { navFor } from '../app/nav'
@@ -99,7 +99,9 @@ function Sidebar({
   onToggleLock?: () => void
 }) {
   const user = useUser()
+  const { pathname } = useLocation()
   const sections = navFor(user.role)
+  const isNewRequestRoute = pathname === '/app/requests/new'
 
   return (
     <nav aria-label="Main navigation" className="surface-brand-gradient relative flex h-full flex-col overflow-hidden text-white">
@@ -200,38 +202,70 @@ function Sidebar({
                 </Tooltip>
               )}
               <ul className="space-y-1">
-                {s.items.map((it) => (
-                  <li key={it.to}>
-                    <Tooltip content={it.label} placement="right" disabled={isExpanded} delayMs={50} className="w-full">
-                      <NavLink
-                        to={it.to}
-                        aria-label={it.label}
-                        end={it.to === '/app/documents'}
-                        className={({ isActive }) =>
-                          cn(
-                            'group relative flex w-full items-center rounded-xl text-sm font-semibold transition-all',
-                            isExpanded ? 'gap-3 px-3 py-2' : 'justify-center p-2.5',
-                            isActive
-                              ? 'bg-white text-brand-900 shadow-[0_4px_16px_-4px_rgba(0,0,0,0.25)] font-bold'
-                              : 'text-brand-100/90 hover:bg-white/10 hover:text-white',
-                          )
-                        }
-                      >
-                        {({ isActive }) => (
-                          <>
-                            <it.icon
-                              className={cn(
-                                'size-[18px] shrink-0',
-                                isActive ? 'text-brand-700' : 'text-brand-300 group-hover:text-white',
-                              )}
-                            />
-                            {isExpanded && <span className="flex-1 truncate">{it.label}</span>}
-                          </>
-                        )}
-                      </NavLink>
-                    </Tooltip>
-                  </li>
-                ))}
+                {s.items.map((it) => {
+                  const isNewRequestParent = it.to === '/app/my-documents' && isNewRequestRoute
+                  const tooltipLabel = isNewRequestParent ? `${it.label} — Submit Request` : it.label
+
+                  return (
+                    <li key={it.to}>
+                      <Tooltip content={tooltipLabel} placement="right" disabled={isExpanded} delayMs={50} className="w-full">
+                        <NavLink
+                          to={it.to}
+                          aria-label={it.label}
+                          end={it.to === '/app/documents'}
+                          className={({ isActive }) => {
+                            const highlightAsActive = isActive || (isNewRequestParent && !isExpanded)
+                            const highlightAsParent = isNewRequestParent && isExpanded && !isActive
+                            return cn(
+                              'group relative flex w-full items-center rounded-xl text-sm font-semibold transition-all',
+                              isExpanded ? 'gap-3 px-3 py-2' : 'justify-center p-2.5',
+                              highlightAsActive
+                                ? 'bg-white text-brand-900 shadow-[0_4px_16px_-4px_rgba(0,0,0,0.25)] font-bold'
+                                : highlightAsParent
+                                  ? 'bg-white/15 text-white font-semibold'
+                                  : 'text-brand-100/90 hover:bg-white/10 hover:text-white',
+                            )
+                          }}
+                        >
+                          {({ isActive }) => {
+                            const highlightAsActive = isActive || (isNewRequestParent && !isExpanded)
+                            const highlightAsParent = isNewRequestParent && isExpanded && !isActive
+                            return (
+                              <>
+                                <it.icon
+                                  className={cn(
+                                    'size-[18px] shrink-0',
+                                    highlightAsActive
+                                      ? 'text-brand-700'
+                                      : highlightAsParent
+                                        ? 'text-white'
+                                        : 'text-brand-300 group-hover:text-white',
+                                  )}
+                                />
+                                {isExpanded && <span className="flex-1 truncate">{it.label}</span>}
+                              </>
+                            )
+                          }}
+                        </NavLink>
+                      </Tooltip>
+
+                      {isNewRequestParent && isExpanded && (
+                        <ul className="mt-1 ml-4 border-l border-white/20 pl-2.5">
+                          <li>
+                            <NavLink
+                              to="/app/requests/new"
+                              aria-label="Submit Request"
+                              className="group relative flex w-full items-center gap-2.5 rounded-xl bg-white px-3 py-2 text-[13px] font-bold text-brand-900 shadow-[0_4px_16px_-4px_rgba(0,0,0,0.25)] transition-all"
+                            >
+                              <FilePlus2 className="size-4 shrink-0 text-brand-700" aria-hidden />
+                              <span className="flex-1 truncate">Submit Request</span>
+                            </NavLink>
+                          </li>
+                        </ul>
+                      )}
+                    </li>
+                  )
+                })}
               </ul>
             </div>
           ))}

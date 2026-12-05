@@ -64,7 +64,12 @@ function RequesterDashboard() {
         description="Track the real-time routing progress, current reviewing office, and status of all your submitted documents."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <ButtonLink to="/app/requests/new" icon={FilePlus2} size="md">
+            <ButtonLink
+              to="/app/requests/new"
+              state={{ from: '/app/dashboard', fromLabel: 'Dashboard' }}
+              icon={FilePlus2}
+              size="md"
+            >
               Submit Document Request
             </ButtonLink>
           </div>
