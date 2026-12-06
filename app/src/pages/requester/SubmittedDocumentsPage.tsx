@@ -158,7 +158,14 @@ export function SubmittedDocumentsPage({ audience }: { audience: 'faculty' | 'st
                 </div>
               </div>
 
-              <ButtonLink to={`/app/requests/new?type=${encodeURIComponent(selectedFolder.id)}`} icon={FilePlus2}>
+              <ButtonLink
+                to={`/app/requests/new?type=${encodeURIComponent(selectedFolder.id)}`}
+                state={{
+                  from: `/app/my-documents?folder=${encodeURIComponent(selectedFolder.id)}`,
+                  fromLabel: selectedFolder.name,
+                }}
+                icon={FilePlus2}
+              >
                 Submit This Request
               </ButtonLink>
             </div>
@@ -265,7 +272,14 @@ export function SubmittedDocumentsPage({ audience }: { audience: 'faculty' | 'st
             <p className="text-xs text-ink-600">
               Ready with your accomplished template and required forms?
             </p>
-            <ButtonLink to={`/app/requests/new?type=${encodeURIComponent(selectedFolder.id)}`} icon={ArrowRight}>
+            <ButtonLink
+              to={`/app/requests/new?type=${encodeURIComponent(selectedFolder.id)}`}
+              state={{
+                from: `/app/my-documents?folder=${encodeURIComponent(selectedFolder.id)}`,
+                fromLabel: selectedFolder.name,
+              }}
+              icon={ArrowRight}
+            >
               Proceed to Submit Request
             </ButtonLink>
           </div>
@@ -321,7 +335,15 @@ export function SubmittedDocumentsPage({ audience }: { audience: 'faculty' | 'st
             ? 'View, filter, and track all of your submitted document requests.'
             : 'Browse available document folders to download templates and checklists, or open your submitted requests.'
         }
-        actions={<ButtonLink to="/app/requests/new" icon={FilePlus2}>Submit Document Request</ButtonLink>}
+        actions={
+          <ButtonLink
+            to="/app/requests/new"
+            state={{ from: '/app/my-documents', fromLabel: 'My Documents' }}
+            icon={FilePlus2}
+          >
+            Submit Document Request
+          </ButtonLink>
+        }
       />
 
       {/* Available Document Folders for this User's Role & Unit (hidden for students) */}

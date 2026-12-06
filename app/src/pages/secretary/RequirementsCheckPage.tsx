@@ -30,7 +30,7 @@ export function RequirementsCheckPage() {
           showOrigin
           statuses={['submitted']}
           audience="all"
-          searchLabel="Search submissions awaiting verification…"
+          searchLabel="Search documents pending verification…"
         />
 
         <DocumentList

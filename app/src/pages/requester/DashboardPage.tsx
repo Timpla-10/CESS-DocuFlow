@@ -64,7 +64,12 @@ function RequesterDashboard() {
         description="Track the real-time routing progress, current reviewing office, and status of all your submitted documents."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <ButtonLink to="/app/requests/new" icon={FilePlus2} size="md">
+            <ButtonLink
+              to="/app/requests/new"
+              state={{ from: '/app/dashboard', fromLabel: 'Dashboard' }}
+              icon={FilePlus2}
+              size="md"
+            >
               Submit Document Request
             </ButtonLink>
           </div>
@@ -171,13 +176,6 @@ function RequesterDashboard() {
               Search, filter, and track where your documents currently are in the college routing pipeline.
             </p>
           </div>
-          <Link
-            to="/app/my-documents"
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-700 hover:text-brand-900"
-          >
-            <span>Open in My Documents</span>
-            <FolderOpen className="size-3.5" />
-          </Link>
         </div>
 
         <FilterBar

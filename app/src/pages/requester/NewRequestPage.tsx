@@ -23,7 +23,7 @@ import {
   X,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { DocumentNumberField } from '../../components/DocumentNumberField'
@@ -45,6 +45,23 @@ interface SelectedFileItem {
   fileObj?: File
 }
 
+interface NewRequestLocationState {
+  from?: string
+  fromLabel?: string
+}
+
+/** Isolated clock so the timestamp preview updates without re-rendering the entire request form every second. */
+function LiveTimestampPreview() {
+  const [nowIso, setNowIso] = useState<string>(() => new Date().toISOString())
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNowIso(new Date().toISOString())
+    }, 15_000)
+    return () => clearInterval(timer)
+  }, [])
+  return <span className="font-semibold text-brand-800">{formatDateTime(nowIso)}</span>
+}
+
 export function NewRequestPage() {
   const [searchParams] = useSearchParams()
   const initialType = searchParams.get('type')
@@ -56,6 +73,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
   const db = useDb()
   const toast = useToast()
   const navigate = useNavigate()
+  const location = useLocation()
 
   // Allowed document types for this user's role (REQ-SUB-1)
   const userAudience = user.role === 'student' ? 'student' : 'faculty'
@@ -75,16 +93,6 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
     void api.refreshDocumentCatalog()
   }, [])
 
-  // Automatic timestamp preview per acceptance criteria
-  const [submissionTimePreview, setSubmissionTimePreview] = useState<string>(() => new Date().toISOString())
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setSubmissionTimePreview(new Date().toISOString())
-    }, 1000)
-    return () => clearInterval(timer)
-  }, [])
-
   const [chosenTypeId, setChosenTypeId] = useState<string | null>(null)
   const selectedTypeId =
     (chosenTypeId && types.some((t) => t.id === chosenTypeId) ? chosenTypeId : undefined) ??
@@ -94,6 +102,18 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
   const repositoryPath = user.role !== 'student' && user.role !== 'faculty' && selectedTypeId
     ? `/app/my-documents?folder=${selectedTypeId}`
     : '/app/my-documents'
+  const navState = (location.state as NewRequestLocationState | null) ?? null
+  const safeFrom =
+    typeof navState?.from === 'string' && navState.from.startsWith('/app/')
+      ? navState.from
+      : null
+  const defaultBackLabel =
+    user.role === 'student' || user.role === 'faculty' ? 'My Documents' : 'Document Repository'
+  const backPath = safeFrom ?? repositoryPath
+  const backLabel =
+    safeFrom && typeof navState?.fromLabel === 'string' && navState.fromLabel.trim()
+      ? navState.fromLabel.trim()
+      : defaultBackLabel
   const selectedType: DocumentType | undefined = types.find((t) => t.id === selectedTypeId)
   const isCustom = isCustomDocumentType(selectedTypeId)
   const plannedRoute = useMemo(
@@ -437,10 +457,10 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
   return (
     <div className="w-full space-y-6">
       <Link
-        to={repositoryPath}
+        to={backPath}
         className="inline-flex items-center gap-1.5 text-sm font-semibold text-brand-700 hover:underline"
       >
-        <ArrowLeft className="size-4" aria-hidden /> Back to Document Repository
+        <ArrowLeft className="size-4" aria-hidden /> Back to {backLabel}
       </Link>
 
       <PageHeader
@@ -600,7 +620,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                 </div>
                 <div className="flex items-center gap-1.5">
                   <span className="font-bold text-ink-900">Automatic Timestamp:</span>
-                  <span className="font-semibold text-brand-800">{formatDateTime(submissionTimePreview)}</span>
+                  <LiveTimestampPreview />
                   <InfoTooltip content="System records and seals this timestamp automatically upon submission." />
                 </div>
               </div>
@@ -1248,7 +1268,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
 
           <div className="flex flex-wrap items-center gap-3">
             <ButtonLink
-              to={user.role === 'ids_principal' ? '/app/for-review' : '/app/my-documents'}
+              to={safeFrom ?? (user.role === 'ids_principal' ? '/app/for-review' : repositoryPath)}
               variant="secondary"
               size="lg"
             >
@@ -1421,7 +1441,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                   navigate(repositoryPath)
                 }}
               >
-                Go to Document Repository
+                {user.role === 'student' || user.role === 'faculty' ? 'Go to My Documents' : 'Go to Document Repository'}
               </Button>
               <div className="flex flex-wrap items-center gap-2">
                 <Button

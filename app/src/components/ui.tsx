@@ -15,7 +15,7 @@ import {
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { Link } from 'react-router-dom'
+import { Link, type LinkProps } from 'react-router-dom'
 import type { Tone } from '../content/language'
 
 export function cn(...parts: (string | false | null | undefined)[]) {
@@ -88,6 +88,7 @@ export function Button({
 
 export function ButtonLink({
   to,
+  state,
   variant = 'primary',
   size = 'md',
   icon: Icon,
@@ -96,6 +97,7 @@ export function ButtonLink({
   className,
 }: {
   to: string
+  state?: LinkProps['state']
   variant?: ButtonVariant
   size?: ButtonSize
   icon?: IconType
@@ -104,7 +106,7 @@ export function ButtonLink({
   className?: string
 }) {
   return (
-    <Link to={to} className={buttonClass(variant, size, className)}>
+    <Link to={to} state={state} className={buttonClass(variant, size, className)}>
       {Icon ? <Icon className="size-4 shrink-0" aria-hidden /> : null}
       <span className="min-w-0 max-w-full text-center leading-snug">{children}</span>
       {IconRight ? <IconRight className="size-4 shrink-0" aria-hidden /> : null}

@@ -4,11 +4,13 @@ const crypto = require('crypto');
 
 const STORAGE_DIR = path.resolve(__dirname, '../uploads/folder-files');
 const META_STORE_PATH = path.join(STORAGE_DIR, '_doctype-metadata.json');
+const SYLLABUS_TEMPLATE_PATH = path.join(STORAGE_DIR, '_syllabus-template.json');
 const MAX_BYTES = 20 * 1024 * 1024; // 20 MB
 
 const ALLOWED_EXTS = {
   template: new Set(['.doc', '.docx']),
   requirement: new Set(['.pdf', '.doc', '.docx']),
+  syllabus: new Set(['.pdf', '.doc', '.docx']),
 };
 
 const MIME_BY_EXT = {
@@ -128,9 +130,25 @@ function saveDocTypeMetadata(next) {
   }
 }
 
+function getSyllabusTemplate() {
+  try {
+    return JSON.parse(fs.readFileSync(SYLLABUS_TEMPLATE_PATH, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function saveSyllabusTemplate(template) {
+  ensureStorageDir();
+  fs.writeFileSync(SYLLABUS_TEMPLATE_PATH, JSON.stringify(template, null, 2), 'utf8');
+  return template;
+}
+
 module.exports = {
   saveFolderFile,
   getFolderFile,
   loadDocTypeMetadata,
   saveDocTypeMetadata,
+  getSyllabusTemplate,
+  saveSyllabusTemplate,
 };

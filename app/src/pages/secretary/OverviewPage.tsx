@@ -11,7 +11,7 @@ import {
   ShieldAlert,
   XCircle,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { DocumentList } from '../../components/documents'
@@ -47,6 +47,11 @@ export function OverviewPage() {
   const delayedDocs = allDocs.filter((d) => isDelayed(db, d))
   const returnedDocs = allDocs.filter((d) => d.status === 'returned')
   const rejectedDocs = allDocs.filter((d) => d.status === 'rejected')
+  const pendingAccounts = (db.pendingRegistrations ?? []).filter((p) => p.status === 'pending')
+
+  useEffect(() => {
+    void api.refreshAccountManagement().catch(() => {})
+  }, [])
 
   // PB-30: Aging (3+ days) and Overdue documents
   const agingDocs = allDocs
@@ -156,12 +161,31 @@ export function OverviewPage() {
         </Callout>
       )}
 
+      {/* Pending Account Verifications Alert */}
+      {pendingAccounts.length > 0 && (
+        <Callout
+          tone="warning"
+          icon={ShieldAlert}
+          defaultOpen
+          title={`${pendingAccounts.length} ${pendingAccounts.length === 1 ? 'account is' : 'accounts are'} pending verification`}
+          action={
+            <ButtonLink to="/app/users?tab=pending" size="sm" variant="secondary">
+              Review Pending Account Verifications
+            </ButtonLink>
+          }
+        >
+          <p>
+            New student or faculty account registrations are waiting for College Secretary approval in User Management. The summary cards below track document submissions.
+          </p>
+        </Callout>
+      )}
+
       {/* Key Metric StatCards (PM-FEEDBACK-2) */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <StatCard
-          label="Awaiting Verification"
+          label="Pending Document Verification"
           value={queues.toCheck.length}
-          hint="Passed completeness check"
+          hint="Submitted documents to verify"
           icon={CheckSquare}
           tone="brand"
         />
@@ -362,15 +386,15 @@ export function OverviewPage() {
               </div>
             </div>
 
-            {/* TAB 1: Awaiting Content Verification */}
+            {/* TAB 1: Pending Content Verification */}
             {activeQueueTab === 'toCheck' && (
               <div>
                 <div className="border-b border-ink-100 p-4">
                   <div className="flex items-center justify-between">
                     <div>
-                      <Tooltip content="Submissions awaiting initial review and manual document verification before routing" placement="top">
+                      <Tooltip content="Document submissions pending initial review and manual verification before routing" placement="top">
                         <h3 className="inline-block cursor-help text-sm font-bold text-ink-900 transition-colors hover:text-brand-700">
-                          Submissions Awaiting Content Verification
+                          Documents Pending Content Verification
                         </h3>
                       </Tooltip>
                       <p className="text-xs text-ink-500">

@@ -1,4 +1,4 @@
-import { Bell, ChevronDown, LogOut, Mail, Menu, PanelLeftClose, PanelLeftOpen, UserCog, X } from 'lucide-react'
+import { Bell, ChevronDown, FilePlus2, LogOut, Mail, Menu, PanelLeftClose, PanelLeftOpen, UserCog, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { navFor } from '../app/nav'
@@ -8,7 +8,6 @@ import { myNotifications, unreadCount } from '../data/selectors'
 import { api, useDb } from '../data/store'
 import { timeAgo } from '../lib/time'
 import { Logo, LogoMark } from './Logo'
-import { useToast } from './Toast'
 import { Avatar, Tooltip, cn } from './ui'
 
 export function AppShell() {
@@ -99,7 +98,14 @@ function Sidebar({
   onToggleLock?: () => void
 }) {
   const user = useUser()
+  const location = useLocation()
   const sections = navFor(user.role)
+  const isNewRequestRoute = location.pathname === '/app/requests/new'
+  const navFrom = (location.state as { from?: unknown } | null)?.from
+  const newRequestParentPath =
+    typeof navFrom === 'string' && navFrom.startsWith('/app/dashboard')
+      ? '/app/dashboard'
+      : '/app/my-documents'
 
   return (
     <nav aria-label="Main navigation" className="surface-brand-gradient relative flex h-full flex-col overflow-hidden text-white">
@@ -200,38 +206,75 @@ function Sidebar({
                 </Tooltip>
               )}
               <ul className="space-y-1">
-                {s.items.map((it) => (
-                  <li key={it.to}>
-                    <Tooltip content={it.label} placement="right" disabled={isExpanded} delayMs={50} className="w-full">
-                      <NavLink
-                        to={it.to}
-                        aria-label={it.label}
-                        end={it.to === '/app/documents'}
-                        className={({ isActive }) =>
-                          cn(
-                            'group relative flex w-full items-center rounded-xl text-sm font-semibold transition-all',
-                            isExpanded ? 'gap-3 px-3 py-2' : 'justify-center p-2.5',
-                            isActive
-                              ? 'bg-white text-brand-900 shadow-[0_4px_16px_-4px_rgba(0,0,0,0.25)] font-bold'
-                              : 'text-brand-100/90 hover:bg-white/10 hover:text-white',
-                          )
-                        }
-                      >
-                        {({ isActive }) => (
-                          <>
-                            <it.icon
-                              className={cn(
-                                'size-[18px] shrink-0',
-                                isActive ? 'text-brand-700' : 'text-brand-300 group-hover:text-white',
-                              )}
+                {s.items.map((it) => {
+                  const isNewRequestParent = isNewRequestRoute && it.to === newRequestParentPath
+                  const tooltipLabel = isNewRequestParent ? `${it.label} — Submit Request` : it.label
+
+                  return (
+                    <li key={it.to}>
+                      <Tooltip content={tooltipLabel} placement="right" disabled={isExpanded} delayMs={50} className="w-full">
+                        <NavLink
+                          to={it.to}
+                          aria-label={it.label}
+                          end={it.to === '/app/documents'}
+                          className={({ isActive }) => {
+                            const highlightAsActive = isActive || (isNewRequestParent && !isExpanded)
+                            const highlightAsParent = isNewRequestParent && isExpanded && !isActive
+                            return cn(
+                              'group relative flex w-full items-center rounded-xl text-sm font-semibold transition-all',
+                              isExpanded ? 'gap-3 px-3 py-2' : 'justify-center p-2.5',
+                              highlightAsActive
+                                ? 'bg-white text-brand-900 shadow-[0_4px_16px_-4px_rgba(0,0,0,0.25)] font-bold'
+                                : highlightAsParent
+                                  ? 'bg-white/15 text-white font-semibold'
+                                  : 'text-brand-100/90 hover:bg-white/10 hover:text-white',
+                            )
+                          }}
+                        >
+                          {({ isActive }) => {
+                            const highlightAsActive = isActive || (isNewRequestParent && !isExpanded)
+                            const highlightAsParent = isNewRequestParent && isExpanded && !isActive
+                            return (
+                              <>
+                                <it.icon
+                                  className={cn(
+                                    'size-[18px] shrink-0',
+                                    highlightAsActive
+                                      ? 'text-brand-700'
+                                      : highlightAsParent
+                                        ? 'text-white'
+                                        : 'text-brand-300 group-hover:text-white',
+                                  )}
+                                />
+                                {isExpanded && <span className="flex-1 truncate">{it.label}</span>}
+                              </>
+                            )
+                          }}
+                        </NavLink>
+                      </Tooltip>
+
+                      {isNewRequestParent && isExpanded && (
+                        <ul className="mt-1.5">
+                          <li className="relative pl-9">
+                            <span
+                              aria-hidden
+                              className="pointer-events-none absolute top-0 bottom-1/2 left-[19px] w-2.5 border-b-[1.5px] border-l-[1.5px] border-white/45"
                             />
-                            {isExpanded && <span className="flex-1 truncate">{it.label}</span>}
-                          </>
-                        )}
-                      </NavLink>
-                    </Tooltip>
-                  </li>
-                ))}
+                            <NavLink
+                              to="/app/requests/new"
+                              state={location.state}
+                              aria-label="Submit Request"
+                              className="group relative flex w-full items-center gap-2.5 rounded-xl bg-white px-3 py-2 text-[13px] font-bold text-brand-900 shadow-[0_4px_16px_-4px_rgba(0,0,0,0.25)] transition-all"
+                            >
+                              <FilePlus2 className="size-4 shrink-0 text-brand-700" aria-hidden />
+                              <span className="flex-1 truncate">Submit Request</span>
+                            </NavLink>
+                          </li>
+                        </ul>
+                      )}
+                    </li>
+                  )
+                })}
               </ul>
             </div>
           ))}
@@ -310,9 +353,9 @@ function NotificationBell() {
   const user = useUser()
   const db = useDb()
   const navigate = useNavigate()
-  const toast = useToast()
   const { open, setOpen, ref } = usePopover()
-  const items = myNotifications(db, user).slice(0, 8)
+  const allNotifications = myNotifications(db, user)
+  const items = allNotifications.slice(0, 8)
   const unread = unreadCount(db, user)
 
   const toggle = () => {
@@ -323,8 +366,6 @@ function NotificationBell() {
       window.setTimeout(() => void api.markNotificationsRead(user, ids), 1200)
     }
   }
-
-  const currentPref = user.notificationPreference ?? 'both'
 
   return (
     <div className="relative shrink-0" ref={ref}>
@@ -347,73 +388,22 @@ function NotificationBell() {
       {open && (
         <div className="absolute right-0 top-11 sm:top-12 z-30 w-[min(calc(100vw-16px),380px)] origin-top-right animate-scale-in overflow-hidden rounded-xl bg-white shadow-raised ring-1 ring-ink-100">
           <div className="border-b border-ink-100 bg-brand-50/50 p-3 sm:p-3.5">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-bold text-ink-900">Notifications &amp; Alerts</p>
-                <p className="text-xs text-ink-500">
-                  {currentPref === 'email_only'
-                    ? `External email only (${user.email})`
-                    : currentPref === 'in_system_only'
-                    ? 'In-system notifications only'
-                    : `In-system & sent to ${user.email}`}
-                </p>
-              </div>
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-sm font-bold text-ink-900">Notifications</p>
               <Link
-                to="/app/account"
+                to="/app/account#notification-preferences"
                 onClick={() => setOpen(false)}
-                className="text-xs font-semibold text-brand-700 hover:underline"
+                className="shrink-0 text-xs font-semibold text-brand-700 hover:text-brand-900"
               >
-                Settings →
+                Settings
               </Link>
             </div>
-            {/* Quick 3-mode preference switcher */}
-            <div className="mt-2.5 flex rounded-lg bg-white p-0.5 ring-1 ring-inset ring-ink-200">
-              {(
-                [
-                  { id: 'both', label: 'Both' },
-                  { id: 'in_system_only', label: 'In-System Only' },
-                  { id: 'email_only', label: 'Email Only' },
-                ] as const
-              ).map((opt) => {
-                const active = currentPref === opt.id
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={async (e) => {
-                      e.stopPropagation()
-                      if (active) return
-                      await api.updateNotificationPreference(user, opt.id)
-                      toast.success(
-                        'Delivery Preference Saved',
-                        `Notifications will now be delivered via: ${
-                          opt.id === 'both'
-                            ? 'Both In-System Bell & University Email'
-                            : opt.id === 'in_system_only'
-                            ? 'In-System Bell Only'
-                            : 'University Email Only'
-                        }.`,
-                      )
-                    }}
-                    className={cn(
-                      'flex-1 rounded-md py-1 text-[11px] font-semibold transition-all',
-                      active
-                        ? 'bg-brand-600 text-white shadow-sm'
-                        : 'text-ink-600 hover:text-ink-900 hover:bg-ink-50',
-                    )}
-                  >
-                    {opt.label}
-                  </button>
-                )
-              })}
-            </div>
+            <p className="mt-1 text-xs text-ink-500">{unread} unread | {allNotifications.length} total</p>
           </div>
           {items.length === 0 ? (
             <div className="px-4 py-8 text-center text-sm text-ink-500">
               <Mail className="mx-auto mb-2 size-6 text-brand-300" aria-hidden />
-              {currentPref === 'email_only'
-                ? 'In-system alerts are muted because your preference is set to External Email Only.'
-                : 'No notifications yet. We’ll let you know when something changes.'}
+              No notifications yet. We will let you know when something changes.
             </div>
           ) : (
             <ul className="max-h-[420px] divide-y divide-ink-100 overflow-y-auto">

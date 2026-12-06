@@ -1,5 +1,6 @@
 import { Award, BookOpen, FileText, Plus, Save, UserRound, X } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { UploadUserSignatureButton } from '../../components/DocumentSignatures'
@@ -14,7 +15,7 @@ import {
 } from '../../data/facultyProfiles'
 import { api } from '../../data/store'
 import type { User } from '../../data/types'
-import { saveUploadedFile } from '../../lib/storedFiles'
+import { uploadDirectorySyllabus } from '../../lib/storedFiles'
 import { CredentialPreview } from './CredentialPreview'
 import { FacultyDirectory } from '../info/FacultyDirectoryPage'
 
@@ -24,6 +25,7 @@ export function FacultyProfilePage() {
 }
 
 function FacultyProfileWorkspace({ user }: { user: User }) {
+  const [searchParams] = useSearchParams()
   const [directory, setDirectory] = useState(new Map<string, FacultyProfileFields>())
   const [profile, setProfile] = useState<FacultyProfile | null>(null)
   const [failure, setFailure] = useState('')
@@ -38,13 +40,16 @@ function FacultyProfileWorkspace({ user }: { user: User }) {
   }, [user, retry])
 
   const toast = useToast()
-  async function editProfile() {
-    try {
-      setProfile(await loadFacultyProfile(user) ?? newProfile(user))
-    } catch {
-      toast.error('Could not open your profile', 'Please try again.')
-    }
-  }
+  const shouldEditProfile = searchParams.get('edit') === 'profile'
+  useEffect(() => {
+    if (!shouldEditProfile) return
+    let mounted = true
+    loadFacultyProfile(user).then(
+      (loaded) => { if (mounted) setProfile(loaded ?? newProfile(user)) },
+      () => { if (mounted) toast.error('Could not open your profile', 'Please try again.') },
+    )
+    return () => { mounted = false }
+  }, [shouldEditProfile, user, toast])
 
   return (
     <div className="space-y-5">
@@ -60,7 +65,7 @@ function FacultyProfileWorkspace({ user }: { user: User }) {
           setDirectory((previous) => new Map(previous).set(user.id, saved))
           setProfile(null)
         }} />
-      ) : <FacultyDirectory profiles={directory} onEditProfile={editProfile} />}
+      ) : <FacultyDirectory profiles={directory} />}
     </div>
   )
 }
@@ -258,6 +263,7 @@ function SubjectsHandledEditor({
   errors: Record<string, string>
   onChange: (subjects: ProfileSubject[]) => void
 }) {
+  const toast = useToast()
   const addSubject = () => {
     onChange([
       ...subjects,
@@ -351,8 +357,18 @@ function SubjectsHandledEditor({
                             const file = e.target.files?.[0]
                             e.target.value = ''
                             if (!file) return
-                            const url = await saveUploadedFile(file)
-                            updateSubject(subj.id, { syllabusFile: file.name, syllabusUrl: url })
+                            try {
+                              const uploaded = await uploadDirectorySyllabus(file, {
+                                subjectCode: subj.code,
+                                subjectName: subj.title,
+                                academicYear: subj.academicYear,
+                                semester: subj.semester,
+                              })
+                              api.invalidateFacultySyllabusCaches()
+                              updateSubject(subj.id, { syllabusFile: uploaded.fileName, syllabusUrl: uploaded.fileUrl })
+                            } catch (error) {
+                              toast.error('Syllabus Upload Failed', error instanceof Error ? error.message : 'Could not upload the syllabus.')
+                            }
                           }}
                         />
                       </label>

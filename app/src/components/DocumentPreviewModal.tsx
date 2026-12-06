@@ -13,7 +13,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import cessLogo from '../assets/cess-logo.png'
 import msunLogo from '../assets/msun-logo.png'
@@ -101,6 +101,7 @@ export function DocumentPreviewModal({
   const { user } = useSession()
   const toast = useToast()
   const [isCopiedLink, setIsCopiedLink] = useState(false)
+  const iframeRef = useRef<HTMLIFrameElement>(null)
 
   const access = user ? checkDocumentAccess(user, doc) : { permitted: false, scope: 'denied' as const, scopeLabel: 'Restricted', reason: 'You must be signed in to access this document.' }
   const activeAttachment = attachments.find((a) => a.id === activeTab)
@@ -180,6 +181,25 @@ export function DocumentPreviewModal({
   }
 
   const handlePrint = () => {
+    if (blobUrl && activeAttachment) {
+      const isImage = /\.(jpg|jpeg|png|gif|webp)$/i.test(activeAttachment.name)
+      if (isImage) {
+        window.print()
+        return
+      }
+      try {
+        const win = iframeRef.current?.contentWindow
+        if (win) {
+          win.focus()
+          win.print()
+          return
+        }
+      } catch {
+        // Cross-origin or blocked iframe print: open the file directly in a new tab so it can be printed cleanly.
+      }
+      window.open(blobUrl, '_blank', 'noopener,noreferrer')
+      return
+    }
     window.print()
   }
 
@@ -364,19 +384,20 @@ export function DocumentPreviewModal({
         >
           {/* Real uploaded blob rendering (if session contains active uploaded file) */}
           {blobUrl && activeAttachment ? (
-            <div className="w-[794px] min-h-[960px] bg-white rounded-sm shadow-2xl p-6 text-slate-900 select-text">
-              <div className="mb-4 flex items-center justify-between border-b pb-3 text-xs text-ink-500">
+            <div className="document-print-sheet w-[794px] min-h-[960px] bg-white rounded-sm shadow-2xl p-6 text-slate-900 select-text">
+              <div className="mb-4 flex items-center justify-between border-b pb-3 text-xs text-ink-500 print:hidden">
                 <span className="font-semibold text-ink-900">{activeAttachment.name}</span>
                 <span>Uploaded by {activeAttachment.uploadedBy}</span>
               </div>
-              {activeAttachment.name.match(/\.(jpg|jpeg|png|webp)$/i) ? (
+              {activeAttachment.name.match(/\.(jpg|jpeg|png|gif|webp)$/i) ? (
                 <img
                   src={blobUrl}
                   alt={activeAttachment.name}
-                  className="mx-auto max-h-[850px] w-auto object-contain rounded"
+                  className="mx-auto max-h-[850px] w-auto object-contain rounded print:max-h-none print:w-full"
                 />
               ) : (
                 <iframe
+                  ref={iframeRef}
                   src={`${blobUrl}#toolbar=0`}
                   title={activeAttachment.name}
                   className="size-full min-h-[860px] w-full rounded border-0"

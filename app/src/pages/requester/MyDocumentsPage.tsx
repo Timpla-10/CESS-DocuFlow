@@ -112,7 +112,8 @@ function StaffDocumentsPage() {
     return () => {
       mounted = false
     }
-  }, [user])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by user.id/role so unrelated store updates never re-fetch
+  }, [user.id, user.role])
 
   const userAudience = user.role === 'student' ? 'student' : 'faculty'
   const allowedTypes = useMemo(() => {
@@ -479,6 +480,10 @@ function StaffDocumentsPage() {
                   {canSubmit && (
                     <ButtonLink
                       to={`/app/requests/new?type=${selectedType.id}`}
+                      state={{
+                        from: `/app/my-documents?folder=${encodeURIComponent(selectedType.id)}`,
+                        fromLabel: selectedType.name,
+                      }}
                       icon={FilePlus2}
                     >
                       {isOthersFolder ? 'Request a custom document' : `Submit ${selectedType.name.split('(')[0]?.trim() || selectedType.name}`}
@@ -518,6 +523,10 @@ function StaffDocumentsPage() {
                           {canSubmit && (
                             <ButtonLink
                               to={`/app/requests/new?type=${selectedType.id}`}
+                              state={{
+                                from: `/app/my-documents?folder=${encodeURIComponent(selectedType.id)}`,
+                                fromLabel: selectedType.name,
+                              }}
                               icon={FilePlus2}
                             >
                               {isOthersFolder ? 'Request a custom document' : `Submit your first ${selectedType.name} request`}
@@ -568,7 +577,12 @@ function StaffDocumentsPage() {
                   </Tooltip>
                 )}
                 {canSubmit && (
-                  <ButtonLink to="/app/requests/new" icon={FilePlus2} size="md">
+                  <ButtonLink
+                    to="/app/requests/new"
+                    state={{ from: '/app/my-documents', fromLabel: 'My Documents' }}
+                    icon={FilePlus2}
+                    size="md"
+                  >
                     Submit Document Request
                   </ButtonLink>
                 )}
@@ -778,7 +792,11 @@ function StaffDocumentsPage() {
                       icon={FolderOpen}
                       title="You haven't submitted any document requests yet"
                       action={
-                        <ButtonLink to="/app/requests/new" icon={FilePlus2}>
+                        <ButtonLink
+                          to="/app/requests/new"
+                          state={{ from: '/app/my-documents', fromLabel: 'My Documents' }}
+                          icon={FilePlus2}
+                        >
                           Submit Document Request
                         </ButtonLink>
                       }
@@ -800,7 +818,11 @@ function StaffDocumentsPage() {
                             Clear all filters
                           </Button>
                         ) : (
-                          <ButtonLink to="/app/requests/new" icon={FilePlus2}>
+                          <ButtonLink
+                            to="/app/requests/new"
+                            state={{ from: '/app/my-documents', fromLabel: 'My Documents' }}
+                            icon={FilePlus2}
+                          >
                             Submit your first request
                           </ButtonLink>
                         )
@@ -969,6 +991,7 @@ function StaffDocumentsPage() {
                             {canSubmit && (
                               <Link
                                 to={`/app/requests/new?type=${t.id}`}
+                                state={{ from: '/app/my-documents', fromLabel: 'My Documents' }}
                                 className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-brand-700 shadow-2xs ring-1 ring-ink-200 hover:bg-brand-50 hover:text-brand-900 transition-colors"
                               >
                                 <FilePlus2 className="size-3 text-brand-600" /> + New Request

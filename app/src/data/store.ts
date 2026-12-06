@@ -3,8 +3,8 @@
  */
 import { useSyncExternalStore } from 'react'
 import { FriendlyError, MESSAGES, docAcademicYear, fiscalYearForDate } from '../content/language'
-import { apiFetch, postJson, requestJson, storeAuthToken } from '../lib/authApi'
-import { syncFolderArchive, syncFolderCreate, syncFolderDelete, syncFolderUpdate, syncUserAvatar, syncUserSignature } from '../lib/supabase'
+import { apiFetch, assertApiConfigured, postJson, requestJson, storeAuthToken } from '../lib/authApi'
+import { clearSupabaseQueryCache, invalidateSupabaseDocumentsCache, invalidateSupabaseSyllabiCache, syncFolderArchive, syncFolderCreate, syncFolderDelete, syncFolderUpdate, syncUserAvatar, syncUserSignature } from '../lib/supabase'
 import { respondToConsultation, submitConsultation } from './consultations'
 import { createCustomDocumentTypes, isCustomDocumentType } from './customDocumentTypes'
 import * as engine from './engine'
@@ -36,7 +36,132 @@ import type {
 } from './types'
 
 const KEY = 'docuflow.db'
+const ID_NUMBER_CACHE_KEY = 'docuflow.user-id-numbers'
+const REMOVED_USERS_KEY = 'docuflow.removed-users'
 const listeners = new Set<() => void>()
+
+type RemovedUsersCache = { ids: string[]; emails: string[] }
+
+let removedUsersMemo: RemovedUsersCache | null = null
+let idNumberCacheMemo: Record<string, string> | null = null
+let idNumberCacheDirty = false
+
+function loadRemovedUsers(): RemovedUsersCache {
+  if (removedUsersMemo) return removedUsersMemo
+  try {
+    const raw = localStorage.getItem(REMOVED_USERS_KEY)
+    if (!raw) {
+      removedUsersMemo = { ids: [], emails: [] }
+      return removedUsersMemo
+    }
+    const parsed = JSON.parse(raw) as Partial<RemovedUsersCache>
+    removedUsersMemo = {
+      ids: Array.isArray(parsed.ids) ? parsed.ids : [],
+      emails: Array.isArray(parsed.emails) ? parsed.emails : [],
+    }
+    return removedUsersMemo
+  } catch {
+    removedUsersMemo = { ids: [], emails: [] }
+    return removedUsersMemo
+  }
+}
+
+function markUserRemoved(id?: string, email?: string) {
+  try {
+    const cache = loadRemovedUsers()
+    let changed = false
+    if (id && !cache.ids.includes(id)) {
+      cache.ids.push(id)
+      changed = true
+    }
+    const cleanEmail = (email ?? '').trim().toLowerCase()
+    if (cleanEmail && !cache.emails.includes(cleanEmail)) {
+      cache.emails.push(cleanEmail)
+      changed = true
+    }
+    if (changed) {
+      localStorage.setItem(REMOVED_USERS_KEY, JSON.stringify(cache))
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function unmarkUserRemoved(id?: string, email?: string) {
+  try {
+    const cache = loadRemovedUsers()
+    const cleanEmail = (email ?? '').trim().toLowerCase()
+    const nextIds = id ? cache.ids.filter((item) => item !== id) : cache.ids
+    const nextEmails = cleanEmail ? cache.emails.filter((item) => item !== cleanEmail) : cache.emails
+    if (nextIds.length !== cache.ids.length || nextEmails.length !== cache.emails.length) {
+      removedUsersMemo = { ids: nextIds, emails: nextEmails }
+      localStorage.setItem(REMOVED_USERS_KEY, JSON.stringify(removedUsersMemo))
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function isUserRemoved(id?: string, email?: string, cache = loadRemovedUsers()): boolean {
+  const cleanEmail = (email ?? '').trim().toLowerCase()
+  return (!!id && cache.ids.includes(id)) || (!!cleanEmail && cache.emails.includes(cleanEmail))
+}
+
+function loadIdNumberCache(): Record<string, string> {
+  if (idNumberCacheMemo) return idNumberCacheMemo
+  try {
+    const raw = localStorage.getItem(ID_NUMBER_CACHE_KEY)
+    if (!raw) {
+      idNumberCacheMemo = {}
+      return idNumberCacheMemo
+    }
+    const parsed = JSON.parse(raw)
+    idNumberCacheMemo = parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {}
+    return idNumberCacheMemo
+  } catch {
+    idNumberCacheMemo = {}
+    return idNumberCacheMemo
+  }
+}
+
+function flushIdNumberCache() {
+  if (!idNumberCacheDirty || !idNumberCacheMemo) return
+  idNumberCacheDirty = false
+  try {
+    localStorage.setItem(ID_NUMBER_CACHE_KEY, JSON.stringify(idNumberCacheMemo))
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function forgetUserIdNumber(email?: string) {
+  const cleanEmail = (email ?? '').trim().toLowerCase()
+  if (!cleanEmail) return
+  const cache = loadIdNumberCache()
+  if (cleanEmail in cache) {
+    delete cache[cleanEmail]
+    idNumberCacheDirty = true
+    flushIdNumberCache()
+  }
+}
+
+function rememberUserIdNumber(email: string, idNumber?: string, deferFlush = false) {
+  const cleanEmail = email.trim().toLowerCase()
+  const cleanId = (idNumber ?? '').trim()
+  if (!cleanEmail || !cleanId) return
+  const cache = loadIdNumberCache()
+  if (cache[cleanEmail] === cleanId) return
+  cache[cleanEmail] = cleanId
+  idNumberCacheDirty = true
+  if (!deferFlush) flushIdNumberCache()
+}
+
+function getRememberedIdNumber(email: string): string | undefined {
+  const cleanEmail = email.trim().toLowerCase()
+  if (!cleanEmail) return undefined
+  const value = loadIdNumberCache()[cleanEmail]
+  return value ? value.trim() : undefined
+}
 
 function load(): Database {
   try {
@@ -121,6 +246,42 @@ export function useDb(): Database {
   return useSyncExternalStore(subscribe, getDb)
 }
 
+let cachedActiveUserId: string | null = null
+let cachedActiveUserKey = ''
+let cachedActiveUserRef: User | null = null
+
+function getStableActiveUser(userId: string | null): User | null {
+  if (!userId) {
+    cachedActiveUserId = null
+    cachedActiveUserKey = ''
+    cachedActiveUserRef = null
+    return null
+  }
+  const found = db.users.find((u) => u.id === userId && u.active) ?? null
+  if (!found) {
+    cachedActiveUserId = userId
+    cachedActiveUserKey = ''
+    cachedActiveUserRef = null
+    return null
+  }
+  const serialized = JSON.stringify(found)
+  if (cachedActiveUserId === userId && cachedActiveUserKey === serialized && cachedActiveUserRef) {
+    return cachedActiveUserRef
+  }
+  cachedActiveUserId = userId
+  cachedActiveUserKey = serialized
+  cachedActiveUserRef = found
+  return found
+}
+
+/**
+ * React hook — subscribes strictly to the active signed-in user record and preserves
+ * reference stability when unrelated store slices (documents, catalog, notifications) change.
+ */
+export function useActiveUser(userId: string | null): User | null {
+  return useSyncExternalStore(subscribe, () => getStableActiveUser(userId))
+}
+
 /** Runs an engine action on a copy of the data, then saves it. */
 async function mutate<T>(fn: (draft: Database, at: string) => T, requirePersistence = false): Promise<T> {
   const draft = structuredClone(db)
@@ -137,6 +298,113 @@ async function mutate<T>(fn: (draft: Database, at: string) => T, requirePersiste
     console.error(err)
     throw new FriendlyError(MESSAGES.saveFailed)
   }
+}
+
+/**
+ * Runs a background server-sync update and skips commit / localStorage write / subscriber
+ * notification when the synced slice is structurally identical to the current store state.
+ */
+async function mutateIfChanged(
+  pickComparable: (state: Database) => unknown,
+  fn: (draft: Database, at: string) => void,
+): Promise<boolean> {
+  const beforeJson = JSON.stringify(pickComparable(db))
+  const draft = structuredClone(db)
+  if (!Array.isArray(draft.whitelist)) draft.whitelist = []
+  if (!Array.isArray(draft.pendingRegistrations)) draft.pendingRegistrations = []
+  if (typeof draft.counter !== 'number') draft.counter = 0
+
+  fn(draft, new Date().toISOString())
+  if (JSON.stringify(pickComparable(draft)) === beforeJson) {
+    return false
+  }
+  commit(draft, false)
+  return true
+}
+
+type SyncResource =
+  | 'documentCatalog'
+  | 'directory'
+  | 'accountManagement'
+  | 'facultyDirectory'
+  | 'syllabusTemplate'
+
+const SYNC_TTL_MS: Record<SyncResource, number> = {
+  documentCatalog: 60_000,
+  directory: 60_000,
+  accountManagement: 30_000,
+  facultyDirectory: 60_000,
+  syllabusTemplate: 60_000,
+}
+
+const syncLastFetchedAt: Partial<Record<SyncResource, number>> = {}
+const syncInflight: Partial<Record<SyncResource, Promise<void>>> = {}
+const syncResourceEpoch: Record<SyncResource, number> = {
+  documentCatalog: 0,
+  directory: 0,
+  accountManagement: 0,
+  facultyDirectory: 0,
+  syllabusTemplate: 0,
+}
+let syncSessionEpoch = 0
+
+function resetActiveUserSnapshot() {
+  cachedActiveUserId = null
+  cachedActiveUserKey = ''
+  cachedActiveUserRef = null
+}
+
+function invalidateSyncCache(...resources: SyncResource[]) {
+  const isFullReset = resources.length === 0
+  const targets: SyncResource[] = isFullReset
+    ? ['documentCatalog', 'directory', 'accountManagement', 'facultyDirectory', 'syllabusTemplate']
+    : resources
+  if (isFullReset) {
+    syncSessionEpoch += 1
+    resetActiveUserSnapshot()
+    clearSupabaseQueryCache()
+  }
+  for (const key of targets) {
+    syncResourceEpoch[key] += 1
+    delete syncLastFetchedAt[key]
+    delete syncInflight[key]
+  }
+}
+
+function runDedupedSync(
+  resource: SyncResource,
+  force: boolean,
+  fetcher: (isCurrent: () => boolean) => Promise<void>,
+): Promise<void> {
+  const existing = syncInflight[resource]
+  if (existing && !force) return existing
+
+  const lastAt = syncLastFetchedAt[resource] ?? 0
+  if (!force && lastAt > 0 && Date.now() - lastAt < SYNC_TTL_MS[resource]) {
+    return Promise.resolve()
+  }
+
+  const sessionAtStart = syncSessionEpoch
+  const resourceEpochAtStart = syncResourceEpoch[resource]
+  const isCurrent = () =>
+    syncSessionEpoch === sessionAtStart && syncResourceEpoch[resource] === resourceEpochAtStart
+
+  let task: Promise<void> | undefined
+  task = (async () => {
+    try {
+      await fetcher(isCurrent)
+      if (isCurrent()) {
+        syncLastFetchedAt[resource] = Date.now()
+      }
+    } finally {
+      if (syncInflight[resource] === task) {
+        delete syncInflight[resource]
+      }
+    }
+  })()
+
+  syncInflight[resource] = task
+  return task
 }
 
 interface CatalogType {
@@ -218,35 +486,54 @@ function mapCatalogType(type: CatalogType, existing?: DocumentType): DocumentTyp
   }
 }
 
-async function syncDocumentCatalog() {
-  const { documentTypes } = await requestJson<{ documentTypes: CatalogType[] }>('/api/document-types')
-  await mutate((draft) => {
-    const incomingIds = new Set(documentTypes.map((type) => String(type.id)))
-    draft.documentTypes = draft.documentTypes.filter(
-      (item) => incomingIds.has(item.id) || isCustomDocumentType(item.id),
+async function syncDocumentCatalog(force = false) {
+  return runDedupedSync('documentCatalog', force, async (isCurrent) => {
+    const { documentTypes } = await requestJson<{ documentTypes: CatalogType[] }>('/api/document-types')
+    if (!isCurrent()) return
+    await mutateIfChanged(
+      (state) => state.documentTypes,
+      (draft) => {
+        const incomingIds = new Set(documentTypes.map((type) => String(type.id)))
+        draft.documentTypes = draft.documentTypes.filter(
+          (item) => incomingIds.has(item.id) || isCustomDocumentType(item.id),
+        )
+        for (const type of documentTypes) {
+          const id = String(type.id)
+          const index = draft.documentTypes.findIndex((item) => item.id === id)
+          const existing = draft.documentTypes[index]
+          const mapped = mapCatalogType(type, existing)
+          if (existing) draft.documentTypes[index] = mapped
+          else draft.documentTypes.push(mapped)
+        }
+      },
     )
-    for (const type of documentTypes) {
-      const id = String(type.id)
-      const index = draft.documentTypes.findIndex((item) => item.id === id)
-      const existing = draft.documentTypes[index]
-      const mapped = mapCatalogType(type, existing)
-      if (existing) draft.documentTypes[index] = mapped
-      else draft.documentTypes.push(mapped)
-    }
   })
 }
 
-async function syncDirectory() {
-  const { users } = await requestJson<{ users: User[] }>('/api/auth/directory')
-  await mutate((draft) => {
-    for (const user of users) {
-      const index = draft.users.findIndex((entry) => entry.id === user.id)
-      if (index === -1) draft.users.push(user)
-      else draft.users[index] = { ...draft.users[index], ...user }
-      if (user.role === 'faculty' && !draft.faculty.some((entry) => entry.userId === user.id || entry.name === user.name)) {
-        draft.faculty.push({ id: user.id, userId: user.id, name: user.name, department: user.department, subjects: [] })
-      }
+function applyDirectoryUsersToDraft(draft: Database, users: User[], removed: RemovedUsersCache) {
+  for (const user of users) {
+    if (isUserRemoved(user.id, user.email, removed)) continue
+    const index = draft.users.findIndex((entry) => entry.id === user.id)
+    const resolvedId = user.idNumber || (index >= 0 ? draft.users[index].idNumber : undefined) || getRememberedIdNumber(user.email)
+    if (user.idNumber) rememberUserIdNumber(user.email, user.idNumber, true)
+    if (index === -1) draft.users.push({ ...user, idNumber: resolvedId })
+    else draft.users[index] = { ...draft.users[index], ...user, idNumber: resolvedId }
+    if (user.role === 'faculty' && !draft.faculty.some((entry) => entry.userId === user.id || entry.name === user.name)) {
+      draft.faculty.push({ id: user.id, userId: user.id, name: user.name, department: user.department, subjects: [] })
     }
+  }
+  flushIdNumberCache()
+}
+
+async function syncDirectory(force = false) {
+  return runDedupedSync('directory', force, async (isCurrent) => {
+    const { users } = await requestJson<{ users: User[] }>('/api/auth/directory')
+    if (!isCurrent()) return
+    const removed = loadRemovedUsers()
+    await mutateIfChanged(
+      (state) => ({ users: state.users, faculty: state.faculty }),
+      (draft) => applyDirectoryUsersToDraft(draft, users, removed),
+    )
   })
 }
 
@@ -267,18 +554,24 @@ export const api = {
     if (!result.token || !result.user?.id || !result.user.active) throw new FriendlyError(MESSAGES.signInFailed)
     const user = result.user
     storeAuthToken(result.token, rememberMe)
+    invalidateSyncCache()
     await mutate((draft) => {
       const index = draft.users.findIndex((entry) => entry.id === user.id || entry.email === user.email)
-      if (index === -1) draft.users.push(user)
-      else draft.users[index] = { ...draft.users[index], ...user }
+      const resolvedId = user.idNumber || (index >= 0 ? draft.users[index].idNumber : undefined) || getRememberedIdNumber(user.email)
+      if (user.idNumber) rememberUserIdNumber(user.email, user.idNumber)
+      if (index === -1) draft.users.push({ ...user, idNumber: resolvedId })
+      else draft.users[index] = { ...draft.users[index], ...user, idNumber: resolvedId }
     })
-    await Promise.allSettled([syncDocumentCatalog(), syncDirectory()])
+    // Warm catalog & directory in the background instead of blocking sign-in navigation;
+    // in-flight deduplication ensures landing pages reuse these promises rather than double-fetching.
+    void Promise.allSettled([syncDocumentCatalog(true), syncDirectory(true)])
     return user
   },
 
   async signOut() {
     const request = apiFetch('/api/auth/logout', { method: 'POST' })
     storeAuthToken(null)
+    invalidateSyncCache()
     await request.catch(() => undefined)
   },
 
@@ -296,15 +589,18 @@ export const api = {
   respondToConsultation: (user: User, requestId: string, input: Parameters<typeof respondToConsultation>[3]) =>
     mutate((d, at) => respondToConsultation(d, user, requestId, input, at), true),
 
-  submitRequest: (user: User, input: Parameters<typeof engine.submitRequest>[2]) =>
-    mutate((d, at) => engine.submitRequest(d, user, input, at), isCustomDocumentType(input.typeId)),
+  submitRequest: (user: User, input: Parameters<typeof engine.submitRequest>[2]) => {
+    invalidateSupabaseDocumentsCache()
+    return mutate((d, at) => engine.submitRequest(d, user, input, at), isCustomDocumentType(input.typeId))
+  },
 
   /** REQ-REC-8: College Secretary creates a record for a document received in person. */
   encodeWalkInRequest: (
     actor: User,
     { requesterId, ...input }: Parameters<typeof engine.submitRequest>[2] & { requesterId: string },
-  ) =>
-    mutate((d, at) => {
+  ) => {
+    invalidateSupabaseDocumentsCache()
+    return mutate((d, at) => {
       if (actor.role !== 'secretary') throw new FriendlyError('Only the College Secretary can encode walk-in documents.')
       const requester = d.users.find((u) => u.id === requesterId)
       if (!requester) throw new FriendlyError('Please select a valid requester account.')
@@ -318,7 +614,8 @@ export const api = {
         },
         at,
       )
-    }, isCustomDocumentType(input.typeId)),
+    }, isCustomDocumentType(input.typeId))
+  },
 
   resubmit: async (user: User, docId: string, input: Parameters<typeof engine.resubmit>[3]) => {
     // PB-18 / PB-19: Sync live backend if connected
@@ -339,14 +636,19 @@ export const api = {
     } catch {
       // Fallback gracefully to client store
     }
+    invalidateSupabaseDocumentsCache()
     return mutate((d, at) => engine.resubmit(d, user, docId, input, at))
   },
 
-  signDocument: (user: User, documentId: string, input: Parameters<typeof engine.signDocument>[3]) =>
-    mutate((draft, at) => engine.signDocument(draft, user, documentId, input, at), true),
+  signDocument: (user: User, documentId: string, input: Parameters<typeof engine.signDocument>[3]) => {
+    invalidateSupabaseDocumentsCache()
+    return mutate((draft, at) => engine.signDocument(draft, user, documentId, input, at), true)
+  },
 
-  checkRequirements: (user: User, docId: string, input: { decision?: 'complete' | 'return' | 'reject'; missing: string[]; reasons: string }) =>
-    mutate((d, at) => engine.checkRequirements(d, user, docId, input, at)),
+  checkRequirements: (user: User, docId: string, input: { decision?: 'complete' | 'return' | 'reject'; missing: string[]; reasons: string }) => {
+    invalidateSupabaseDocumentsCache()
+    return mutate((d, at) => engine.checkRequirements(d, user, docId, input, at))
+  },
 
   recordReview: (
     user: User,
@@ -357,8 +659,10 @@ export const api = {
       signatureMethod?: 'wet' | 'electronic'
       signatureImage?: string
     },
-  ) =>
-    mutate((d, at) => engine.recordReview(d, user, docId, input, at)),
+  ) => {
+    invalidateSupabaseDocumentsCache()
+    return mutate((d, at) => engine.recordReview(d, user, docId, input, at))
+  },
 
   sendToExternal: (
     user: User,
@@ -370,7 +674,10 @@ export const api = {
       referenceNumber?: string
       remarks: string
     },
-  ) => mutate((d, at) => engine.sendToExternal(d, user, docId, input, at)),
+  ) => {
+    invalidateSupabaseDocumentsCache()
+    return mutate((d, at) => engine.sendToExternal(d, user, docId, input, at))
+  },
 
   recordExternalReturn: (
     user: User,
@@ -380,12 +687,20 @@ export const api = {
       outcome?: ExternalReturnOutcome
       remarks: string
     },
-  ) => mutate((d, at) => engine.recordExternalReturn(d, user, docId, input, at)),
+  ) => {
+    invalidateSupabaseDocumentsCache()
+    return mutate((d, at) => engine.recordExternalReturn(d, user, docId, input, at))
+  },
 
-  markReady: (user: User, docId: string) => mutate((d, at) => engine.markReady(d, user, docId, at)),
+  markReady: (user: User, docId: string) => {
+    invalidateSupabaseDocumentsCache()
+    return mutate((d, at) => engine.markReady(d, user, docId, at))
+  },
 
-  recordRelease: (user: User, docId: string, input: { receivedBy: string; signedFile?: engine.NewFile }) =>
-    mutate((d, at) => engine.recordRelease(d, user, docId, input, at)),
+  recordRelease: (user: User, docId: string, input: { receivedBy: string; signedFile?: engine.NewFile }) => {
+    invalidateSupabaseDocumentsCache()
+    return mutate((d, at) => engine.recordRelease(d, user, docId, input, at))
+  },
 
   postNotice: (
     user: User,
@@ -436,13 +751,15 @@ export const api = {
     }),
 
   /** REQ-NOT-7: Toggle hybrid notification preferences (email, in-system, or both). */
-  updateNotificationPreference: (user: User, preference: NotificationPreference) =>
-    mutate((d) => {
+  updateNotificationPreference: (user: User, preference: NotificationPreference) => {
+    invalidateSyncCache('accountManagement')
+    return mutate((d) => {
       const u = d.users.find((x) => x.id === user.id)
       if (!u) throw new FriendlyError('Account not found.')
       u.notificationPreference = preference
       return u
-    }),
+    })
+  },
 
   /** Save or remove the signed-in user's profile picture and sync to backend/Supabase. */
   updateProfilePicture: (user: User, avatarUrl: string | null) => {
@@ -456,6 +773,7 @@ export const api = {
       }
       return u
     }, true)
+    invalidateSyncCache('accountManagement', 'directory')
     void syncUserAvatar(user.id, avatarUrl)
     return updated
   },
@@ -472,43 +790,131 @@ export const api = {
       }
       return u
     }, true)
+    invalidateSyncCache('accountManagement', 'directory')
     void syncUserSignature(user.id, signatureImage)
     return updated
   },
 
   /** REQ-AUTH-3: Create or edit user account and assign role. */
-  async refreshAccountManagement() {
-    const [directory, whitelist, pending] = await Promise.all([
-      requestJson<{ users: User[] }>('/api/auth/users'),
-      requestJson<{ whitelist: (User & { created_at?: string })[] }>('/api/auth/whitelist'),
-      requestJson<{ pendingRegistrations: (User & { created_at?: string })[] }>('/api/auth/pending'),
-    ])
-    await mutate((draft) => {
-      const cachedUsers = draft.users.filter((user) => /^u-\d+$/.test(user.id) && !directory.users.some((item) => item.email === user.email))
-      draft.users = [...cachedUsers, ...directory.users.map((user) => {
-        const cached = draft.users.find((item) => item.id === user.id)
-        const whitelistEntry = draft.whitelist.find((w) => w.email.toLowerCase() === user.email.toLowerCase())
-        return {
-          ...cached,
-          ...user,
-          idNumber: user.idNumber || cached?.idNumber || whitelistEntry?.idNumber,
-        }
-      })]
-      const cachedWhitelist = draft.whitelist.filter((entry) => /^wl-\d+$/.test(entry.id) && !whitelist.whitelist.some((item) => item.email === entry.email))
-      draft.whitelist = [...cachedWhitelist, ...whitelist.whitelist.map((user): WhitelistEntry => {
-        const cached = draft.whitelist.find((item) => item.email === user.email)
-        return {
-          id: user.id, idNumber: user.idNumber || cached?.idNumber || '', name: user.name, email: user.email,
-          role: user.role as WhitelistEntry['role'], department: user.department, origin: user.origin,
-          term: cached?.term ?? '', status: user.active ? 'activated' : 'pre_registered',
-          importedAt: cached?.importedAt || user.created_at || '', importedBy: cached?.importedBy ?? '',
-        }
-      })]
-      const cachedPending = draft.pendingRegistrations.filter((entry) => /^pr-\d+$/.test(entry.id) && !directory.users.some((item) => item.email === entry.email))
-      draft.pendingRegistrations = [...cachedPending, ...pending.pendingRegistrations.map((user) => ({
-        id: user.id, idNumber: user.idNumber, name: user.name, email: user.email, requestedRole: user.role, department: user.department,
-        origin: user.origin, submittedAt: user.created_at ?? '', status: 'pending' as const,
-      }))]
+  async refreshAccountManagement(force = false) {
+    return runDedupedSync('accountManagement', force, async (isCurrent) => {
+      type ApiUser = User & { created_at?: string; account_status?: string; is_whitelisted?: boolean }
+      const [directory, whitelist, pending] = await Promise.all([
+        requestJson<{ users: ApiUser[] }>('/api/auth/users'),
+        requestJson<{ whitelist: ApiUser[] }>('/api/auth/whitelist'),
+        requestJson<{ pendingRegistrations: ApiUser[] }>('/api/auth/pending'),
+      ])
+      if (!isCurrent()) return
+      const removed = loadRemovedUsers()
+      await mutateIfChanged(
+        (state) => ({
+          users: state.users,
+          whitelist: state.whitelist,
+          pendingRegistrations: state.pendingRegistrations,
+        }),
+        (draft) => {
+          const prevPending = draft.pendingRegistrations
+          const prevUsersById = new Map(draft.users.map((u) => [u.id, u]))
+          const prevUsersByEmail = new Map(draft.users.map((u) => [u.email.toLowerCase(), u]))
+          const prevWhitelistByEmail = new Map(draft.whitelist.map((w) => [w.email.toLowerCase(), w]))
+          const prevPendingById = new Map(prevPending.map((p) => [p.id, p]))
+          const prevPendingByEmail = new Map(prevPending.map((p) => [p.email.toLowerCase(), p]))
+
+          const pendingByEmail = new Map<string, ApiUser>()
+          for (const item of pending.pendingRegistrations) {
+            if (!isUserRemoved(item.id, item.email, removed)) {
+              pendingByEmail.set(item.email.toLowerCase(), item)
+            }
+          }
+          for (const item of directory.users) {
+            if (
+              item.account_status === 'Pending_Verification' &&
+              !item.is_whitelisted &&
+              !isUserRemoved(item.id, item.email, removed) &&
+              !pendingByEmail.has(item.email.toLowerCase())
+            ) {
+              pendingByEmail.set(item.email.toLowerCase(), item)
+            }
+          }
+          const pendingList = Array.from(pendingByEmail.values())
+          const pendingIds = new Set(pendingList.map((item) => item.id))
+          const pendingEmails = new Set(pendingList.map((item) => item.email.toLowerCase()))
+          const directoryEmails = new Set(directory.users.map((item) => item.email.toLowerCase()))
+
+          const directoryUsers = directory.users.filter((user) => {
+            const emailLower = user.email.toLowerCase()
+            if (isUserRemoved(user.id, user.email, removed)) return false
+            if (pendingIds.has(user.id) || pendingEmails.has(emailLower)) return false
+            if (user.account_status === 'Pending_Verification') return false
+            return true
+          })
+
+          const cachedUsers = draft.users.filter(
+            (user) =>
+              /^u-\d+$/.test(user.id) &&
+              !isUserRemoved(user.id, user.email, removed) &&
+              !pendingEmails.has(user.email.toLowerCase()) &&
+              !directoryEmails.has(user.email.toLowerCase()),
+          )
+          draft.users = [...cachedUsers, ...directoryUsers.map((user) => {
+            const emailLower = user.email.toLowerCase()
+            const cached = prevUsersById.get(user.id) ?? prevUsersByEmail.get(emailLower)
+            const whitelistEntry = prevWhitelistByEmail.get(emailLower)
+            const pendingEntry = prevPendingByEmail.get(emailLower)
+            const resolvedId = user.idNumber || cached?.idNumber || whitelistEntry?.idNumber || pendingEntry?.idNumber || getRememberedIdNumber(user.email)
+            if (resolvedId) rememberUserIdNumber(user.email, resolvedId, true)
+            return {
+              ...cached,
+              ...user,
+              idNumber: resolvedId,
+            }
+          })]
+
+          const nextUsersByEmail = new Map(draft.users.map((u) => [u.email.toLowerCase(), u]))
+          const visibleWhitelist = whitelist.whitelist.filter((user) => !isUserRemoved(user.id, user.email, removed))
+          const visibleWhitelistEmails = new Set(visibleWhitelist.map((item) => item.email.toLowerCase()))
+          const cachedWhitelist = draft.whitelist.filter(
+            (entry) =>
+              /^wl-\d+$/.test(entry.id) &&
+              !isUserRemoved(entry.id, entry.email, removed) &&
+              !visibleWhitelistEmails.has(entry.email.toLowerCase()),
+          )
+          draft.whitelist = [...cachedWhitelist, ...visibleWhitelist.map((user): WhitelistEntry => {
+            const emailLower = user.email.toLowerCase()
+            const cached = prevWhitelistByEmail.get(emailLower)
+            const matchedUser = nextUsersByEmail.get(emailLower)
+            const resolvedId = user.idNumber || cached?.idNumber || matchedUser?.idNumber || getRememberedIdNumber(user.email) || ''
+            if (resolvedId) rememberUserIdNumber(user.email, resolvedId, true)
+            return {
+              id: user.id, idNumber: resolvedId, name: user.name, email: user.email,
+              role: user.role as WhitelistEntry['role'], department: user.department, origin: user.origin,
+              term: cached?.term ?? '', status: user.active ? 'activated' : 'pre_registered',
+              importedAt: cached?.importedAt || user.created_at || '', importedBy: cached?.importedBy ?? '',
+            }
+          })]
+
+          const cachedPending = prevPending.filter(
+            (entry) =>
+              /^pr-\d+$/.test(entry.id) &&
+              !isUserRemoved(entry.id, entry.email, removed) &&
+              !directoryEmails.has(entry.email.toLowerCase()),
+          )
+          draft.pendingRegistrations = [...cachedPending, ...pendingList.map((user) => {
+            const emailLower = user.email.toLowerCase()
+            const cached = prevPendingById.get(user.id) ?? prevPendingByEmail.get(emailLower)
+            const resolvedId = user.idNumber || cached?.idNumber || getRememberedIdNumber(user.email)
+            if (resolvedId) rememberUserIdNumber(user.email, resolvedId, true)
+            return {
+              id: user.id, idNumber: resolvedId, name: user.name, email: user.email, requestedRole: user.role, department: user.department,
+              origin: user.origin, submittedAt: user.created_at ?? '', status: 'pending' as const,
+            }
+          })]
+          flushIdNumberCache()
+        },
+      )
+      if (isCurrent()) {
+        syncLastFetchedAt.directory = Date.now()
+      }
     })
   },
 
@@ -525,14 +931,24 @@ export const api = {
   }) {
     const existing = db.users.find((user) => user.id === input.id)
     if (existing && existing.email !== input.email) throw new FriendlyError('An existing university email cannot be changed here.')
-    const result = await postJson<{ user: User }>('/api/auth/users', { ...input, active: existing?.active ?? true })
+    const cleanIdNumber = input.idNumber?.trim() || undefined
+    const result = await postJson<{ user: User }>('/api/auth/users', { ...input, idNumber: cleanIdNumber, active: existing?.active ?? true })
+    const resolvedId = cleanIdNumber || result.user.idNumber || existing?.idNumber
+    if (resolvedId) rememberUserIdNumber(input.email, resolvedId)
     await mutate((draft) => {
       const index = draft.users.findIndex((user) => user.id === result.user.id)
-      const user = { ...result.user, position: input.position, notificationPreference: input.notificationPreference }
+      const user = { ...result.user, idNumber: resolvedId, position: input.position, notificationPreference: input.notificationPreference }
       if (index < 0) draft.users.push(user)
       else draft.users[index] = user
+      if (resolvedId) {
+        const emailLower = input.email.toLowerCase()
+        draft.whitelist = draft.whitelist.map((entry) =>
+          entry.email.toLowerCase() === emailLower ? { ...entry, idNumber: resolvedId } : entry,
+        )
+      }
     })
-    return result.user
+    invalidateSyncCache('accountManagement', 'directory', 'facultyDirectory')
+    return { ...result.user, idNumber: resolvedId }
   },
 
   async setUserActive(actor: User, userId: string, active: boolean) {
@@ -540,49 +956,123 @@ export const api = {
     const user = db.users.find((item) => item.id === userId)
     if (!user) throw new FriendlyError('Account not found.')
     const saved = await postJson<{ user: User }>('/api/auth/users', { ...user, active })
-    await mutate((draft) => { draft.users = draft.users.map((item) => item.id === userId ? { ...item, ...saved.user } : item) })
+    await mutate((draft) => {
+      draft.users = draft.users.map((item) =>
+        item.id === userId ? { ...item, ...saved.user, idNumber: saved.user.idNumber || item.idNumber } : item,
+      )
+    })
+    invalidateSyncCache('accountManagement', 'directory', 'facultyDirectory')
+  },
+
+  async removeUserAccount(actor: User, userId: string) {
+    if (actor.id === userId) throw new FriendlyError('You can’t remove your own account.')
+    const user = db.users.find((item) => item.id === userId)
+    if (!user) throw new FriendlyError('Account not found.')
+
+    let deletedOnServer = false
+    try {
+      const res = await apiFetch('/api/auth/users/' + encodeURIComponent(userId), { method: 'DELETE' })
+      if (res.ok) {
+        deletedOnServer = true
+      } else if (res.status !== 404 && res.status !== 405) {
+        const payload = await res.json().catch(() => null)
+        if (typeof payload?.error === 'string' && res.status < 500) {
+          throw new FriendlyError(payload.error)
+        }
+      }
+    } catch (err) {
+      if (err instanceof FriendlyError) throw err
+    }
+
+    if (!deletedOnServer) {
+      await postJson<{ user: User }>('/api/auth/users', {
+        ...user,
+        active: false,
+        accountStatus: 'Inactive',
+        isWhitelisted: false,
+      })
+    }
+
+    markUserRemoved(user.id, user.email)
+    forgetUserIdNumber(user.email)
+
+    const emailLower = user.email.toLowerCase()
+    await mutate((draft) => {
+      draft.users = draft.users.filter((item) => item.id !== userId && item.email.toLowerCase() !== emailLower)
+      draft.whitelist = draft.whitelist.filter((item) => item.id !== userId && item.email.toLowerCase() !== emailLower)
+      draft.pendingRegistrations = draft.pendingRegistrations.filter(
+        (item) => item.id !== userId && item.email.toLowerCase() !== emailLower,
+      )
+    })
+    invalidateSyncCache('accountManagement', 'directory', 'facultyDirectory')
   },
 
   async importWhitelist(actor: User, entries: Omit<WhitelistEntry, 'id' | 'status' | 'term' | 'importedAt' | 'importedBy'>[], term: string) {
     if (!term.trim()) throw new FriendlyError('Specify the academic term for this masterlist.')
     const result = await postJson<{ entries: User[] }>('/api/auth/whitelist/import', { entries, term })
-    return mutate((draft, at) => {
+    const summary = await mutate((draft, at) => {
       let added = 0
       let updated = 0
       for (const user of result.entries) {
+        const input = entries.find((item) => item.email.toLowerCase() === user.email.toLowerCase())
+        const resolvedId = input?.idNumber?.trim() || user.idNumber || ''
+        if (resolvedId) rememberUserIdNumber(user.email, resolvedId, true)
         const index = draft.whitelist.findIndex((item) => item.email.toLowerCase() === user.email.toLowerCase())
         const entry: WhitelistEntry = {
-          id: user.id, idNumber: user.idNumber ?? '', name: user.name, email: user.email, role: user.role as WhitelistEntry['role'],
+          id: user.id, idNumber: resolvedId, name: user.name, email: user.email, role: user.role as WhitelistEntry['role'],
           department: user.department, origin: user.origin, term, status: user.active ? 'activated' : 'pre_registered',
           importedAt: at, importedBy: actor.name,
         }
         if (index === -1) { draft.whitelist.push(entry); added++ }
         else { draft.whitelist[index] = entry; updated++ }
       }
+      flushIdNumberCache()
       return { added, updated, total: result.entries.length }
     })
+    invalidateSyncCache('accountManagement', 'directory')
+    return summary
   },
 
   async deleteWhitelistEntry(_actor: User, entryId: string) {
     await requestJson('/api/auth/whitelist/' + encodeURIComponent(entryId), { method: 'DELETE' })
     await mutate((draft) => { draft.whitelist = draft.whitelist.filter((item) => item.id !== entryId) })
+    invalidateSyncCache('accountManagement')
   },
 
-  async approvePendingRegistration(_actor: User, id: string, overrides?: { role?: Role; department?: string; origin?: Origin }) {
-    const result = await postJson<{ user: User }>('/api/auth/pending/' + encodeURIComponent(id) + '/approve', overrides ?? {})
+  async approvePendingRegistration(_actor: User, id: string, overrides?: { role?: Role; department?: string; origin?: Origin; idNumber?: string }) {
+    const pendingItem = db.pendingRegistrations.find((item) => item.id === id)
+    const carriedId = overrides?.idNumber?.trim() || pendingItem?.idNumber || (pendingItem ? getRememberedIdNumber(pendingItem.email) : undefined)
+    const result = await postJson<{ user: User }>('/api/auth/pending/' + encodeURIComponent(id) + '/approve', {
+      ...(overrides ?? {}),
+      ...(carriedId ? { idNumber: carriedId } : {}),
+    })
+    const resolvedId = result.user.idNumber || carriedId
+    if (resolvedId) rememberUserIdNumber(result.user.email, resolvedId)
+    unmarkUserRemoved(result.user.id, result.user.email)
+    const mergedUser = { ...result.user, idNumber: resolvedId }
     await mutate((draft) => {
       draft.pendingRegistrations = draft.pendingRegistrations.filter((item) => item.id !== id)
-      draft.users = [...draft.users.filter((user) => user.id !== result.user.id), result.user]
+      draft.users = [...draft.users.filter((user) => user.id !== mergedUser.id), mergedUser]
     })
-    return result.user
+    invalidateSyncCache('accountManagement', 'directory', 'facultyDirectory')
+    return mergedUser
   },
 
   async rejectPendingRegistration(_actor: User, id: string, reason: string) {
+    const pendingItem = db.pendingRegistrations.find((item) => item.id === id)
     await postJson('/api/auth/pending/' + encodeURIComponent(id) + '/reject', { reason })
-    await mutate((draft) => { draft.pendingRegistrations = draft.pendingRegistrations.filter((item) => item.id !== id) })
+    if (pendingItem) markUserRemoved(pendingItem.id, pendingItem.email)
+    await mutate((draft) => {
+      draft.pendingRegistrations = draft.pendingRegistrations.filter((item) => item.id !== id)
+      if (pendingItem) {
+        const emailLower = pendingItem.email.toLowerCase()
+        draft.users = draft.users.filter((item) => item.id !== id && item.email.toLowerCase() !== emailLower)
+      }
+    })
+    invalidateSyncCache('accountManagement', 'directory')
   },
 
-  registerUser: (input: {
+  async registerUser(input: {
     name: string
     email: string
     password: string
@@ -591,21 +1081,31 @@ export const api = {
     requestedRole: Role
     department: string
     origin?: Origin
-  }) => postJson<{ status: 'pending' | 'approved' | 'verified'; verified?: boolean; message: string }>('/api/auth/register', input),
+  }) {
+    const result = await postJson<{ status: 'pending' | 'approved' | 'verified' | 'activated'; verified?: boolean; message: string }>('/api/auth/register', input)
+    unmarkUserRemoved(undefined, input.email)
+    if (input.idNumber?.trim()) {
+      rememberUserIdNumber(input.email, input.idNumber)
+    }
+    invalidateSyncCache('accountManagement', 'directory')
+    return result
+  },
 
-  updateProcessingDays: (actor: User, typeId: string, days: [number, number]) =>
-    mutate((d) => {
+  updateProcessingDays: (actor: User, typeId: string, days: [number, number]) => {
+    invalidateSyncCache('documentCatalog')
+    return mutate((d) => {
       if (actor.role !== 'secretary') throw new FriendlyError('Only the College Secretary can change document settings.')
       if (!(days[0] >= 1 && days[1] >= days[0] && days[1] <= 60))
         throw new FriendlyError('Please enter working days between 1 and 60, with the shortest time first.')
       const t = d.documentTypes.find((x) => x.id === typeId)
       if (t) t.processingDays = days
-    }),
+    })
+  },
 
   /** Sync latest document folders/types from backend API (silently falls back to cached store if offline). */
-  refreshDocumentCatalog: async () => {
+  refreshDocumentCatalog: async (force = false) => {
     try {
-      await syncDocumentCatalog()
+      await syncDocumentCatalog(force)
     } catch {
       // Offline/local mode — keep using cached browser store
     }
@@ -710,6 +1210,7 @@ export const api = {
       // Offline/local fallback: continue saving to browser store
     }
 
+    invalidateSyncCache('documentCatalog')
     return mutate((d) => {
       const finalRecord: DocumentType = syncedFromServer ?? {
         ...normalizedInput,
@@ -766,6 +1267,8 @@ export const api = {
     }, true)
     const fyList = Array.from(fiscalYears).sort().reverse()
     if (archivedCount > 0) {
+      invalidateSupabaseDocumentsCache()
+      invalidateSyncCache('documentCatalog')
       void syncFolderArchive({
         typeIds: payload.typeIds,
         folderIds: payload.folderIds,
@@ -810,12 +1313,45 @@ export const api = {
       d.documentTypes = d.documentTypes.filter((t) => !removeSet.has(t.id))
       removedCount = before - d.documentTypes.length
     }, true)
+    invalidateSyncCache('documentCatalog')
     try {
-      await syncDocumentCatalog()
+      await syncDocumentCatalog(true)
     } catch {
       // Keep local removal if follow-up refresh fails
     }
     return removedCount
+  },
+
+  /** Clear archived, released, or rejected documents from the Archive Vault. */
+  clearArchiveDocuments: (actor: User, docIds?: string[]) => {
+    let removedCount = 0
+    mutate((d) => {
+      if (actor.role !== 'secretary' && actor.role !== 'dean') {
+        throw new FriendlyError('Only the College Secretary or Dean can clear the archive.')
+      }
+      const targetIds = docIds ? new Set(docIds) : null
+      const before = d.documents.length
+      d.documents = d.documents.filter((doc) => {
+        const isArchivedItem = doc.archived || doc.status === 'rejected' || doc.status === 'released'
+        if (!isArchivedItem) return true
+        if (targetIds && !targetIds.has(doc.id)) return true
+        return false
+      })
+      removedCount = before - d.documents.length
+    }, true)
+    invalidateSupabaseDocumentsCache()
+    return removedCount
+  },
+
+  /** Remove a single archived document from the Archive Vault. */
+  removeArchivedDocument: (actor: User, docId: string) => {
+    mutate((d) => {
+      if (actor.role !== 'secretary' && actor.role !== 'dean') {
+        throw new FriendlyError('Only the College Secretary or Dean can remove archived records.')
+      }
+      d.documents = d.documents.filter((doc) => doc.id !== docId)
+    }, true)
+    invalidateSupabaseDocumentsCache()
   },
 
   /** REQ-EXT-1: Add, edit, or remove external offices. */
@@ -842,8 +1378,9 @@ export const api = {
     }),
 
   /** REQ-INFO-3: Add, edit, or remove faculty and subjects in the directory roster (Secretary only). Preserves existing faculty syllabi. */
-  saveFacultyEntry: (actor: User, entry: FacultyEntry) =>
-    mutate((d) => {
+  saveFacultyEntry: (actor: User, entry: FacultyEntry) => {
+    invalidateSyncCache('facultyDirectory')
+    return mutate((d) => {
       if (actor.role !== 'secretary')
         throw new FriendlyError('Only the College Secretary can add or edit faculty records.')
       if (!entry.name.trim() || !entry.department.trim())
@@ -875,19 +1412,23 @@ export const api = {
         d.faculty.push(cleaned)
       }
       return cleaned
-    }),
+    })
+  },
 
-  deleteFacultyEntry: (actor: User, id: string) =>
-    mutate((d) => {
+  deleteFacultyEntry: (actor: User, id: string) => {
+    invalidateSyncCache('facultyDirectory')
+    return mutate((d) => {
       if (actor.role !== 'secretary')
         throw new FriendlyError('Only the College Secretary can remove faculty records.')
       d.faculty = d.faculty.filter((f) => f.id !== id)
-    }),
+    })
+  },
 
   /** College Secretary: Upload or replace official institutional course syllabus template and sync to server. */
-  updateSyllabusTemplate: async (actor: User, template: SyllabusTemplate) => {
+  updateSyllabusTemplate: async (actor: User, template: SyllabusTemplate, file?: File) => {
     if (actor.role !== 'secretary')
       throw new FriendlyError('Only the College Secretary can upload or update the official syllabus template.')
+    assertApiConfigured()
     if (!template.fileName.trim())
       throw new FriendlyError('Please provide a valid template file name.')
     const nextTemplate: SyllabusTemplate = {
@@ -897,90 +1438,185 @@ export const api = {
       uploadedBy: template.uploadedBy || actor.name,
       fileSize: template.fileSize,
     }
-    mutate((d) => {
-      d.syllabusTemplate = nextTemplate
-    }, true)
-    try {
-      await apiFetch('/api/directory/template', {
-        method: 'PUT',
+    const form = file ? new FormData() : undefined
+    if (file) {
+      form!.append('templateFile', file)
+      form!.append('fileName', nextTemplate.fileName)
+      if (nextTemplate.fileSize) form!.append('fileSize', nextTemplate.fileSize)
+    }
+    const response = await apiFetch('/api/directory/template', {
+      method: 'PUT',
+      ...(form ? { body: form } : {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           fileName: nextTemplate.fileName,
           fileUrl: nextTemplate.fileUrl,
           fileSize: nextTemplate.fileSize,
         }),
-      })
-    } catch {
-      // Offline/local fallback: keep local template
+      }),
+    })
+    const payload = await response.json().catch(() => null)
+    if (!response.ok || !payload?.template?.fileName) {
+      throw new FriendlyError(typeof payload?.error === 'string'
+        ? payload.error
+        : 'The server did not confirm the template upload. Check that the backend is deployed and connected, then try again.')
     }
-    return nextTemplate
+    const saved = payload?.template ?? {}
+    const savedTemplate: SyllabusTemplate = {
+      ...nextTemplate,
+      ...saved,
+      fileUrl: saved.fileUrl || saved.downloadUrl || nextTemplate.fileUrl,
+      downloadUrl: saved.downloadUrl || saved.fileUrl || nextTemplate.downloadUrl,
+      previewUrl: saved.previewUrl || nextTemplate.previewUrl,
+    }
+    mutate((d) => {
+      d.syllabusTemplate = savedTemplate
+    }, true)
+    invalidateSyncCache('syllabusTemplate')
+    return savedTemplate
   },
 
   /** Fetch the latest official syllabus template from the backend so all faculty see updates. */
-  refreshSyllabusTemplate: async () => {
+  refreshSyllabusTemplate: async (force = false) => {
     try {
-      const res = await requestJson<{ template?: SyllabusTemplate | null }>('/api/directory/template')
-      if (res?.template?.fileName) {
-        mutate((d) => {
-          d.syllabusTemplate = {
-            fileName: res.template!.fileName,
-            fileUrl: res.template!.fileUrl,
-            updatedAt: res.template!.updatedAt || new Date().toISOString(),
-            uploadedBy: res.template!.uploadedBy,
-            fileSize: res.template!.fileSize,
-          }
-        })
-      }
+      await runDedupedSync('syllabusTemplate', force, async (isCurrent) => {
+        const res = await requestJson<{ template?: SyllabusTemplate | null }>('/api/directory/template')
+        if (!res || !('template' in res)) {
+          throw new Error('Official syllabus template response malformed.')
+        }
+        if (!isCurrent()) return
+        await mutateIfChanged(
+          (state) => state.syllabusTemplate,
+          (d) => {
+            d.syllabusTemplate = res.template?.fileName
+              ? {
+                  fileName: res.template.fileName,
+                  fileUrl: res.template.fileUrl,
+                  downloadUrl: res.template.downloadUrl,
+                  previewUrl: res.template.previewUrl,
+                  updatedAt: res.template.updatedAt || d.syllabusTemplate?.updatedAt || new Date().toISOString(),
+                  uploadedBy: res.template.uploadedBy,
+                  fileSize: res.template.fileSize,
+                }
+              : undefined
+          },
+        )
+      })
     } catch {
-      // Offline/local mode
+      // Offline/local mode — failed response is intentionally not cached
     }
   },
 
+  /** Invalidate cached faculty-directory and syllabus queries after a direct server-side syllabus upload. */
+  invalidateFacultySyllabusCaches: () => {
+    invalidateSyncCache('facultyDirectory')
+    invalidateSupabaseSyllabiCache()
+  },
+
   /** Sync faculty accounts, subjects, and syllabi from the backend DB for all roles (including students). */
-  refreshFacultyDirectory: async () => {
-    await Promise.allSettled([
-      syncDirectory(),
-      (async () => {
-        const res = await requestJson<{
+  refreshFacultyDirectory: async (force = false) => {
+    try {
+      await runDedupedSync('facultyDirectory', force, async (isCurrent) => {
+        type FacultyResponse = {
           faculty?: Array<{
             id: string
             userId?: string
             name: string
             department: string
-            subjects?: Array<{ code: string; title: string; syllabus?: { fileName?: string; fileUrl?: string } | null }>
+            subjects?: Array<{
+              code: string
+              title: string
+              syllabusAvailable?: boolean
+              syllabus?: { fileName?: string; fileUrl?: string; downloadUrl?: string; previewUrl?: string } | null
+            }>
           }>
-        }>('/api/directory/faculty')
-        if (!Array.isArray(res?.faculty)) return
-        mutate((d) => {
-          for (const entry of res.faculty!) {
-            const incomingSubjects = (entry.subjects ?? []).map((s) => ({
-              code: s.code,
-              title: s.title,
-              syllabusFile: s.syllabus?.fileName,
-            }))
-            const idx = d.faculty.findIndex(
-              (f) => f.id === entry.id || (entry.userId && f.userId === entry.userId) || f.name.toLowerCase() === entry.name.toLowerCase(),
-            )
-            if (idx >= 0) {
-              const existing = d.faculty[idx]
-              const merged = [...existing.subjects]
-              for (const sub of incomingSubjects) {
-                if (!merged.some((m) => m.code === sub.code)) merged.push(sub)
+        }
+
+        const dirFresh =
+          !force &&
+          (syncLastFetchedAt.directory ?? 0) > 0 &&
+          Date.now() - (syncLastFetchedAt.directory ?? 0) < SYNC_TTL_MS.directory
+
+        const [dirRes, facRes] = await Promise.allSettled([
+          dirFresh
+            ? Promise.resolve(null)
+            : syncInflight.directory
+              ? syncInflight.directory.then(() => null)
+              : requestJson<{ users: User[] }>('/api/auth/directory'),
+          requestJson<FacultyResponse>('/api/directory/faculty'),
+        ])
+
+        if (!isCurrent()) return
+
+        const incomingUsers =
+          dirRes.status === 'fulfilled' && dirRes.value && Array.isArray(dirRes.value.users)
+            ? dirRes.value.users
+            : null
+        const incomingFaculty =
+          facRes.status === 'fulfilled' && facRes.value && Array.isArray(facRes.value.faculty)
+            ? facRes.value.faculty
+            : null
+
+        if (incomingUsers) {
+          syncLastFetchedAt.directory = Date.now()
+        }
+
+        if (incomingUsers || incomingFaculty) {
+          const removed = loadRemovedUsers()
+          await mutateIfChanged(
+            (state) => ({ users: state.users, faculty: state.faculty }),
+            (d) => {
+              if (incomingUsers) {
+                applyDirectoryUsersToDraft(d, incomingUsers, removed)
               }
-              d.faculty[idx] = { ...existing, department: entry.department || existing.department, subjects: merged }
-            } else {
-              d.faculty.push({
-                id: entry.id,
-                userId: entry.userId,
-                name: entry.name,
-                department: entry.department,
-                subjects: incomingSubjects,
-              })
-            }
-          }
-        })
-      })(),
-    ])
+              if (incomingFaculty) {
+                for (const entry of incomingFaculty) {
+                  const incomingSubjects = (entry.subjects ?? []).map((s) => ({
+                    code: s.code,
+                    title: s.title,
+                    syllabusFile: s.syllabus?.fileName,
+                    syllabusAvailable: s.syllabusAvailable === true,
+                    syllabusUrl: s.syllabus?.fileUrl,
+                    syllabusDownloadUrl: s.syllabus?.downloadUrl || s.syllabus?.fileUrl,
+                    syllabusPreviewUrl: s.syllabus?.previewUrl,
+                  }))
+                  const idx = d.faculty.findIndex(
+                    (f) => f.id === entry.id || (entry.userId && f.userId === entry.userId) || f.name.toLowerCase() === entry.name.toLowerCase(),
+                  )
+                  if (idx >= 0) {
+                    const existing = d.faculty[idx]
+                    const merged = [...existing.subjects]
+                    for (const sub of incomingSubjects) {
+                      const subjectIndex = merged.findIndex((m) => m.code.toLowerCase() === sub.code.toLowerCase())
+                      if (subjectIndex < 0) merged.push(sub)
+                      else merged[subjectIndex] = { ...merged[subjectIndex], ...sub }
+                    }
+                    d.faculty[idx] = { ...existing, department: entry.department || existing.department, subjects: merged }
+                  } else {
+                    d.faculty.push({
+                      id: entry.id,
+                      userId: entry.userId,
+                      name: entry.name,
+                      department: entry.department,
+                      subjects: incomingSubjects,
+                    })
+                  }
+                }
+              }
+            },
+          )
+        }
+
+        // Never stamp facultyDirectory cache TTL if /api/directory/faculty failed
+        if (!incomingFaculty) {
+          throw facRes.status === 'rejected'
+            ? facRes.reason
+            : new Error('Faculty directory response missing faculty list.')
+        }
+      })
+    } catch {
+      // Offline/local mode — failed response is intentionally not cached
+    }
   },
 
   /** Faculty self-service: Sync subjects & syllabi edited in Faculty Profile into directory & syllabus catalog. */
@@ -1054,6 +1690,8 @@ export const api = {
           })
         }
       }
+      invalidateSyncCache('facultyDirectory')
+      invalidateSupabaseSyllabiCache()
     }, true),
 
   /** Faculty self-service: Upload or update syllabus for own subject. */
@@ -1068,6 +1706,9 @@ export const api = {
       const subject = fac.subjects.find((s) => s.code.trim().toLowerCase() === subjectCode.trim().toLowerCase())
       if (!subject) throw new FriendlyError(`Subject ${subjectCode} not found for this instructor.`)
       subject.syllabusFile = fileName.trim()
+      subject.syllabusAvailable = true
+      subject.syllabusUrl = fileUrl
+      subject.syllabusDownloadUrl = fileUrl
 
       if (!d.syllabi) d.syllabi = []
       const existingSyl = d.syllabi.find(
@@ -1099,6 +1740,8 @@ export const api = {
           status: 'active',
         })
       }
+      invalidateSyncCache('facultyDirectory')
+      invalidateSupabaseSyllabiCache()
     }),
 
   /** Faculty self-service: Remove syllabus from own subject. */
@@ -1113,6 +1756,10 @@ export const api = {
       const subject = fac.subjects.find((s) => s.code.trim().toLowerCase() === subjectCode.trim().toLowerCase())
       if (!subject) throw new FriendlyError(`Subject ${subjectCode} not found for this instructor.`)
       delete subject.syllabusFile
+      subject.syllabusAvailable = false
+      delete subject.syllabusUrl
+      delete subject.syllabusDownloadUrl
+      delete subject.syllabusPreviewUrl
 
       if (d.syllabi) {
         d.syllabi = d.syllabi.filter(
@@ -1123,6 +1770,8 @@ export const api = {
             ),
         )
       }
+      invalidateSyncCache('facultyDirectory')
+      invalidateSupabaseSyllabiCache()
     }),
 
   /**
@@ -1277,6 +1926,8 @@ export const api = {
           })
         }
       }
+      invalidateSyncCache('facultyDirectory')
+      invalidateSupabaseSyllabiCache()
     }),
 
   /**
@@ -1310,6 +1961,8 @@ export const api = {
           delete sub.syllabusFile
         }
       }
+      invalidateSyncCache('facultyDirectory')
+      invalidateSupabaseSyllabiCache()
     }),
 
   /**
@@ -1516,6 +2169,7 @@ export const api = {
       }
 
       d.folders.push(folder)
+      invalidateSyncCache('documentCatalog')
       void syncFolderCreate(folder)
       return folder
     }),
@@ -1562,6 +2216,7 @@ export const api = {
       if (payload.category) folder.category = payload.category
       if (payload.purpose !== undefined) folder.purpose = payload.purpose.trim()
       folder.updatedAt = new Date().toISOString()
+      invalidateSyncCache('documentCatalog')
       void syncFolderUpdate(folderId, {
         name,
         description: folder.description,
@@ -1598,6 +2253,8 @@ export const api = {
           delete doc.folderId
         }
       })
+      invalidateSyncCache('documentCatalog')
+      invalidateSupabaseDocumentsCache()
       void syncFolderDelete(folderId)
     }),
 
@@ -1631,6 +2288,7 @@ export const api = {
         delete doc.folderId
       }
       doc.updatedAt = new Date().toISOString()
+      invalidateSupabaseDocumentsCache()
     }),
 
   updateReminderDays: (actor: User, days: number) =>

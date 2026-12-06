@@ -13,6 +13,12 @@ export function resolveApiBaseUrl(
 export const API_BASE_URL = resolveApiBaseUrl()
 const apiBase = API_BASE_URL
 
+export function assertApiConfigured() {
+  if (import.meta.env.PROD && !apiBase) {
+    throw new FriendlyError('The backend API address is missing. Set VITE_API_BASE_URL in the frontend deployment and redeploy.')
+  }
+}
+
 export function getAuthToken(): string | null {
   try {
     return sessionStorage.getItem(TOKEN_KEY) ?? localStorage.getItem(TOKEN_KEY)

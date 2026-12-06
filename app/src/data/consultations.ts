@@ -16,6 +16,7 @@ export function canReceiveConsultations(user: User): boolean {
 
 export function visibleConsultations(db: Database, user: User): Consultation[] {
   if (!user.active) return []
+  if (user.role === 'secretary') return [...(db.consultations ?? [])]
   return (db.consultations ?? []).filter((request) =>
     user.role === 'student' ? request.studentId === user.id : request.assigneeId === user.id,
   )
@@ -56,6 +57,19 @@ export function submitConsultation(
   }
   const consultations = (db.consultations ??= [])
   consultations.push(request)
+  ;(db.notifications ??= []).push({
+    id: nextId(db, 'n-'),
+    kind: 'submitted',
+    recipientId: assignee.id,
+    recipientLabel: assignee.name,
+    recipientEmail: assignee.email,
+    subject: `New consultation request from ${student.name}`,
+    body: request.purpose,
+    at,
+    result: 'sent',
+    readBy: [],
+    channels: ['in_system'],
+  })
   return request
 }
 
@@ -68,7 +82,7 @@ export function respondToConsultation(
 ): Consultation {
   const assignee = db.users.find((user) => user.id === actor.id)
   const request = db.consultations?.find((item) => item.id === requestId)
-  if (!assignee || !canReceiveConsultations(assignee) || request?.assigneeId !== assignee.id) {
+  if (!assignee || !canReceiveConsultations(assignee) || !request || (request.assigneeId !== assignee.id && assignee.role !== 'secretary')) {
     throw new FriendlyError('This consultation request is unavailable to your account.')
   }
   if (request.status === 'completed') throw new FriendlyError('This consultation is already completed.')

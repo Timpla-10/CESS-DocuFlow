@@ -576,7 +576,15 @@ export function DocumentDetailPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
-          onClick={() => navigate(-1)}
+          onClick={() => {
+            if (isRequester(user.role)) {
+              navigate('/app/my-documents')
+            } else if (searchParams.get('submitted') === 'true') {
+              navigate(user.role === 'secretary' ? '/app/documents' : '/app/my-documents')
+            } else {
+              navigate(-1)
+            }
+          }}
           className="inline-flex items-center gap-1.5 text-sm font-semibold text-brand-700 hover:underline"
         >
           <ArrowLeft className="size-4" aria-hidden /> Back to Documents

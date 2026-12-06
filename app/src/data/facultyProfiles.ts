@@ -1,5 +1,5 @@
 import { FriendlyError } from '../content/language'
-import { apiFetch } from '../lib/authApi'
+import { apiFetch, getAuthToken } from '../lib/authApi'
 import { browserRequest, runBrowserTransaction } from '../lib/browserStorage'
 import { accountOrigin, canReviewAcademicUnit } from './academicScopes'
 import { getDb } from './store'
@@ -144,24 +144,83 @@ export async function loadFacultyDirectoryFields(viewer: User): Promise<Map<stri
     [ownerId, { name, title, email, specialties, biography, education, accomplishments, subjects }]))
 }
 
+const REMOTE_PROFILES_TTL_MS = 60_000
+const REMOTE_PROFILES_UNAVAILABLE_TTL_MS = 5 * 60_000
+let remoteProfilesCache: { fetchedAt: number; profiles: FacultyProfile[] } | null = null
+let remoteProfilesUnavailableUntil = 0
+let remoteProfilesInflight: Promise<FacultyProfile[]> | null = null
+let lastRemoteProfilesToken: string | null = null
+let remoteProfilesEpoch = 0
+
+function syncRemoteProfilesTokenState() {
+  const token = getAuthToken()
+  if (token !== lastRemoteProfilesToken) {
+    remoteProfilesEpoch += 1
+    remoteProfilesCache = null
+    remoteProfilesInflight = null
+    remoteProfilesUnavailableUntil = 0
+    lastRemoteProfilesToken = token
+  }
+}
+
+async function fetchRemoteFacultyProfiles(): Promise<FacultyProfile[]> {
+  syncRemoteProfilesTokenState()
+  const now = Date.now()
+  if (now < remoteProfilesUnavailableUntil) return []
+  if (remoteProfilesCache && now - remoteProfilesCache.fetchedAt < REMOTE_PROFILES_TTL_MS) {
+    return remoteProfilesCache.profiles
+  }
+  if (remoteProfilesInflight) return remoteProfilesInflight
+
+  const epoch = remoteProfilesEpoch
+  const tokenAtStart = lastRemoteProfilesToken
+  let task: Promise<FacultyProfile[]> | undefined
+  task = (async () => {
+    try {
+      const res = await apiFetch('/api/faculty-profiles')
+      if (epoch !== remoteProfilesEpoch || getAuthToken() !== tokenAtStart) {
+        return []
+      }
+      if (res.status === 404 || res.status === 405) {
+        // Endpoint not deployed on current backend — avoid spamming 404 on every directory render
+        remoteProfilesUnavailableUntil = Date.now() + REMOTE_PROFILES_UNAVAILABLE_TTL_MS
+        return []
+      }
+      if (res.ok) {
+        const payload = (await res.json()) as { profiles?: FacultyProfile[] }
+        const list = Array.isArray(payload?.profiles) ? payload.profiles : []
+        if (epoch === remoteProfilesEpoch && getAuthToken() === tokenAtStart) {
+          remoteProfilesCache = { fetchedAt: Date.now(), profiles: list }
+        }
+        return list
+      }
+    } catch {
+      // Fallback to local IndexedDB profiles when offline or endpoint not yet deployed
+    } finally {
+      if (remoteProfilesInflight === task) {
+        remoteProfilesInflight = null
+      }
+    }
+    return []
+  })()
+
+  remoteProfilesInflight = task
+  return task
+}
+
 /** Load read-only faculty profile summaries (without file blobs) for the View Profile dialog in the directory. */
 export async function loadDirectoryProfilesForView(viewer: User): Promise<Map<string, FacultyProfile>> {
   activeUser(viewer.id)
   const map = new Map<string, FacultyProfile>()
-  const localRecords = await browserRequest<StoredProfile[]>(profileStore, 'readonly', (store) => store.getAll())
+  const [localRecords, remoteProfiles] = await Promise.all([
+    browserRequest<StoredProfile[]>(profileStore, 'readonly', (store) => store.getAll()),
+    fetchRemoteFacultyProfiles(),
+  ])
   for (const record of localRecords) {
     map.set(record.ownerId, stripFiles(record))
   }
-  try {
-    const res = await apiFetch('/api/faculty-profiles')
-    if (res.ok) {
-      const payload = (await res.json()) as { profiles?: FacultyProfile[] }
-      for (const p of payload?.profiles ?? []) {
-        if (p?.ownerId) map.set(p.ownerId, p)
-      }
-    }
-  } catch {
-    // Fallback to local IndexedDB profiles when offline or endpoint not yet deployed
+  for (const p of remoteProfiles) {
+    if (p?.ownerId) map.set(p.ownerId, p)
   }
   return map
 }
@@ -225,13 +284,16 @@ export async function saveFacultyProfile(viewer: User, input: ProfileInput): Pro
         }
         store.put(updated)
         const result = stripFiles(updated)
-        void apiFetch(`/api/faculty-profiles/${encodeURIComponent(viewer.id)}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(result),
-        }).catch(() => {
-          // Optional server sync — IndexedDB remains updated locally
-        })
+        remoteProfilesCache = null
+        if (Date.now() >= remoteProfilesUnavailableUntil) {
+          void apiFetch(`/api/faculty-profiles/${encodeURIComponent(viewer.id)}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(result),
+          }).catch(() => {
+            // Optional server sync — IndexedDB remains updated locally
+          })
+        }
         setResult(result)
       } catch (error) { fail(error) }
     }

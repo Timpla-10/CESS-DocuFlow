@@ -13,11 +13,12 @@ import {
   X,
 } from 'lucide-react'
 import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { Field, Input, Select } from '../../components/form'
 import { useToast } from '../../components/Toast'
-import { Badge, Button, Card, CardHeader, EmptyState, PageHeader, Segmented, cn } from '../../components/ui'
+import { Badge, Button, Card, CardHeader, EmptyState, PageHeader, Pagination, Segmented, cn } from '../../components/ui'
 import { ROLE_LABEL } from '../../content/language'
 import { api, useDb } from '../../data/store'
 import type { NotificationPreference, Origin, PendingRegistration, Role, User, WhitelistEntry } from '../../data/types'
@@ -77,7 +78,11 @@ export function UserManagementPage() {
     return () => { mounted = false }
   }, [])
 
-  const [activeTab, setActiveTab] = useState<'users' | 'masterlist' | 'pending'>('users')
+  const [searchParams] = useSearchParams()
+  const initialTab = searchParams.get('tab')
+  const [activeTab, setActiveTab] = useState<'users' | 'masterlist' | 'pending'>(
+    initialTab === 'pending' || initialTab === 'masterlist' ? initialTab : 'users',
+  )
 
   // ---------------------------------------------------------------------------
   // TAB 1: User Directory State & Filters
@@ -86,6 +91,8 @@ export function UserManagementPage() {
   const [roleFilter, setRoleFilter] = useState<string>('all')
   const [originFilter, setOriginFilter] = useState<string>('all')
   const [statusFilter, setStatusFilter] = useState<string>('all')
+  const [userPageSize, setUserPageSize] = useState(10)
+  const [userPage, setUserPage] = useState(1)
 
   // User Create / Edit Dialog State
   const [isUserModalOpen, setIsUserModalOpen] = useState(false)
@@ -102,6 +109,8 @@ export function UserManagementPage() {
   const [uNotifPref, setUNotifPref] = useState<NotificationPreference>('both')
   const [userBusy, setUserBusy] = useState(false)
   const [userErrors, setUserErrors] = useState<Record<string, string>>({})
+  const [deleteUserTarget, setDeleteUserTarget] = useState<User | null>(null)
+  const [deleteUserBusy, setDeleteUserBusy] = useState(false)
 
   // ---------------------------------------------------------------------------
   // TAB 2: Masterlist & Whitelist Import State
@@ -134,8 +143,23 @@ export function UserManagementPage() {
   // ---------------------------------------------------------------------------
   // Derived Data
   // ---------------------------------------------------------------------------
-  const filteredUsers = useMemo(() => {
+  const pendingRegistrations = useMemo(() => {
+    return (db.pendingRegistrations ?? []).filter((p) => p.status === 'pending')
+  }, [db.pendingRegistrations])
+
+  const directoryUsers = useMemo(() => {
+    const pendingIds = new Set(pendingRegistrations.map((p) => p.id))
+    const pendingEmails = new Set(pendingRegistrations.map((p) => p.email.toLowerCase()))
     return db.users.filter((u) => {
+      const accountStatus = (u as User & { account_status?: string }).account_status
+      if (accountStatus === 'Pending_Verification') return false
+      if (pendingIds.has(u.id) || pendingEmails.has(u.email.toLowerCase())) return false
+      return true
+    })
+  }, [db.users, pendingRegistrations])
+
+  const filteredUsers = useMemo(() => {
+    return directoryUsers.filter((u) => {
       if (userSearch.trim()) {
         const q = userSearch.toLowerCase()
         const matchedWhitelist = db.whitelist.find((w) => w.email.toLowerCase() === u.email.toLowerCase())
@@ -154,7 +178,15 @@ export function UserManagementPage() {
       if (statusFilter === 'deactivated' && u.active) return false
       return true
     })
-  }, [db.users, db.whitelist, userSearch, roleFilter, originFilter, statusFilter])
+  }, [directoryUsers, db.whitelist, userSearch, roleFilter, originFilter, statusFilter])
+
+  const totalUserPages = Math.max(1, Math.ceil(filteredUsers.length / userPageSize))
+  const validUserPage = Math.min(userPage, totalUserPages)
+  const paginatedUsers = filteredUsers.slice((validUserPage - 1) * userPageSize, validUserPage * userPageSize)
+
+  useEffect(() => {
+    setUserPage(1)
+  }, [userSearch, roleFilter, originFilter, statusFilter])
 
   const filteredWhitelist = useMemo(() => {
     const list = db.whitelist ?? []
@@ -173,13 +205,9 @@ export function UserManagementPage() {
     })
   }, [db.whitelist, whitelistSearch, whitelistRoleFilter])
 
-  const pendingRegistrations = useMemo(() => {
-    return (db.pendingRegistrations ?? []).filter((p) => p.status === 'pending')
-  }, [db.pendingRegistrations])
-
   // Metric counts
-  const totalUsers = db.users.length
-  const activeUsersCount = db.users.filter((u) => u.active).length
+  const totalUsers = directoryUsers.length
+  const activeUsersCount = directoryUsers.filter((u) => u.active).length
   const whitelistCount = (db.whitelist ?? []).length
   const pendingCount = pendingRegistrations.length
 
@@ -260,6 +288,12 @@ export function UserManagementPage() {
   const handleSaveUser = async (e: FormEvent) => {
     e.preventDefault()
     const errors: Record<string, string> = {}
+    const trimmedIdNumber = uIdNumber.trim()
+    if (!trimmedIdNumber) {
+      errors.idNumber = uRole === 'student' ? 'Student ID number is required.' : 'Employee ID number is required.'
+    } else if (!/^\d{1,10}$/.test(trimmedIdNumber)) {
+      errors.idNumber = 'ID number must be numeric and up to 10 digits (e.g. 1270635).'
+    }
     if (!uName.trim()) {
       errors.name = 'Full name is required.'
     }
@@ -342,6 +376,21 @@ export function UserManagementPage() {
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Action failed.'
       toast.error('Action Failed', msg)
+    }
+  }
+
+  const handleConfirmDeleteUser = async () => {
+    if (!deleteUserTarget) return
+    setDeleteUserBusy(true)
+    try {
+      await api.removeUserAccount(currentUser, deleteUserTarget.id)
+      toast.info('Account Removed', `${deleteUserTarget.name} (${deleteUserTarget.email}) was removed from the directory.`)
+      setDeleteUserTarget(null)
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Unable to remove user account.'
+      toast.error('Remove Failed', msg)
+    } finally {
+      setDeleteUserBusy(false)
     }
   }
 
@@ -593,7 +642,7 @@ export function UserManagementPage() {
         <Card className={cn('p-5 transition-all', pendingCount > 0 ? 'border-warning-300 bg-warning-50/20' : '')}>
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">Pending Verifications</p>
+              <p className="text-xs font-semibold uppercase tracking-wider text-ink-500">Pending Account Verifications</p>
               <div className="mt-1 flex items-baseline gap-2">
                 <span className="text-2xl font-bold text-ink-900">{pendingCount}</span>
                 <span className="text-xs text-ink-500 font-medium">
@@ -634,7 +683,7 @@ export function UserManagementPage() {
             },
             {
               value: 'pending',
-              label: 'Pending Verifications',
+              label: 'Pending Account Verifications',
               icon: ShieldAlert,
               count: pendingCount,
             },
@@ -729,7 +778,7 @@ export function UserManagementPage() {
                     </td>
                   </tr>
                 ) : (
-                  filteredUsers.map((u) => {
+                  paginatedUsers.map((u) => {
                     const matchedWhitelist = db.whitelist.find((w) => w.email.toLowerCase() === u.email.toLowerCase())
                     const displayId = u.idNumber || matchedWhitelist?.idNumber || '—'
 
@@ -775,14 +824,25 @@ export function UserManagementPage() {
                               Edit / Role
                             </Button>
                             {u.id !== currentUser.id && (
-                              <Button
-                                size="sm"
-                                variant={u.active ? 'danger-soft' : 'secondary'}
-                                onClick={() => handleToggleUser(u.id, u.active)}
-                                icon={u.active ? UserX : UserCheck}
-                              >
-                                {u.active ? 'Deactivate' : 'Activate'}
-                              </Button>
+                              <>
+                                <Button
+                                  size="sm"
+                                  variant={u.active ? 'danger-soft' : 'secondary'}
+                                  onClick={() => handleToggleUser(u.id, u.active)}
+                                  icon={u.active ? UserX : UserCheck}
+                                >
+                                  {u.active ? 'Deactivate' : 'Activate'}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => setDeleteUserTarget(u)}
+                                  icon={Trash2}
+                                  className="text-danger-700 hover:bg-danger-50 hover:text-danger-800"
+                                >
+                                  Remove
+                                </Button>
+                              </>
                             )}
                           </div>
                         </td>
@@ -793,6 +853,17 @@ export function UserManagementPage() {
               </tbody>
             </table>
           </div>
+          <Pagination
+            currentPage={validUserPage}
+            totalItems={filteredUsers.length}
+            pageSize={userPageSize}
+            onPageChange={setUserPage}
+            onPageSizeChange={(size) => {
+              setUserPageSize(size)
+              setUserPage(1)
+            }}
+            itemLabel="accounts"
+          />
         </Card>
       )}
 
@@ -834,7 +905,7 @@ export function UserManagementPage() {
                 </div>
 
                 <div className="flex flex-col justify-end">
-                  <label className="mb-1 block text-xs font-semibold text-ink-700">Blank CSV Templates (7-Digit IDs)</label>
+                  <label className="mb-1 block text-xs font-semibold text-ink-700">Blank CSV Templates (Up to 10-Digit IDs)</label>
                   <div className="flex gap-2">
                     {importTargetRole === 'student' ? (
                       <>
@@ -890,7 +961,7 @@ export function UserManagementPage() {
                     {fileName ? `Selected: ${fileName}` : 'Click to select or drag & drop semester CSV file'}
                   </p>
                   <p className="mt-1 text-xs text-ink-500">
-                    Expected columns: ID Number (strictly 7 numeric digits), Full Name, Institutional Email (@msunaawan.edu.ph), Department, Unit (CESS or IDS)
+                    Expected columns: ID Number (up to 10 numeric digits), Full Name, Institutional Email (@msunaawan.edu.ph), Department, Unit (CESS or IDS)
                   </p>
                   <div className="mt-3 flex items-center justify-center gap-3 text-xs text-brand-700">
                     <span className="text-ink-400">Download templates:</span>
@@ -1103,7 +1174,7 @@ export function UserManagementPage() {
           {pendingRegistrations.length === 0 ? (
             <div className="p-8">
               <EmptyState icon={CheckCircle2} title="All Registrations Verified">
-                There are currently no pending registration requests awaiting College Secretary review.
+                There are currently no pending account registration requests for College Secretary review.
               </EmptyState>
             </div>
           ) : (
@@ -1179,11 +1250,24 @@ export function UserManagementPage() {
         }
       >
         <form onSubmit={handleSaveUser} className="space-y-5">
-          <Field label="ID Number (Student / Employee ID)">
+          <Field
+            label={uRole === 'student' ? 'Student ID Number' : 'Employee ID Number'}
+            hint="Official university ID number (up to 10 numeric digits)."
+            required
+            error={userErrors.idNumber}
+          >
             <Input
+              inputMode="numeric"
+              maxLength={10}
+              pattern="\d{1,10}"
               value={uIdNumber}
-              onChange={(e) => setUIdNumber(e.target.value)}
-              placeholder="e.g. 2023-0142 or EMP-2020-05"
+              onChange={(e) => {
+                const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 10)
+                setUIdNumber(digitsOnly)
+                if (userErrors.idNumber) setUserErrors((prev) => ({ ...prev, idNumber: '' }))
+              }}
+              placeholder="e.g. 1270635"
+              required
             />
           </Field>
 
@@ -1521,6 +1605,57 @@ export function UserManagementPage() {
 
             <p className="text-xs text-ink-600 leading-relaxed">
               Removing this record will revoke pre-authorized verification for this individual. They will no longer activate automatically when signing in.
+            </p>
+          </div>
+        )}
+      </Dialog>
+
+      {/* ========================================================================= */}
+      {/* DIALOG: CONFIRM REMOVE USER ACCOUNT                                       */}
+      {/* ========================================================================= */}
+      <Dialog
+        open={!!deleteUserTarget}
+        onClose={() => setDeleteUserTarget(null)}
+        size="md"
+        title="Remove User Account"
+        description="Remove this account from the Active User Directory and revoke system access."
+        busy={deleteUserBusy}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setDeleteUserTarget(null)} disabled={deleteUserBusy}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={handleConfirmDeleteUser}
+              loading={deleteUserBusy}
+              icon={Trash2}
+            >
+              Remove Account
+            </Button>
+          </>
+        }
+      >
+        {deleteUserTarget && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-ink-200 bg-ink-50/70 p-3.5 space-y-1 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-ink-900 text-sm">{deleteUserTarget.name}</span>
+                <Badge tone="neutral">{ROLE_LABEL[deleteUserTarget.role]}</Badge>
+              </div>
+              <div className="flex items-center gap-2 text-ink-600 font-mono">
+                <span>{deleteUserTarget.idNumber || 'No ID'}</span>
+                <span>•</span>
+                <span>{deleteUserTarget.email}</span>
+              </div>
+              <div className="text-ink-500">
+                {deleteUserTarget.department}
+                {deleteUserTarget.origin ? ` (${deleteUserTarget.origin})` : ''}
+              </div>
+            </div>
+
+            <p className="text-xs text-ink-600 leading-relaxed">
+              This will deactivate and remove the account from User Management so it can no longer access CESS DocuFlow.
             </p>
           </div>
         )}

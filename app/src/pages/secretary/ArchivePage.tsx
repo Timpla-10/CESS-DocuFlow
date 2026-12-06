@@ -22,7 +22,7 @@ import {
   ShieldCheck,
   ArrowLeft,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   DocumentPreviewModal,
@@ -48,7 +48,7 @@ import {
 } from '../../content/language'
 import { lastSubmittedAt } from '../../data/engine'
 import { typeOf, userById } from '../../data/selectors'
-import { useDb } from '../../data/store'
+import { api, useDb } from '../../data/store'
 import type { Database, DocRecord, DocumentType } from '../../data/types'
 import { formatDate, formatDateTime, plural, timeAgo } from '../../lib/time'
 
@@ -95,7 +95,12 @@ export function ArchivePage() {
   const [recordStatusFilter, setRecordStatusFilter] = useState<'all' | 'released' | 'rejected'>('all')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
+  const [showDateFilter, setShowDateFilter] = useState(false)
   const [sortOrder, setSortOrder] = useState<ArchiveSortMode>('newest')
+
+  useEffect(() => {
+    void api.refreshDocumentCatalog()
+  }, [])
 
   const setViewMode = (mode: ArchiveLayoutMode) => {
     setViewModeState(mode)
@@ -106,14 +111,22 @@ export function ArchivePage() {
     }
   }
 
+  const allArchivedDocs = useMemo(
+    () =>
+      db.documents.filter(
+        (d) => d.archived || d.status === 'rejected' || d.status === 'released',
+      ),
+    [db.documents],
+  )
+
   const archivedDocs = useMemo(
     () =>
-      db.documents.filter((d) => {
+      allArchivedDocs.filter((d) => {
         if (recordStatusFilter === 'released') return d.status === 'released' || (d.archived && d.status !== 'rejected')
         if (recordStatusFilter === 'rejected') return d.status === 'rejected'
-        return d.archived || d.status === 'rejected' || d.status === 'released'
+        return true
       }),
-    [db.documents, recordStatusFilter],
+    [allArchivedDocs, recordStatusFilter],
   )
 
   // Available Academic Years in the Archive Vault
@@ -123,17 +136,20 @@ export function ArchivePage() {
     years.add('2026-2027')
     years.add('2025-2026')
     years.add('2024-2025')
-    for (const d of archivedDocs) {
+    for (const d of allArchivedDocs) {
       years.add(docAcademicYear(d))
     }
     return Array.from(years).sort().reverse()
-  }, [archivedDocs])
+  }, [allArchivedDocs])
+
+  const hasDateFilter = !!(dateFrom || dateTo)
 
   const hasSearchOrFilter = !!(
     searchQuery.trim() ||
     originFilter ||
-    dateFrom ||
-    dateTo
+    recordStatusFilter !== 'all' ||
+    hasDateFilter ||
+    (groupMode === 'all' && selectedAcademicYear && selectedAcademicYear !== 'all')
   )
 
   // Filter and sort archived documents
@@ -245,14 +261,14 @@ export function ArchivePage() {
   )
 
   const totalVaultSizeKb = useMemo(
-    () => archivedDocs.reduce((sum, d) => sum + docTotalSizeKb(d), 0),
-    [archivedDocs],
+    () => allArchivedDocs.reduce((sum, d) => sum + docTotalSizeKb(d), 0),
+    [allArchivedDocs],
   )
 
   const signedRecordsCount = useMemo(
     () =>
-      archivedDocs.filter((d) => d.attachments.some((a) => a.isSignedCopy)).length,
-    [archivedDocs],
+      allArchivedDocs.filter((d) => d.attachments.some((a) => a.isSignedCopy)).length,
+    [allArchivedDocs],
   )
 
   const clearAllFilters = () => {
@@ -261,7 +277,11 @@ export function ArchivePage() {
     setRecordStatusFilter('all')
     setDateFrom('')
     setDateTo('')
+    setShowDateFilter(false)
     setSortOrder('newest')
+    if (groupMode === 'all') {
+      setSelectedAcademicYear('all')
+    }
   }
 
   const handleDownloadDoc = (doc: DocRecord) => {
@@ -316,7 +336,7 @@ export function ArchivePage() {
           <div className="min-w-0">
             <p className="text-xs font-semibold text-ink-500">Retained Records</p>
             <p className="text-xl font-extrabold tracking-tight text-ink-900 tabular-nums">
-              {archivedDocs.length}{' '}
+              {allArchivedDocs.length}{' '}
               <span className="text-xs font-medium text-ink-500">files</span>
             </p>
           </div>
@@ -357,7 +377,7 @@ export function ArchivePage() {
           <div className="min-w-0">
             <p className="text-xs font-semibold text-ink-500">Vault Storage Used</p>
             <p className="text-xl font-extrabold tracking-tight text-ink-900 tabular-nums">
-              {formatSize(totalVaultSizeKb)}{' '}
+              {totalVaultSizeKb > 0 ? formatSize(totalVaultSizeKb) : '0 KB'}{' '}
               <span className="text-xs font-medium text-ink-500">permanent</span>
             </p>
           </div>
@@ -400,7 +420,7 @@ export function ArchivePage() {
               <span>Archive Vault</span>
             </button>
 
-            {selectedAcademicYear && (
+            {selectedAcademicYear && (groupMode === 'folders' || selectedAcademicYear !== 'all') && (
               <>
                 <ChevronRight className="size-4 shrink-0 text-ink-400" aria-hidden />
                 <button
@@ -410,7 +430,7 @@ export function ArchivePage() {
                   }}
                   className={cn(
                     'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-bold transition-colors',
-                    !selectedFolder
+                    !selectedFolder && groupMode === 'folders'
                       ? 'bg-brand-50 text-brand-900 ring-1 ring-inset ring-brand-200'
                       : 'text-ink-700 hover:bg-ink-100 hover:text-brand-800',
                   )}
@@ -441,7 +461,7 @@ export function ArchivePage() {
                 <ChevronRight className="size-4 shrink-0 text-ink-400" aria-hidden />
                 <span className="inline-flex items-center gap-1.5 rounded-lg bg-brand-50 px-3 py-1.5 font-bold text-brand-900 ring-1 ring-inset ring-brand-200">
                   <Files className="size-4 shrink-0 text-brand-700" aria-hidden />
-                  <span>All Archived Files (Flat View)</span>
+                  <span>All Archived Files</span>
                 </span>
               </>
             )}
@@ -459,6 +479,17 @@ export function ArchivePage() {
 
           {/* Right: Organization Mode Switcher + Grid/List View Toggle */}
           <div className="flex flex-wrap items-center gap-2.5">
+            {selectedFolder && (
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={ArrowLeft}
+                onClick={() => setSelectedTypeId(null)}
+              >
+                Leave Folder
+              </Button>
+            )}
+
             {/* Folder Explorer vs Flat All Files Switcher */}
             <div
               role="group"
@@ -469,6 +500,9 @@ export function ArchivePage() {
                 type="button"
                 onClick={() => {
                   setGroupMode('folders')
+                  if (selectedAcademicYear === 'all' && !selectedTypeId) {
+                    setSelectedAcademicYear(null)
+                  }
                 }}
                 className={cn(
                   'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all',
@@ -484,6 +518,13 @@ export function ArchivePage() {
                 type="button"
                 onClick={() => {
                   setSelectedTypeId(null)
+                  setSelectedAcademicYear('all')
+                  setSearchQuery('')
+                  setOriginFilter('')
+                  setRecordStatusFilter('all')
+                  setDateFrom('')
+                  setDateTo('')
+                  setShowDateFilter(false)
                   setGroupMode('all')
                 }}
                 className={cn(
@@ -538,81 +579,11 @@ export function ArchivePage() {
           </div>
         </div>
 
-        {/* Quick Academic Year Switcher Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink-100 bg-brand-50/30 px-5 py-2.5 sm:px-6">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-bold text-ink-700">Academic Year:</span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedAcademicYear(null)
-                  setSelectedTypeId(null)
-                }}
-                className={cn(
-                  'rounded-lg px-2.5 py-1 text-xs font-semibold transition-all',
-                  !selectedAcademicYear
-                    ? 'bg-brand-600 text-white shadow-2xs'
-                    : 'bg-white text-ink-700 ring-1 ring-ink-200 hover:bg-ink-50 hover:text-ink-950',
-                )}
-              >
-                AY Cabinets
-              </button>
-              {availableAcademicYears.map((ay) => (
-                <button
-                  key={ay}
-                  type="button"
-                  onClick={() => {
-                    setSelectedAcademicYear(ay)
-                    setSelectedTypeId(null)
-                  }}
-                  className={cn(
-                    'rounded-lg px-2.5 py-1 text-xs font-semibold transition-all',
-                    selectedAcademicYear === ay
-                      ? 'bg-brand-600 text-white shadow-2xs'
-                      : 'bg-white text-ink-700 ring-1 ring-ink-200 hover:bg-ink-50 hover:text-ink-950',
-                  )}
-                >
-                  AY {ay}
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedAcademicYear('all')
-                  setSelectedTypeId(null)
-                }}
-                className={cn(
-                  'rounded-lg px-2.5 py-1 text-xs font-semibold transition-all',
-                  selectedAcademicYear === 'all'
-                    ? 'bg-brand-600 text-white shadow-2xs'
-                    : 'bg-white text-ink-700 ring-1 ring-ink-200 hover:bg-ink-50 hover:text-ink-950',
-                )}
-              >
-                All Years
-              </button>
-            </div>
-          </div>
-
-          {selectedAcademicYear && (
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedAcademicYear(null)
-                setSelectedTypeId(null)
-              }}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:text-brand-900"
-            >
-              <ArrowLeft className="size-3.5" /> Back to AY Cabinets
-            </button>
-          )}
-        </div>
-
-        {/* Search & Filter Toolbar */}
-        <div className="space-y-3.5 border-b border-ink-100 bg-white px-5 py-4 sm:px-6">
-          <div className="flex flex-wrap items-end gap-3.5">
+        {/* Streamlined Search & Filter Toolbar */}
+        <div className="space-y-3 border-b border-ink-100 bg-white px-5 py-4 sm:px-6">
+          <div className="flex flex-wrap items-end gap-3">
             {/* Global Search Input */}
-            <div className="relative min-w-[240px] flex-1">
+            <div className="relative min-w-[220px] flex-1">
               <label
                 htmlFor="archive-search"
                 className="mb-1 block text-xs font-semibold text-ink-600"
@@ -629,16 +600,37 @@ export function ArchivePage() {
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search by title, control number, requester, or recipient…"
+                  placeholder="Search title, control no., requester…"
                   className="pl-10 pr-4"
                 />
               </div>
             </div>
 
-            {/* Category / Folder Quick Select */}
-            <label className="block min-w-[200px]">
+            {/* Academic Year Filter (shown in Flat View to avoid duplicating AY Cabinets / Switch Academic Year) */}
+            {groupMode === 'all' && (
+              <label className="block min-w-[155px]">
+                <span className="mb-1 block text-xs font-semibold text-ink-600">
+                  Academic Year
+                </span>
+                <Select
+                  value={selectedAcademicYear ?? 'all'}
+                  onChange={(e) => setSelectedAcademicYear(e.target.value)}
+                  className="h-10"
+                >
+                  <option value="all">All Academic Years</option>
+                  {availableAcademicYears.map((ay) => (
+                    <option key={ay} value={ay}>
+                      AY {ay}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+            )}
+
+            {/* Category / Folder Filter */}
+            <label className="block min-w-[180px]">
               <span className="mb-1 block text-xs font-semibold text-ink-600">
-                Category Folder
+                Category
               </span>
               <Select
                 value={selectedTypeId ?? ''}
@@ -648,7 +640,7 @@ export function ArchivePage() {
                 }}
                 className="h-10"
               >
-                <option value="">All category folders ({db.documentTypes.length})</option>
+                <option value="">All Categories ({db.documentTypes.length})</option>
                 {categoryFolders.map((f) => (
                   <option key={f.docType.id} value={f.docType.id}>
                     {f.docType.name} ({f.count})
@@ -658,9 +650,9 @@ export function ArchivePage() {
             </label>
 
             {/* Origin / Unit Filter */}
-            <label className="block min-w-[130px]">
+            <label className="block min-w-[120px]">
               <span className="mb-1 block text-xs font-semibold text-ink-600">
-                Origin / Unit
+                Unit
               </span>
               <Select
                 value={originFilter}
@@ -675,10 +667,10 @@ export function ArchivePage() {
               </Select>
             </label>
 
-            {/* Record Outcome Filter (PM-FEEDBACK-2) */}
-            <label className="block min-w-[150px]">
+            {/* Record Outcome Filter */}
+            <label className="block min-w-[145px]">
               <span className="mb-1 block text-xs font-semibold text-ink-600">
-                Record Outcome
+                Outcome
               </span>
               <Select
                 value={recordStatusFilter}
@@ -687,76 +679,108 @@ export function ArchivePage() {
                 }
                 className="h-10"
               >
-                <option value="all">All Vault Records</option>
-                <option value="released">Released & Audited</option>
+                <option value="all">All Records</option>
+                <option value="released">Released &amp; Audited</option>
                 <option value="rejected">Disapproved / Rejected</option>
               </Select>
             </label>
 
             {/* Sort Order */}
-            <label className="block min-w-[165px]">
+            <label className="block min-w-[155px]">
               <span className="mb-1 block text-xs font-semibold text-ink-600">
-                Sort Order
+                Sort
               </span>
               <Select
                 value={sortOrder}
                 onChange={(e) => setSortOrder(e.target.value as ArchiveSortMode)}
                 className="h-10"
               >
-                <option value="newest">Newest released first</option>
-                <option value="oldest">Oldest released first</option>
+                <option value="newest">Newest first</option>
+                <option value="oldest">Oldest first</option>
                 <option value="alpha">Alphabetical (A–Z)</option>
               </Select>
             </label>
+
+            {/* Toggleable Date Range Filter */}
+            <button
+              type="button"
+              onClick={() => setShowDateFilter((prev) => !prev)}
+              aria-expanded={showDateFilter || hasDateFilter}
+              className={cn(
+                'inline-flex h-10 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold ring-1 ring-inset transition-colors',
+                showDateFilter || hasDateFilter
+                  ? 'bg-brand-50 text-brand-800 ring-brand-200 hover:bg-brand-100'
+                  : 'bg-white text-ink-700 ring-ink-200 hover:bg-ink-50',
+              )}
+            >
+              <Calendar className="size-3.5" aria-hidden />
+              <span>Date Range</span>
+              {hasDateFilter && <span className="size-1.5 rounded-full bg-brand-600" aria-hidden />}
+            </button>
           </div>
 
-          {/* Date Range Filter Row */}
-          <div className="flex flex-wrap items-end justify-between gap-3 pt-0.5">
-            <div className="flex flex-wrap items-end gap-3">
+          {/* Expandable Date Range Inputs */}
+          {(showDateFilter || hasDateFilter) && (
+            <div className="flex flex-wrap items-end gap-3 rounded-xl bg-ink-50/70 p-3 ring-1 ring-inset ring-ink-100">
               <label className="block">
                 <span className="mb-1 block text-xs font-semibold text-ink-600">
-                  Released / Submitted from
+                  From Date
                 </span>
                 <Input
                   type="date"
                   value={dateFrom}
                   onChange={(e) => setDateFrom(e.target.value)}
-                  className="h-10 text-sm sm:w-44"
+                  className="h-9 text-sm sm:w-44"
                 />
               </label>
               <label className="block">
                 <span className="mb-1 block text-xs font-semibold text-ink-600">
-                  Released / Submitted to
+                  To Date
                 </span>
                 <Input
                   type="date"
                   value={dateTo}
                   onChange={(e) => setDateTo(e.target.value)}
-                  className="h-10 text-sm sm:w-44"
+                  className="h-9 text-sm sm:w-44"
                 />
               </label>
-
-              {(hasSearchOrFilter || selectedTypeId) && (
+              {hasDateFilter && (
                 <button
                   type="button"
                   onClick={() => {
-                    clearAllFilters()
-                    setSelectedTypeId(null)
+                    setDateFrom('')
+                    setDateTo('')
                   }}
-                  className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-brand-50 px-3.5 text-sm font-semibold text-brand-700 ring-1 ring-inset ring-brand-200 hover:bg-brand-100 transition-colors"
+                  className="inline-flex h-9 items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-ink-600 hover:bg-ink-100 hover:text-ink-900"
                 >
-                  <RotateCcw className="size-3.5" aria-hidden />
-                  Reset all filters
+                  Clear dates
                 </button>
               )}
             </div>
+          )}
 
+          {/* Compact Results Summary & Reset */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
             <p className="text-xs font-medium text-ink-500">
               Showing{' '}
               <span className="font-bold text-ink-900">{filteredDocs.length}</span> of{' '}
-              <span className="font-bold text-ink-900">{archivedDocs.length}</span>{' '}
+              <span className="font-bold text-ink-900">{allArchivedDocs.length}</span>{' '}
               permanently archived records
             </p>
+
+            {(hasSearchOrFilter || selectedTypeId) && (
+              <button
+                type="button"
+                onClick={() => {
+                  clearAllFilters()
+                  setSelectedTypeId(null)
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-brand-50 px-3 py-1.5 text-xs font-semibold text-brand-700 ring-1 ring-inset ring-brand-200 hover:bg-brand-100 transition-colors"
+              >
+                <RotateCcw className="size-3.5" aria-hidden />
+                Reset filters
+              </button>
+            )}
           </div>
         </div>
 
@@ -819,13 +843,6 @@ export function ArchivePage() {
                 </div>
               </div>
 
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setSelectedTypeId(null)}
-              >
-                Back to All Folders
-              </Button>
             </div>
 
             {/* Files inside the selected folder */}
@@ -953,7 +970,7 @@ export function ArchivePage() {
 
                   <div className="mt-5 flex items-center justify-between border-t border-ink-200/60 pt-3 text-xs">
                     <span className="font-mono font-semibold text-ink-600">
-                      {formatSize(totalVaultSizeKb)}
+                      {totalVaultSizeKb > 0 ? formatSize(totalVaultSizeKb) : '0 KB'}
                     </span>
                     <span className="inline-flex items-center gap-1 font-bold text-brand-700 group-hover:translate-x-0.5 transition-transform">
                       <span>View All Years</span>

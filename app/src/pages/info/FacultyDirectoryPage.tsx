@@ -7,7 +7,7 @@ import { Input } from '../../components/form'
 import { SyllabusPreviewModal } from '../../components/SyllabusPreviewModal'
 import { useToast } from '../../components/Toast'
 import { Avatar, Badge, Button, Card, EmptyState, PageHeader, Segmented } from '../../components/ui'
-import { downloadStoredFile, saveUploadedFile, uploadDocumentTypeFile } from '../../lib/storedFiles'
+import { downloadStoredFile, uploadDirectorySyllabus } from '../../lib/storedFiles'
 import { api, useDb } from '../../data/store'
 import type { FacultyEntry, Subject } from '../../data/types'
 import { directorySyllabus, facultyDirectoryEntries, teachingAssignment } from '../../data/facultyDirectory'
@@ -27,9 +27,8 @@ export function FacultyDirectoryPage() {
     : <FacultyDirectory />
 }
 
-export function FacultyDirectory({ profiles, onEditProfile }: {
+export function FacultyDirectory({ profiles }: {
   profiles?: Map<string, FacultyProfileFields>
-  onEditProfile?: () => void
 }) {
   const user = useUser()
   const db = useDb()
@@ -71,7 +70,8 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
     return () => {
       mounted = false
     }
-  }, [user, profiles])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by user.id so unrelated store updates never re-trigger fetches
+  }, [user.id, profiles])
 
   // Determine scoped faculty list by role using merged directory entries (users + subjects + syllabi)
   const allDirectoryFaculty = facultyDirectoryEntries(db)
@@ -130,14 +130,12 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
     if (!file) return
     setIsUploadingTemplate(true)
     try {
-      const uploaded = await uploadDocumentTypeFile(file, 'template')
       await api.updateSyllabusTemplate(user, {
-        fileName: uploaded.fileName,
-        fileUrl: uploaded.fileUrl,
+        fileName: file.name,
         updatedAt: new Date().toISOString(),
         uploadedBy: `${user.name} (${user.position || 'College Secretary'})`,
         fileSize: `${Math.max(1, Math.round(file.size / 1024))} KB`,
-      })
+      }, file)
       toast.success(
         'Template Updated',
         `Successfully uploaded ${file.name} as the official syllabus template for all faculty members.`,
@@ -156,7 +154,18 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
     const file = e.target.files?.[0]
     if (!file) return
     try {
-      await api.uploadFacultySyllabus(user, facultyId, subjectCode, file.name, await saveUploadedFile(file), Math.round(file.size / 1024))
+      const member = allDirectoryFaculty.find((entry) => entry.id === facultyId || entry.userId === facultyId)
+      const subject = member?.subjects.find((entry) => entry.code.toLowerCase() === subjectCode.toLowerCase())
+      await uploadDirectorySyllabus(file, {
+        subjectCode,
+        subjectName: subject?.title,
+        academicYear: subject?.academicYear,
+        semester: subject?.semester,
+      })
+      // POST /api/directory/syllabi already persists the file and syllabus record.
+      // Invalidate faculty directory and syllabus caches, then force-refresh from server.
+      api.invalidateFacultySyllabusCaches()
+      await api.refreshFacultyDirectory(true)
       toast.success(
         'Syllabus Uploaded',
         `Uploaded ${file.name} for ${subjectCode}. `,
@@ -190,7 +199,7 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
 
   const handleDownloadSyllabus = (fac: FacultyEntry, sub: Subject) => {
     const record = directorySyllabus(db, fac, sub)
-    downloadStoredFile(record?.fileUrl, record?.fileName).catch(() =>
+    downloadStoredFile(sub.syllabusDownloadUrl || record?.fileUrl, sub.syllabusFile || record?.fileName).catch(() =>
       toast.error('Download unavailable', 'The original syllabus file is unavailable.'),
     )
   }
@@ -338,7 +347,7 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
               options={[
                 { value: 'all', label: 'All Units' },
                 { value: 'CESS', label: 'CESS Collegiate' },
-                { value: 'IDS', label: 'IDS Department' },
+                { value: 'IDS', label: 'Faculty Directory' },
               ]}
             />
           )}
@@ -387,13 +396,9 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
                       <p className="mt-0.5 text-xs text-ink-600">{[profile?.title ?? account?.position, fac.department].filter(Boolean).join(' · ')}</p>
                     </div>
                   </div>
-                  {isMyProfile ? (
-                    <Button size="sm" variant="secondary" onClick={onEditProfile}>Edit profile</Button>
-                  ) : (
-                    <Button size="sm" variant="secondary" icon={Eye} onClick={() => setViewingFaculty(fac)}>
-                      View profile
-                    </Button>
-                  )}
+                  <Button size="sm" variant="secondary" icon={Eye} onClick={() => setViewingFaculty(fac)}>
+                    View profile
+                  </Button>
                 </div>
 
                 <div className="space-y-2 border-b border-ink-100 p-5 text-sm text-ink-700 empty:hidden">
@@ -447,7 +452,7 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
 
                           <div className="flex shrink-0 items-center gap-2">
                             {/* Faculty, staff, and students can read syllabi in the directory. Only the owner can change a file. */}
-                            {sub.syllabusFile ? (
+                            {sub.syllabusAvailable === true && sub.syllabusFile ? (
                                 <div className="flex items-center gap-1.5">
                                   <button
                                     type="button"
@@ -530,7 +535,8 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
           onClose={() => setPreviewSyllabus(null)}
           faculty={previewSyllabus.faculty}
           subject={previewSyllabus.subject}
-          fileUrl={directorySyllabus(db, previewSyllabus.faculty, previewSyllabus.subject)?.fileUrl}
+          fileUrl={previewSyllabus.subject.syllabusUrl || directorySyllabus(db, previewSyllabus.faculty, previewSyllabus.subject)?.fileUrl}
+          previewUrl={previewSyllabus.subject.syllabusPreviewUrl}
         />
       )}
 

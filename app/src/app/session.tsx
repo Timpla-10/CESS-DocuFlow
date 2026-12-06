@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { api, getDb, useDb } from '../data/store'
+import { api, getDb, useActiveUser } from '../data/store'
 import type { User } from '../data/types'
 import { getAuthToken } from '../lib/authApi'
 
@@ -26,7 +26,6 @@ function readSession(): { userId: string; lastActive: number } | null {
 }
 
 export function SessionProvider({ children }: { children: ReactNode }) {
-  const db = useDb()
   const navigate = useNavigate()
   const [userId, setUserId] = useState<string | null>(() => {
     const s = readSession()
@@ -38,8 +37,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return getDb().users.some((u) => u.id === s.userId && u.active) ? s.userId : null
   })
   const lastActive = useRef(Date.now())
-
-  const user = useMemo(() => db.users.find((u) => u.id === userId && u.active) ?? null, [db, userId])
+  const user = useActiveUser(userId)
 
   const signIn = useCallback((u: User) => {
     lastActive.current = Date.now()

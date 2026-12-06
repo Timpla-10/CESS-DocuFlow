@@ -98,7 +98,7 @@ export function AllDocumentsPage() {
   )
 
   // Switch tab for Student vs Faculty folders (Requested by College Secretary)
-  const [folderAudienceTab, setFolderAudienceTab] = useState<'student' | 'faculty' | 'all'>('student')
+  const [folderAudienceTab, setFolderAudienceTab] = useState<'student' | 'faculty' | 'all'>('all')
 
   const studentTypes = unitTypes.filter((t) => t.audience === 'student')
   const facultyTypes = unitTypes.filter((t) => t.audience === 'faculty')
@@ -1091,6 +1091,22 @@ export function AllDocumentsPage() {
                     type="button"
                     onClick={() => {
                       setFolderSubTab('categories')
+                      setFolderAudienceTab('all')
+                    }}
+                    className={cn(
+                      'flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-bold transition-all',
+                      folderSubTab === 'categories' && folderAudienceTab === 'all'
+                        ? 'bg-white text-brand-950 shadow-2xs ring-1 ring-ink-200/50'
+                        : 'text-ink-600 hover:text-ink-950',
+                    )}
+                  >
+                    <Folder className="size-3.5" />
+                    <span>All Folders ({unitTypes.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFolderSubTab('categories')
                       setFolderAudienceTab('student')
                     }}
                     className={cn(
@@ -1118,22 +1134,6 @@ export function AllDocumentsPage() {
                   >
                     <Users className="size-3.5" />
                     <span>Faculty Documents ({facultyTypes.length})</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFolderSubTab('categories')
-                      setFolderAudienceTab('all')
-                    }}
-                    className={cn(
-                      'flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-bold transition-all',
-                      folderSubTab === 'categories' && folderAudienceTab === 'all'
-                        ? 'bg-white text-brand-950 shadow-2xs ring-1 ring-ink-200/50'
-                        : 'text-ink-600 hover:text-ink-950',
-                    )}
-                  >
-                    <Folder className="size-3.5" />
-                    <span>All Folders ({unitTypes.length})</span>
                   </button>
                   {customFolders.length > 0 && (
                     <button
