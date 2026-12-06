@@ -92,7 +92,9 @@ const DocumentController = {
    */
   async updateDocumentType(req, res, next) {
     try {
-      const updated = await DocumentTypeModel.updateDocumentType(req.params.id, req.body);
+      const updated = await DocumentTypeModel.updateDocumentType(req.params.id, req.body, {
+        uploadedFile: req.uploadedFile || req.file || null,
+      });
       if (!updated) {
         return res.status(404).json({ error: 'Document type not found.' });
       }

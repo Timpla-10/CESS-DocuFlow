@@ -30,6 +30,28 @@ const TYPE_PURPOSES = {};
 const TYPE_UPDATED_AT = {};
 const TYPE_CREATED_BY = {};
 
+const LOCAL_BROWSER_FILE_URL_RE = /^docuflow-file:/i;
+const UPLOADED_DOC_TYPE_FILE_URL_RE = /^\/api\/document-types\/files\/([0-9a-f-]{36})\/(?:download|preview)$/i;
+
+function isLocalBrowserFileUrl(url) {
+  return typeof url === 'string' && LOCAL_BROWSER_FILE_URL_RE.test(url.trim());
+}
+
+function extractUploadedDocTypeFileId(url) {
+  if (typeof url !== 'string') return null;
+  const match = url.trim().match(UPLOADED_DOC_TYPE_FILE_URL_RE);
+  return match ? match[1] : null;
+}
+
+function sanitizeStarterTemplateName(typeName = 'Document') {
+  const slug = String(typeName || 'Document')
+    .trim()
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 60);
+  return `${slug || 'Official_Form'}_Template.docx`;
+}
+
 function parseRequirementsInput(rawReqs) {
   if (!rawReqs) return [];
   let list = rawReqs;
@@ -56,6 +78,8 @@ function parseRequirementsInput(rawReqs) {
         });
       }
     } else if (item && (item.form_name || item.label || item.name)) {
+      const reqTemplateUrl = item.template_url || item.templateUrl || null;
+      assertNotLocalBrowserFileUrl(reqTemplateUrl, 'requirements[].template_url');
       normalized.push({
         form_name: String(item.form_name || item.label || item.name).trim(),
         is_required:
@@ -63,7 +87,7 @@ function parseRequirementsInput(rawReqs) {
             ? Boolean(item.is_required)
             : Boolean(item.required ?? true),
         source_office: String(item.source_office || item.source || 'Not specified').trim(),
-        template_url: item.template_url || item.templateUrl || null,
+        template_url: reqTemplateUrl,
       });
     }
   }
@@ -155,10 +179,21 @@ const SLUG_MAP = {
   'clearance': 6,
 };
 
-function createHttpError(message, status = 400) {
+function createHttpError(message, status = 400, code = null) {
   const err = new Error(message);
   err.status = status;
+  if (code) err.code = code;
   return err;
+}
+
+function assertNotLocalBrowserFileUrl(url, fieldLabel = 'template_url') {
+  if (isLocalBrowserFileUrl(url)) {
+    throw createHttpError(
+      `Browser-local '${fieldLabel}' values (docuflow-file:) cannot be saved because other users cannot download them. Upload the actual template file to the server instead.`,
+      400,
+      'LOCAL_FILE_URL_NOT_ALLOWED'
+    );
+  }
 }
 
 function isMissingColumnError(error) {
@@ -250,6 +285,10 @@ function getAudienceForType(typeName = '') {
 function normalizeRequirement(f, defaultDocTypeId = null) {
   if (!f) return null;
   const isReq = f.is_required !== undefined ? Boolean(f.is_required) : Boolean(f.required);
+  const rawTemplateUrl = f.template_url || f.templateUrl || null;
+  const safeTemplateUrl = isLocalBrowserFileUrl(rawTemplateUrl)
+    ? (defaultDocTypeId ? `/api/document-types/${defaultDocTypeId}/template/download` : null)
+    : rawTemplateUrl;
   return {
     form_id: f.form_id || f.id || null,
     id: f.form_id || f.id || null,
@@ -260,8 +299,8 @@ function normalizeRequirement(f, defaultDocTypeId = null) {
     required: isReq,
     source_office: f.source_office || f.source || 'Not specified',
     source: f.source_office || f.source || 'Not specified',
-    template_url: f.template_url || f.templateUrl || null,
-    templateUrl: f.template_url || f.templateUrl || null,
+    template_url: safeTemplateUrl,
+    templateUrl: safeTemplateUrl,
   };
 }
 
@@ -286,29 +325,48 @@ function normalizeDocType(raw) {
   const rawRequirements = dbForms.length > 0 ? dbForms : DEFAULT_REQUIREMENTS[docTypeId] || [];
   const requirements = rawRequirements.map((f) => normalizeRequirement(f, docTypeId));
 
-  const customTemplate = TYPE_TEMPLATES[docTypeId];
-  const primaryTemplate =
-    raw.template_url ||
-    customTemplate ||
-    (requirements.find((r) => r.template_url)?.template_url) ||
+  const downloadEndpoint = `/api/document-types/${docTypeId}/template/download`;
+  const previewEndpoint = `/api/document-types/${docTypeId}/template/preview`;
+
+  const customTemplate = TYPE_TEMPLATES[docTypeId] || null;
+  const candidateTemplate = raw.template_url || customTemplate || null;
+  const hadBrokenLocalUrl = isLocalBrowserFileUrl(candidateTemplate);
+  const firstSafeReqTemplate =
+    requirements.find((r) => r.template_url && !isLocalBrowserFileUrl(r.template_url))?.template_url ||
     null;
+
+  const primaryTemplate = hadBrokenLocalUrl
+    ? downloadEndpoint
+    : (candidateTemplate || firstSafeReqTemplate || downloadEndpoint);
+
   const templateStoragePath =
     raw.template_storage_path || TYPE_TEMPLATE_STORAGE_PATHS[docTypeId] || null;
+  const uploadedDocTypeFileId = extractUploadedDocTypeFileId(primaryTemplate);
+  const hasStoredTemplate = Boolean(templateStoragePath || uploadedDocTypeFileId);
+
+  const rawTemplateName = raw.template_name || TYPE_TEMPLATE_NAMES[docTypeId] || null;
+  const safeExplicitTemplateName =
+    rawTemplateName && !isLocalBrowserFileUrl(rawTemplateName) ? rawTemplateName : null;
+  const derivedFromUrl =
+    primaryTemplate &&
+    !isLocalBrowserFileUrl(primaryTemplate) &&
+    !primaryTemplate.endsWith('/template/download') &&
+    !uploadedDocTypeFileId
+      ? String(primaryTemplate).split('/').pop().split('?')[0]
+      : null;
   const templateName =
-    raw.template_name ||
-    TYPE_TEMPLATE_NAMES[docTypeId] ||
-    (primaryTemplate ? String(primaryTemplate).split('/').pop().split('?')[0] : null);
+    safeExplicitTemplateName ||
+    derivedFromUrl ||
+    sanitizeStarterTemplateName(raw.type_name);
+
   const templateMimeType =
-    raw.template_mime_type || TYPE_TEMPLATE_MIMES[docTypeId] || null;
-  const hasStoredTemplate = Boolean(templateStoragePath);
-  const templateDownloadUrl =
-    hasStoredTemplate || primaryTemplate
-      ? `/api/document-types/${docTypeId}/template/download`
-      : null;
-  const templatePreviewUrl =
-    hasStoredTemplate || primaryTemplate
-      ? `/api/document-types/${docTypeId}/template/preview`
-      : null;
+    raw.template_mime_type ||
+    TYPE_TEMPLATE_MIMES[docTypeId] ||
+    (hasStoredTemplate
+      ? null
+      : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+  const templateDownloadUrl = downloadEndpoint;
+  const templatePreviewUrl = previewEndpoint;
 
   return {
     id: docTypeId,
@@ -610,6 +668,7 @@ const DocumentTypeModel = {
       ? Boolean(payload.is_required)
       : (payload.required !== undefined ? Boolean(payload.required) : true);
     const templateUrl = payload.template_url || payload.templateUrl || null;
+    assertNotLocalBrowserFileUrl(templateUrl, 'template_url');
 
     const { data, error } = await supabase
       .from('required_form')
@@ -649,7 +708,9 @@ const DocumentTypeModel = {
       updates.source_office = (payload.source_office || payload.source || '').trim();
     }
     if (payload.template_url !== undefined || payload.templateUrl !== undefined) {
-      updates.template_url = payload.template_url || payload.templateUrl || null;
+      const nextReqTemplateUrl = payload.template_url || payload.templateUrl || null;
+      assertNotLocalBrowserFileUrl(nextReqTemplateUrl, 'template_url');
+      updates.template_url = nextReqTemplateUrl;
     }
 
     const { data, error } = await supabase
@@ -722,6 +783,9 @@ const DocumentTypeModel = {
     let templateStoragePath = payload.template_storage_path || payload.templateStoragePath || null;
     const incomingTemplate = extractIncomingTemplateFile(payload, options.uploadedFile || null);
     if (incomingTemplate) {
+      if (isLocalBrowserFileUrl(templateUrl)) {
+        templateUrl = null;
+      }
       const storedTemplate = await FileStorageService.uploadFile({
         fileName: incomingTemplate.fileName,
         buffer: incomingTemplate.buffer,
@@ -731,8 +795,16 @@ const DocumentTypeModel = {
         kind: 'document',
       });
       templateStoragePath = storedTemplate.storagePath;
-      templateName = templateName || storedTemplate.fileName;
+      templateName =
+        templateName && !isLocalBrowserFileUrl(templateName)
+          ? templateName
+          : storedTemplate.fileName;
       templateMimeType = storedTemplate.mimeType;
+    } else {
+      assertNotLocalBrowserFileUrl(templateUrl, 'template_url');
+      if (isLocalBrowserFileUrl(templateName)) {
+        templateName = null;
+      }
     }
     const nowIso = new Date().toISOString();
 
@@ -956,10 +1028,18 @@ const DocumentTypeModel = {
         scopeId: String(numericId),
         kind: 'document',
       });
+      const providedUrl = payload.template_url || payload.templateUrl || null;
+      const providedName = payload.templateName || payload.template_name || null;
       nextTemplateStoragePath = storedTemplate.storagePath;
-      nextTemplateName = payload.templateName || payload.template_name || storedTemplate.fileName;
+      nextTemplateName =
+        providedName && !isLocalBrowserFileUrl(providedName)
+          ? providedName
+          : storedTemplate.fileName;
       nextTemplateMime = storedTemplate.mimeType;
-      nextTemplateUrl = payload.template_url || payload.templateUrl || `/api/document-types/${numericId}/template/download`;
+      nextTemplateUrl =
+        providedUrl && !isLocalBrowserFileUrl(providedUrl)
+          ? providedUrl
+          : `/api/document-types/${numericId}/template/download`;
       extendedUpdates.template_url = nextTemplateUrl;
       extendedUpdates.template_name = nextTemplateName;
       extendedUpdates.template_mime_type = nextTemplateMime;
@@ -967,10 +1047,12 @@ const DocumentTypeModel = {
     } else {
       if (payload.template_url !== undefined || payload.templateUrl !== undefined) {
         nextTemplateUrl = payload.template_url || payload.templateUrl || null;
+        assertNotLocalBrowserFileUrl(nextTemplateUrl, 'template_url');
         extendedUpdates.template_url = nextTemplateUrl;
       }
       if (payload.template_name !== undefined || payload.templateName !== undefined) {
-        nextTemplateName = payload.template_name || payload.templateName || null;
+        const candidateName = payload.template_name || payload.templateName || null;
+        nextTemplateName = isLocalBrowserFileUrl(candidateName) ? null : candidateName;
         extendedUpdates.template_name = nextTemplateName;
       }
     }
@@ -1084,6 +1166,9 @@ const DocumentTypeModel = {
 
     const incomingTemplate = extractIncomingTemplateFile(options.payload || {}, options.uploadedFile || null);
     if (incomingTemplate) {
+      if (isLocalBrowserFileUrl(resolvedUrl)) {
+        resolvedUrl = null;
+      }
       const stored = await FileStorageService.uploadFile({
         fileName: incomingTemplate.fileName,
         buffer: incomingTemplate.buffer,
@@ -1093,9 +1178,15 @@ const DocumentTypeModel = {
         kind: 'document',
       });
       templateStoragePath = stored.storagePath;
-      templateName = templateName || stored.fileName;
+      templateName =
+        templateName && !isLocalBrowserFileUrl(templateName) ? templateName : stored.fileName;
       templateMimeType = stored.mimeType;
       resolvedUrl = resolvedUrl || `/api/document-types/${numericId}/template/download`;
+    } else {
+      assertNotLocalBrowserFileUrl(resolvedUrl, 'template_url');
+      if (isLocalBrowserFileUrl(templateName)) {
+        templateName = null;
+      }
     }
 
     if (!resolvedUrl) {
@@ -1137,27 +1228,116 @@ const DocumentTypeModel = {
   },
 
   /**
-   * Retrieve real stored binary template file for download or inline preview
+   * Retrieve real stored binary template file for download or inline preview.
+   * When no custom file is uploaded yet (or a legacy row had a dead `docuflow-file:` / `/templates/` URL),
+   * generates a genuine OOXML `.docx` starter template populated with the document type's metadata & checklist
+   * so requesters can always download and inline-preview the form without hitting "Download unavailable".
    */
   async getTemplateBinary(docTypeIdOrSlug) {
     const docType = await this.findById(docTypeIdOrSlug);
     if (!docType) {
       throw createHttpError('Document type / folder not found.', 404);
     }
-    if (!docType.templateStoragePath) {
-      throw createHttpError(
-        `No uploaded binary template file is stored for '${docType.name}'.`,
-        404
-      );
+
+    // 1. Direct stored binary in template_storage_path
+    if (docType.templateStoragePath) {
+      const file = await FileStorageService.downloadFile(docType.templateStoragePath, {
+        fallbackFileName: docType.templateName || `${docType.name}_template.pdf`,
+        fallbackMimeType: docType.templateMimeType || 'application/pdf',
+      });
+      return {
+        docType,
+        ...file,
+        fileName: docType.templateName || file.fileName,
+      };
     }
-    const file = await FileStorageService.downloadFile(docType.templateStoragePath, {
-      fallbackFileName: docType.templateName || `${docType.name}_template.pdf`,
-      fallbackMimeType: docType.templateMimeType || 'application/pdf',
+
+    // 2. Uploaded file linked via /api/document-types/files/:fileId/download
+    const linkedFileId = extractUploadedDocTypeFileId(docType.template_url);
+    if (linkedFileId && typeof FileStorageService.resolveDocumentTypeFile === 'function') {
+      const linked = await FileStorageService.resolveDocumentTypeFile(linkedFileId).catch(() => null);
+      if (linked && linked.buffer) {
+        return {
+          docType,
+          buffer: linked.buffer,
+          mimeType: linked.mimeType,
+          fileName: linked.fileName || docType.templateName || sanitizeStarterTemplateName(docType.name),
+        };
+      }
+    }
+
+    // 3. Guaranteed OOXML `.docx` official starter template fallback
+    const unitTitle =
+      String(docType.origin || 'CESS').toUpperCase() === 'IDS'
+        ? 'Integrated Developmental School (MSUN-IDS)'
+        : 'College of Education and Social Sciences (CESS)';
+    const reqList = Array.isArray(docType.requirements) ? docType.requirements : [];
+    const reqLines =
+      reqList.length > 0
+        ? reqList.map(
+            (r, idx) =>
+              `${idx + 1}. [  ] ${r.form_name || r.label} (${r.is_required ? 'Required' : 'Optional'} — Source: ${r.source_office || r.source || 'College Secretary'})`
+          )
+        : ['1. [  ] Accomplished request form and supporting documents (Source: College Secretary)'];
+
+    const routingChain =
+      String(docType.origin || 'CESS').toUpperCase() === 'IDS'
+        ? [
+            '1. College Secretary (Completeness Verification)',
+            '2. Department Chairperson (Endorsement)',
+            '3. IDS Principal (Endorsement)',
+            '4. College Dean (Approval / Higher Endorsement)',
+            '5. College Secretary (Document Release)',
+          ]
+        : [
+            '1. College Secretary (Completeness Verification)',
+            '2. Department Chairperson (Endorsement)',
+            '3. College Dean (Approval / Higher Endorsement)',
+            '4. College Secretary (Document Release)',
+          ];
+
+    const buffer = FileStorageService.buildValidDocxBuffer({
+      title: `MSU-Naawan — ${docType.name}`,
+      subtitle: `${unitTitle} — Official Starter Form Template`,
+      sections: [
+        {
+          heading: '1. Document Overview',
+          lines: [
+            `Document Type: ${docType.name}`,
+            `Academic Unit: ${docType.origin || 'CESS'}`,
+            `Target Audience: ${String(docType.configured_audience || docType.audience || 'all').toUpperCase()}`,
+            `Standard Processing Time: ${docType.standard_processing_days || 3} working day(s)`,
+            `Description: ${docType.description || docType.summary || `${docType.name} official request form.`}`,
+          ],
+        },
+        {
+          heading: '2. Requester Information (Please Fill Out)',
+          lines: [
+            'Full Name: ____________________________________________________',
+            'Student / Employee ID Number: _________________________________',
+            'Institutional Email (@msunaawan.edu.ph): ______________________',
+            'Department / Program: _________________________________________',
+            'Date Filed: ___________________________________________________',
+            'Request Details / Purpose: ____________________________________',
+          ],
+        },
+        {
+          heading: '3. Required Supporting Attachments Checklist',
+          lines: reqLines,
+        },
+        {
+          heading: '4. Official Routing & Sign-Off',
+          lines: routingChain,
+        },
+      ],
     });
+
     return {
       docType,
-      ...file,
-      fileName: docType.templateName || file.fileName,
+      buffer,
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      fileName: sanitizeStarterTemplateName(docType.name),
+      isStarterTemplate: true,
     };
   },
 

@@ -9,6 +9,8 @@ const homepageRoutes = require('./homepageRoutes');
 const followUpRuleRoutes = require('./followUpRuleRoutes');
 const fileRoutes = require('./fileRoutes');
 const noticeRoutes = require('./noticeRoutes');
+const consultationRoutes = require('./consultationRoutes');
+const serviceFeedbackRoutes = require('./serviceFeedbackRoutes');
 const DocumentController = require('../controllers/documentController');
 const DirectoryController = require('../controllers/directoryController');
 const { verifyUser, requireAction } = require('../middleware/authMiddleware');
@@ -66,5 +68,8 @@ router.use('/directory', directoryRoutes);
 router.get('/syllabi', verifyUser, DirectoryController.listSyllabi);
 router.use('/homepage', homepageRoutes);
 router.use('/follow-up-rules', followUpRuleRoutes);
+router.use('/consultations', consultationRoutes);
+router.use('/service-feedback', serviceFeedbackRoutes);
+router.use('/feedback', serviceFeedbackRoutes);
 
 module.exports = router;

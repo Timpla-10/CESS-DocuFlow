@@ -727,6 +727,51 @@ const EmailService = {
       eventCategory: 'announcement',
     });
   },
+
+  /**
+   * Student Consultation Request & Response Alert Email
+   */
+  async sendConsultationNotificationEmail({
+    to,
+    name = 'University Member',
+    actorName = 'CESS Member',
+    title = 'Consultation Update',
+    message = '',
+    statusLabel = 'Awaiting response',
+    isReply = false,
+    recipientId = null,
+  }) {
+    const safeTitle = String(title || 'Consultation Update').replace(/[<>]/g, '');
+    const safeActor = String(actorName || 'CESS Member').replace(/[<>]/g, '');
+    const safeMessage = String(message || '').replace(/[<>]/g, '');
+    const safeStatus = String(statusLabel || 'Awaiting response').replace(/[<>]/g, '');
+
+    const contentHtml = `
+      <h2 style="margin: 0 0 12px 0; font-size: 20px; font-weight: 700; color: #4C2882;">
+        ${safeTitle}
+      </h2>
+      <p style="margin: 0 0 16px 0; font-size: 14px; line-height: 1.6; color: #4B5563;">
+        Hello <strong>${name}</strong>,<br>
+        ${isReply
+          ? `<strong>${safeActor}</strong> sent an update on your consultation request (Status: <strong>${safeStatus}</strong>).`
+          : `<strong>${safeActor}</strong> submitted a new consultation request assigned to you on CESS DocuFlow.`}
+      </p>
+      <div style="background-color: #F5F3FF; border-left: 4px solid #6D28D9; padding: 16px; border-radius: 6px; margin: 20px 0;">
+        <div style="font-size: 13px; color: #1F2937; line-height: 1.6; white-space: pre-line;">${safeMessage}</div>
+      </div>
+    `;
+
+    return this.sendMail({
+      to,
+      recipientId,
+      documentId: null,
+      notificationType: 'Status_Update',
+      subject: `[CESS DocuFlow] ${safeTitle}`,
+      html: wrapHtmlLayout('Student Consultation', contentHtml),
+      text: `Hello ${name},\n\n${safeTitle}\nStatus: ${safeStatus}\n\n${message}\n\nSign in to CESS DocuFlow to view or respond.`,
+      eventCategory: 'consultation',
+    });
+  },
 };
 
 module.exports = EmailService;

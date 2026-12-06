@@ -77,6 +77,8 @@ app.get('/', (req, res) => {
       notificationLogs: 'GET /api/notifications/logs',
       homepage: 'GET /api/homepage',
       followUpRules: 'GET /api/follow-up-rules',
+      consultations: 'GET /api/consultations',
+      serviceFeedback: 'GET /api/service-feedback',
     },
   });
 });

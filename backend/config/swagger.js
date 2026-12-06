@@ -2198,6 +2198,174 @@ Mindanao State University at Naawan
         responses: { 200: { description: 'Inline HTML or binary preview stream' }, 403: { description: 'Forbidden' }, 404: { description: 'Not found' } },
       },
     },
+
+    // --- STUDENT CONSULTATIONS ---
+    '/api/consultations/recipients': {
+      get: {
+        summary: 'List active non-student college personnel & faculty eligible to receive student consultation requests',
+        tags: ['Consultations'],
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: { description: 'Active non-student consultation recipients sorted alphabetically' },
+          401: { description: 'Unauthorized' },
+        },
+      },
+    },
+    '/api/consultations': {
+      get: {
+        summary: 'List consultations scoped to the authenticated user (Students see own; Faculty/Reviewers see assigned; Secretary sees all by default or ?scope=assigned)',
+        tags: ['Consultations'],
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'status', in: 'query', schema: { type: 'string', enum: ['all', 'pending', 'responded', 'completed'] } },
+          { name: 'scope', in: 'query', schema: { type: 'string', enum: ['all', 'assigned'] }, description: 'For College Secretary: defaults to all college consultations; pass assigned to view only consultations directly addressed to the Secretary.' },
+        ],
+        responses: {
+          200: { description: 'Consultation list and status summary counters (pending, responded, completed, total, assignedToMeCount)' },
+        },
+      },
+      post: {
+        summary: 'Submit a new student consultation request (Active Students only) with in-system and email alert to recipient',
+        tags: ['Consultations'],
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['assigneeId', 'purpose'],
+                properties: {
+                  assigneeId: { type: 'string', format: 'uuid' },
+                  purpose: { type: 'string', minLength: 1, maxLength: 1500 },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          201: { description: 'Consultation created and recipient notified via Notification_Log and email' },
+          400: { description: 'Invalid recipient or purpose' },
+          403: { description: 'Forbidden: Only active student accounts can submit consultation requests' },
+        },
+      },
+    },
+    '/api/consultations/{id}': {
+      get: {
+        summary: 'Retrieve a single consultation request with response thread (student owner, assignee, or Secretary)',
+        tags: ['Consultations'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: {
+          200: { description: 'Consultation detail' },
+          403: { description: 'Forbidden' },
+          404: { description: 'Not found' },
+        },
+      },
+      patch: {
+        summary: 'Respond to or complete a consultation request (alias of POST /api/consultations/{id}/respond)',
+        tags: ['Consultations'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: {
+          200: { description: 'Consultation updated and student notified' },
+          400: { description: 'Validation error or already completed' },
+          403: { description: 'Forbidden' },
+        },
+      },
+    },
+    '/api/consultations/{id}/respond': {
+      post: {
+        summary: 'Append a response and update consultation status to responded or completed (Assigned recipient or Secretary)',
+        tags: ['Consultations'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['message', 'status'],
+                properties: {
+                  message: { type: 'string', minLength: 1, maxLength: 1500 },
+                  status: { type: 'string', enum: ['responded', 'completed'] },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'Response appended and student notified via Notification_Log and email' },
+          400: { description: 'Already completed or invalid status/message' },
+          403: { description: 'Forbidden: Only assigned recipient or Secretary may respond' },
+          404: { description: 'Consultation not found' },
+        },
+      },
+    },
+
+    // --- SERVICE FEEDBACK & EVALUATIONS ---
+    '/api/service-feedback': {
+      get: {
+        summary: 'List unit-scoped service evaluations and satisfaction analytics (Alias: /api/feedback)',
+        description: 'Secretary/OVCAA/VCAF/OVCSAS/Chancellor see CESS + IDS; Dean/Chairperson see CESS; IDS Principal sees IDS; Students/Faculty see only their own submitted evaluations.',
+        tags: ['Service Feedback'],
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'service', in: 'query', schema: { type: 'string', enum: ['Document requests', 'Student consultations', 'Other college services'] } },
+          { name: 'rating', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 5 } },
+          { name: 'unit', in: 'query', schema: { type: 'string', enum: ['CESS', 'IDS'] } },
+        ],
+        responses: {
+          200: { description: 'Aggregated count, averageRating, breakdownByRating, breakdownByService, otherServiceSpecifications, and feedback rows' },
+        },
+      },
+      post: {
+        summary: 'Submit a requester service evaluation (Active Students and Faculty only; requires otherServiceSpecification when service is Other college services)',
+        tags: ['Service Feedback'],
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['service', 'rating'],
+                properties: {
+                  service: { type: 'string', enum: ['Document requests', 'Student consultations', 'Other college services'] },
+                  otherServiceSpecification: { type: 'string', minLength: 3, maxLength: 150, description: 'Required when service is "Other college services".' },
+                  rating: { type: 'integer', minimum: 1, maximum: 5 },
+                  comments: { type: 'string', maxLength: 1500 },
+                  documentId: { type: 'string', format: 'uuid', description: 'Optional released/archived document ID owned by the requester (only for Document requests).' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          201: { description: 'Service feedback persisted with serviceDisplay and ratingLabel' },
+          400: { description: 'Validation error (e.g., OTHER_SERVICE_SPECIFICATION_REQUIRED)' },
+          403: { description: 'Forbidden: Only active students and faculty may submit evaluations' },
+          409: { description: 'Conflict: DUPLICATE_DOCUMENT_FEEDBACK — document already evaluated by requester' },
+        },
+      },
+    },
+    '/api/service-feedback/summary': {
+      get: {
+        summary: 'Get aggregated satisfaction metrics and breakdowns scoped to the authenticated user',
+        tags: ['Service Feedback'],
+        security: [{ bearerAuth: [] }],
+        responses: { 200: { description: 'Satisfaction summary and breakdown' } },
+      },
+    },
+    '/api/service-feedback/mine': {
+      get: {
+        summary: 'List the authenticated user’s own submitted service evaluations',
+        tags: ['Service Feedback'],
+        security: [{ bearerAuth: [] }],
+        responses: { 200: { description: 'Requester’s own submitted feedback entries' } },
+      },
+    },
   },
 };
 
