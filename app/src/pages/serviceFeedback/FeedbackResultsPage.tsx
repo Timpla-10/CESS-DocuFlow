@@ -38,7 +38,7 @@ export function FeedbackResultsPage() {
         {results.length ? <ul className="divide-y divide-ink-100" aria-label="Submitted evaluations">
           {results.map((entry) => <li key={entry.id} className="space-y-2 px-4 py-4 sm:px-5">
             <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="space-y-1"><h3 className="text-sm font-bold">{entry.service}</h3><p className="text-xs text-ink-600">{entry.origin} · <time dateTime={entry.submittedAt}>{formatDateTime(entry.submittedAt)}</time></p></div>
+              <div className="space-y-1"><h3 className="text-sm font-bold">{entry.service}{entry.otherService ? ` — ${entry.otherService}` : ''}</h3><p className="text-xs text-ink-600">{entry.origin} · <time dateTime={entry.submittedAt}>{formatDateTime(entry.submittedAt)}</time></p></div>
               <Badge tone={entry.rating > 3 ? 'success' : entry.rating < 3 ? 'warning' : 'neutral'} dot={false}>{entry.rating} · {FEEDBACK_RATING_LABELS[entry.rating]}</Badge>
             </div>
             {entry.comments ? <p className="whitespace-pre-wrap wrap-anywhere text-sm text-ink-800">{entry.comments}</p> : <p className="text-sm text-ink-600">No comments provided.</p>}
