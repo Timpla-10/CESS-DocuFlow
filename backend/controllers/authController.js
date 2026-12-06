@@ -123,7 +123,7 @@ const AuthController = {
   /** GET /api/auth/directory — Active institutional directory for authenticated users */
   async getDirectory(req, res, next) {
     try {
-      const people = await UserModel.findAll();
+      const people = await UserModel.findAll({ lite: true });
       const users = people
         .filter((person) => person.active && (req.user.role === 'secretary' || person.role !== 'student'))
         .map(({ id, idNumber, name, email, role, origin, department, position, active }) => ({

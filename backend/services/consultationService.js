@@ -73,7 +73,7 @@ const ConsultationService = {
     if (!actor || !actor.active) {
       throw createHttpError('Unauthorized: Active account required.', 401);
     }
-    const allUsers = await UserModel.findAll();
+    const allUsers = await UserModel.findAll({ lite: true });
     return allUsers
       .filter(canReceiveConsultations)
       .map((u) => ({
@@ -96,7 +96,7 @@ const ConsultationService = {
 
     const [allConsultations, allUsers] = await Promise.all([
       ConsultationModel.findAll(),
-      UserModel.findAll().catch(() => []),
+      UserModel.findAll({ lite: true }).catch(() => []),
     ]);
     const usersById = new Map(allUsers.map((u) => [u.id, u]));
 
@@ -152,8 +152,14 @@ const ConsultationService = {
       throw createHttpError('Forbidden: This consultation request is unavailable to your account.', 403);
     }
 
-    const allUsers = await UserModel.findAll().catch(() => []);
-    const usersById = new Map(allUsers.map((u) => [u.id, u]));
+    const usersById = new Map([[actor.id, actor]]);
+    const missingIds = [...new Set([record.studentId, record.assigneeId].filter((id) => id && !usersById.has(id)))];
+    if (missingIds.length > 0) {
+      const fetched = await Promise.all(missingIds.map((id) => UserModel.findById(id).catch(() => null)));
+      for (const u of fetched) {
+        if (u && u.id) usersById.set(u.id, u);
+      }
+    }
     return enrichConsultation(record, usersById, actor);
   },
 
@@ -181,10 +187,10 @@ const ConsultationService = {
       purpose,
     });
 
-    const allUsers = await UserModel.findAll().catch(() => []);
-    const usersById = new Map(allUsers.map((u) => [u.id, u]));
-    usersById.set(actor.id, actor);
-    usersById.set(assignee.id, assignee);
+    const usersById = new Map([
+      [actor.id, actor],
+      [assignee.id, assignee],
+    ]);
     const enriched = enrichConsultation(created, usersById, actor);
 
     // Notify assigned recipient via in-system log & email (respecting PB-05 preferences)
@@ -230,10 +236,15 @@ const ConsultationService = {
       status,
     });
 
-    const allUsers = await UserModel.findAll().catch(() => []);
-    const usersById = new Map(allUsers.map((u) => [u.id, u]));
-    const student = usersById.get(updated.studentId) || (await UserModel.findById(updated.studentId).catch(() => null));
-    if (student) usersById.set(student.id, student);
+    const usersById = new Map([[actor.id, actor]]);
+    const missingIds = [...new Set([updated.studentId, updated.assigneeId].filter((id) => id && !usersById.has(id)))];
+    if (missingIds.length > 0) {
+      const fetched = await Promise.all(missingIds.map((id) => UserModel.findById(id).catch(() => null)));
+      for (const u of fetched) {
+        if (u && u.id) usersById.set(u.id, u);
+      }
+    }
+    const student = usersById.get(updated.studentId) || null;
     const enriched = enrichConsultation(updated, usersById, actor);
 
     // Notify the student via in-system log & email (respecting PB-05 preferences)

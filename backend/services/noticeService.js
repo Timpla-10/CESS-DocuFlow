@@ -109,61 +109,87 @@ const NoticeService = {
    * active institutional recipients, strictly respecting PB-05 Notification Preferences.
    */
   async deliverNoticeToAudience(notice, actor = null) {
-    const allUsers = await UserModel.findAll().catch(() => []);
-    const recipients = allUsers.filter(
-      (u) => u && u.active && userMatchesAudience(u, notice.targetAudience)
-    );
+    const allUsers = await UserModel.findAll({ lite: true }).catch(() => []);
+    const seenRecipientIds = new Set();
+    const recipients = allUsers.filter((u) => {
+      if (!u || !u.active || !u.id || !userMatchesAudience(u, notice.targetAudience)) return false;
+      const uid = String(u.id);
+      if (seenRecipientIds.has(uid)) return false;
+      seenRecipientIds.add(uid);
+      return true;
+    });
 
     let inSystemSent = 0;
     let emailSent = 0;
     let emailFailed = 0;
     let skippedCount = 0;
 
-    for (const recipient of recipients) {
-      const pref = await NotificationModel.getPreference(recipient.id);
-      let deliveredAny = false;
+    // Dispatch recipient notifications with bounded concurrency (3) — prevents serializing
+    // N x (DB + SMTP) round-trips while keeping unpooled SMTP connections safe for Gmail/Supabase.
+    const CONCURRENCY = 3;
+    for (let i = 0; i < recipients.length; i += CONCURRENCY) {
+      const batch = recipients.slice(i, i + CONCURRENCY);
+      const outcomes = await Promise.all(
+        batch.map(async (recipient) => {
+          const pref = await NotificationModel.getPreference(recipient.id);
+          let gotInSystem = false;
+          let gotEmail = false;
+          let failedEmail = false;
 
-      if (pref.receive_in_system) {
-        const logTitle = `${notice.kind === 'minutes' ? 'Meeting Minutes' : 'Notice'}: ${notice.title}`;
-        const logMsg = notice.summary || notice.content || 'New notice published by the College Secretary.';
-        const created = await NotificationModel.createLog({
-          recipientId: recipient.id,
-          documentId: null,
-          notificationType: 'Notice_Minutes_Alert',
-          deliveryMethod: 'In_System',
-          title: logTitle.slice(0, 255),
-          message: logMsg,
-          status: 'Sent',
-        }).catch(() => null);
-        if (created) {
-          inSystemSent += 1;
-          deliveredAny = true;
-        }
-      }
+          const jobs = [];
+          if (pref.receive_in_system) {
+            const logTitle = `${notice.kind === 'minutes' ? 'Meeting Minutes' : 'Notice'}: ${notice.title}`;
+            const logMsg = notice.summary || notice.content || 'New notice published by the College Secretary.';
+            jobs.push(
+              NotificationModel.createLog({
+                recipientId: recipient.id,
+                documentId: null,
+                notificationType: 'Notice_Minutes_Alert',
+                deliveryMethod: 'In_System',
+                title: logTitle.slice(0, 255),
+                message: logMsg,
+                status: 'Sent',
+              })
+                .then((created) => {
+                  if (created) gotInSystem = true;
+                })
+                .catch(() => null)
+            );
+          }
 
-      if (pref.receive_email && recipient.email) {
-        const mailRes = await EmailService.sendNoticeAnnouncementEmail({
-          to: recipient.email,
-          name: recipient.name || recipient.email,
-          title: notice.title,
-          summary: notice.summary,
-          content: notice.content,
-          kind: notice.kind,
-          postedByOffice: notice.postedByOffice || 'College Secretary',
-          fileName: notice.fileName || null,
-          recipientId: recipient.id,
-        }).catch((err) => ({ success: false, error: err?.message || 'Delivery failed' }));
+          if (pref.receive_email && recipient.email) {
+            jobs.push(
+              EmailService.sendNoticeAnnouncementEmail({
+                to: recipient.email,
+                name: recipient.name || recipient.email,
+                title: notice.title,
+                summary: notice.summary,
+                content: notice.content,
+                kind: notice.kind,
+                postedByOffice: notice.postedByOffice || 'College Secretary',
+                fileName: notice.fileName || null,
+                recipientId: recipient.id,
+              })
+                .then((mailRes) => {
+                  if (mailRes?.success) gotEmail = true;
+                  else failedEmail = true;
+                })
+                .catch(() => {
+                  failedEmail = true;
+                })
+            );
+          }
 
-        if (mailRes?.success) {
-          emailSent += 1;
-          deliveredAny = true;
-        } else {
-          emailFailed += 1;
-        }
-      }
+          await Promise.all(jobs);
+          return { gotInSystem, gotEmail, failedEmail };
+        })
+      );
 
-      if (!deliveredAny) {
-        skippedCount += 1;
+      for (const o of outcomes) {
+        if (o.gotInSystem) inSystemSent += 1;
+        if (o.gotEmail) emailSent += 1;
+        if (o.failedEmail) emailFailed += 1;
+        if (!o.gotInSystem && !o.gotEmail) skippedCount += 1;
       }
     }
 

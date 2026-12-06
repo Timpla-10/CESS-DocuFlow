@@ -298,32 +298,50 @@ const NotificationModel = {
    * Enriches records with relatedRequest details and filters out user-cleared items.
    */
   async getNotificationsForUser(recipientId, options = {}) {
-    let query = supabase
-      .from('notification_log')
-      .select('*')
-      .eq('recipient_id', recipientId)
-      .order('created_at', { ascending: false });
+    const skipEnrich = Boolean(options.skipEnrich);
+    const selectWithDoc = `
+      *,
+      document:document_id (
+        document_id,
+        control_number,
+        title,
+        current_status
+      )
+    `;
 
-    if (options.documentId) {
-      query = query.eq('document_id', options.documentId);
+    const buildQuery = (selectClause) => {
+      let query = supabase
+        .from('notification_log')
+        .select(selectClause)
+        .eq('recipient_id', recipientId)
+        .order('created_at', { ascending: false });
+
+      if (options.documentId) {
+        query = query.eq('document_id', options.documentId);
+      }
+
+      if (options.unreadOnly) {
+        query = query.eq('is_read', false);
+      }
+
+      // Active retention filter: default to RETENTION_DAYS (90 days)
+      const retentionDays = options.retentionDays !== undefined ? options.retentionDays : RETENTION_DAYS;
+      if (retentionDays > 0) {
+        const cutoffDate = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000).toISOString();
+        query = query.gte('created_at', cutoffDate);
+      }
+
+      if (options.limit) {
+        query = query.limit(Number(options.limit));
+      }
+
+      return query;
+    };
+
+    let { data, error } = await buildQuery(skipEnrich ? 'notification_id, recipient_id, is_read, created_at' : selectWithDoc);
+    if (error && !skipEnrich) {
+      ({ data, error } = await buildQuery('*'));
     }
-
-    if (options.unreadOnly) {
-      query = query.eq('is_read', false);
-    }
-
-    // Active retention filter: default to RETENTION_DAYS (90 days)
-    const retentionDays = options.retentionDays !== undefined ? options.retentionDays : RETENTION_DAYS;
-    if (retentionDays > 0) {
-      const cutoffDate = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000).toISOString();
-      query = query.gte('created_at', cutoffDate);
-    }
-
-    if (options.limit) {
-      query = query.limit(Number(options.limit));
-    }
-
-    const { data, error } = await query;
     if (error) return [];
     let list = data || [];
 
@@ -333,15 +351,42 @@ const NotificationModel = {
       list = list.filter((n) => !cleared.has(n.notification_id));
     }
 
-    // AC 1: Enrich with relatedRequest details if document_id is present
-    const docIds = [...new Set(list.map((n) => n.document_id).filter(Boolean))];
-    if (docIds.length > 0) {
+    if (skipEnrich) {
+      return list;
+    }
+
+    // AC 1: Enrich with relatedRequest details if document_id is present.
+    // Use joined `n.document` directly when PostgREST embedded it; only issue a fallback
+    // document_request query for document_ids missing embedded data (e.g. mock clients).
+    const missingDocIds = [
+      ...new Set(
+        list
+          .filter((n) => n.document_id && !n.document)
+          .map((n) => n.document_id)
+      ),
+    ];
+
+    const docMap = new Map();
+    for (const n of list) {
+      if (n.document_id && n.document) {
+        const d = Array.isArray(n.document) ? n.document[0] : n.document;
+        if (d) {
+          docMap.set(n.document_id, {
+            documentId: d.document_id || n.document_id,
+            controlNumber: d.control_number,
+            title: d.title,
+            status: d.current_status,
+          });
+        }
+      }
+    }
+
+    if (missingDocIds.length > 0) {
       const { data: docs } = await supabase
         .from('document_request')
         .select('document_id, control_number, title, current_status')
-        .in('document_id', docIds);
+        .in('document_id', missingDocIds);
 
-      const docMap = new Map();
       if (docs) {
         for (const d of docs) {
           docMap.set(d.document_id, {
@@ -352,23 +397,27 @@ const NotificationModel = {
           });
         }
       }
-
-      list = list.map((n) => ({
-        ...n,
-        relatedRequest: n.document_id ? (docMap.get(n.document_id) || { documentId: n.document_id }) : null,
-      }));
-    } else {
-      list = list.map((n) => ({ ...n, relatedRequest: null }));
     }
 
-    return list;
+    return list.map((n) => {
+      const { document: _embeddedDoc, ...rest } = n;
+      return {
+        ...rest,
+        relatedRequest: n.document_id
+          ? docMap.get(n.document_id) || { documentId: n.document_id }
+          : null,
+      };
+    });
   },
 
   /**
    * PB-06: Count unread in-system notifications for user badge
    */
   async getUnreadCount(recipientId) {
-    const notifications = await this.getNotificationsForUser(recipientId, { unreadOnly: true });
+    const notifications = await this.getNotificationsForUser(recipientId, {
+      unreadOnly: true,
+      skipEnrich: true,
+    });
     return notifications.length;
   },
 

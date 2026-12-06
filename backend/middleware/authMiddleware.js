@@ -37,13 +37,13 @@ async function verifyUser(req, res, next) {
     if (directToken) {
       // Check if this is a DocuFlow session token (PB-04)
       if (directToken.startsWith('sess_')) {
-        const validation = await SessionModel.validateSession(directToken);
+        const validation = await SessionModel.validateSession(directToken, { includeUser: true });
         if (!validation.valid) {
           return res.status(validation.status || 401).json({
             error: `Unauthorized: ${validation.reason || 'Invalid or expired session.'}`,
           });
         }
-        profile = await UserModel.findById(validation.session.userId);
+        profile = validation.user || (await UserModel.findById(validation.session.userId));
         req.session = validation.session;
       } else {
         // Fallback to Supabase JWT verification

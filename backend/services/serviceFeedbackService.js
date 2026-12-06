@@ -162,7 +162,7 @@ const ServiceFeedbackService = {
 
     const [allEntries, allUsers] = await Promise.all([
       ServiceFeedbackModel.findAll(),
-      UserModel.findAll().catch(() => []),
+      UserModel.findAll({ lite: true }).catch(() => []),
     ]);
     const usersById = new Map(allUsers.map((u) => [u.id, u]));
     usersById.set(actor.id, actor);

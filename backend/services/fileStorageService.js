@@ -871,7 +871,7 @@ const FileStorageService = {
    * so files stored under `doctype-files/<fileId>/` or `official-syllabus-template/current/`
    * survive serverless cold starts without requiring an extra database table.
    */
-  async listFilesInFolder(folderPrefix) {
+  async listFilesInFolder(folderPrefix, { throwOnStorageError = false } = {}) {
     const prefix = String(folderPrefix || '').replace(/^\/+|\/+$/g, '');
     if (!prefix) return [];
 
@@ -902,7 +902,9 @@ const FileStorageService = {
             limit: 20,
             sortBy: { column: 'updated_at', order: 'desc' },
           });
-          if (!error && Array.isArray(data)) {
+          if (error) {
+            if (throwOnStorageError) throw error;
+          } else if (Array.isArray(data)) {
             for (const item of data) {
               if (!item?.name || item.name === '.emptyFolderPlaceholder') continue;
               const storagePath = `${prefix}/${item.name}`;
@@ -919,7 +921,8 @@ const FileStorageService = {
             }
           }
         }
-      } catch {
+      } catch (err) {
+        if (throwOnStorageError) throw err;
         // Ignore listing failure and return any memory fallback items
       }
     }

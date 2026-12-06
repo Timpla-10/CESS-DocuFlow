@@ -114,63 +114,83 @@ async function notifyOfficeUsers({
   excludeUserIds = [],
 }) {
   if (!officeName || typeof UserModel.findAll !== 'function') return [];
-  const allUsers = await UserModel.findAll().catch(() => []);
+  const allUsers = await UserModel.findAll({ lite: true }).catch(() => []);
   if (!Array.isArray(allUsers) || allUsers.length === 0) return [];
 
   const excluded = new Set((excludeUserIds || []).filter(Boolean).map(String));
   const targetNorm = String(officeName).trim().toLowerCase();
 
+  const seenRecipientIds = new Set();
   const recipients = allUsers.filter((u) => {
-    if (!u || !u.active || !u.id || excluded.has(String(u.id))) return false;
+    if (!u || !u.active || !u.id) return false;
+    const uid = String(u.id);
+    if (excluded.has(uid) || seenRecipientIds.has(uid)) return false;
     const roleOffice = ROLE_TO_OFFICE_NAME[u.role];
-    if (roleOffice && roleOffice.toLowerCase() === targetNorm) return true;
-    if (Array.isArray(u.officeNames)) {
-      return u.officeNames.some((n) => String(n || '').trim().toLowerCase() === targetNorm);
-    }
-    return false;
+    const matchesRole = Boolean(roleOffice && roleOffice.toLowerCase() === targetNorm);
+    const matchesOffice =
+      Array.isArray(u.officeNames) &&
+      u.officeNames.some((n) => String(n || '').trim().toLowerCase() === targetNorm);
+    if (!matchesRole && !matchesOffice) return false;
+    seenRecipientIds.add(uid);
+    return true;
   });
 
+  // Process recipients with bounded concurrency (3) — avoids serializing DB + SMTP latency
+  // while keeping simultaneous unpooled SMTP connections within Gmail/SMTP safety limits.
+  const CONCURRENCY = 3;
   const delivered = [];
-  for (const recipient of recipients) {
-    const pref = await NotificationModel.getPreference(recipient.id).catch(() => ({
-      receive_in_system: true,
-      receive_email: true,
-      deliveryMethod: 'Both',
-    }));
+  for (let i = 0; i < recipients.length; i += CONCURRENCY) {
+    const batch = recipients.slice(i, i + CONCURRENCY);
+    const batchResults = await Promise.all(
+      batch.map(async (recipient) => {
+        const pref = await NotificationModel.getPreference(recipient.id).catch(() => ({
+          receive_in_system: true,
+          receive_email: true,
+          deliveryMethod: 'Both',
+        }));
 
-    if (pref.receive_in_system) {
-      await NotificationModel.createLog({
-        recipientId: recipient.id,
-        documentId: documentId || null,
-        notificationType: 'Status_Update',
-        deliveryMethod: 'In_System',
-        title: String(title || `Action Needed: ${controlNumber}`).slice(0, 255),
-        message: message || '',
-        status: 'Sent',
-      }).catch(() => null);
-    }
+        const tasks = [];
+        if (pref.receive_in_system) {
+          tasks.push(
+            NotificationModel.createLog({
+              recipientId: recipient.id,
+              documentId: documentId || null,
+              notificationType: 'Status_Update',
+              deliveryMethod: 'In_System',
+              title: String(title || `Action Needed: ${controlNumber}`).slice(0, 255),
+              message: message || '',
+              status: 'Sent',
+            }).catch(() => null)
+          );
+        }
 
-    if (pref.receive_email && recipient.email && typeof EmailService.sendWorkflowActionAlertEmail === 'function') {
-      await EmailService.sendWorkflowActionAlertEmail({
-        to: recipient.email,
-        name: recipient.name || officeName,
-        title,
-        message,
-        controlNumber,
-        documentTitle: docTitle,
-        officeName,
-        actionLabel,
-        documentId,
-        recipientId: recipient.id,
-      }).catch((mailErr) => {
-        console.warn(
-          `[Nodemailer] Warning: Could not deliver workflow alert email to ${recipient.email}:`,
-          mailErr?.message || mailErr
-        );
-      });
-    }
+        if (pref.receive_email && recipient.email && typeof EmailService.sendWorkflowActionAlertEmail === 'function') {
+          tasks.push(
+            EmailService.sendWorkflowActionAlertEmail({
+              to: recipient.email,
+              name: recipient.name || officeName,
+              title,
+              message,
+              controlNumber,
+              documentTitle: docTitle,
+              officeName,
+              actionLabel,
+              documentId,
+              recipientId: recipient.id,
+            }).catch((mailErr) => {
+              console.warn(
+                `[Nodemailer] Warning: Could not deliver workflow alert email to ${recipient.email}:`,
+                mailErr?.message || mailErr
+              );
+            })
+          );
+        }
 
-    delivered.push({ recipientId: recipient.id, email: recipient.email || null, officeName });
+        await Promise.all(tasks);
+        return { recipientId: recipient.id, email: recipient.email || null, officeName };
+      })
+    );
+    delivered.push(...batchResults);
   }
 
   return delivered;
@@ -725,10 +745,8 @@ const AccessControlService = {
       throw err;
     }
 
-    const [mapData, allDocs] = await Promise.all([
-      DocumentModel.getWorkflowMapData(),
-      DocumentModel.findAll(),
-    ]);
+    const allDocs = await DocumentModel.findAll();
+    const mapData = await DocumentModel.getWorkflowMapData(allDocs);
 
     const awaiting = allDocs.filter((d) => d.current_status === 'Submitted');
     const inReview = allDocs.filter(

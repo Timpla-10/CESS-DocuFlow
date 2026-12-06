@@ -6,6 +6,38 @@ const { fromDbRoleName } = require('../utils/roles');
  * has not yet been migrated in Supabase.
  */
 const USER_ID_NUMBERS = new Map();
+/**
+ * Bounded negative-lookup cache (`userId -> checkedAtMs`) so users whose
+ * `id_number` is legitimately NULL do not trigger repeated Supabase Auth
+ * Admin HTTP calls (`getUserById` / `listUsers`) on every request.
+ */
+const AUTH_ID_NEGATIVE_CACHE = new Map();
+const AUTH_ID_NEGATIVE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const inflightSingleAuthLookups = new Map(); // userId -> Promise<string>
+let inflightBulkAuthLookup = null;
+let inflightFindAllFull = null;
+let inflightFindAllLite = null;
+let liteSelectMissingIdColumn = false;
+
+function isNegativeAuthLookupFresh(userId, now = Date.now()) {
+  const checkedAt = AUTH_ID_NEGATIVE_CACHE.get(userId);
+  if (!checkedAt) return false;
+  if (now - checkedAt < AUTH_ID_NEGATIVE_TTL_MS) return true;
+  AUTH_ID_NEGATIVE_CACHE.delete(userId);
+  return false;
+}
+
+function isMissingColumnError(error) {
+  if (!error) return false;
+  const code = String(error.code || '').toUpperCase();
+  const msg = String(error.message || '');
+  return (
+    code === '42703' ||
+    code === 'PGRST204' ||
+    /column .* does not exist/i.test(msg) ||
+    /could not find the .* column/i.test(msg)
+  );
+}
 
 function extractAuthMetadataIdNumber(authUser) {
   if (!authUser || !authUser.user_metadata) return '';
@@ -15,19 +47,38 @@ function extractAuthMetadataIdNumber(authUser) {
 
 async function hydrateSingleUserIdNumberFromAuth(user) {
   if (!user || user.idNumber) return user;
+  if (isNegativeAuthLookupFresh(user.id)) return user;
   if (typeof supabase.auth?.admin?.getUserById !== 'function') return user;
 
-  try {
-    const { data, error } = await supabase.auth.admin.getUserById(user.id);
-    if (error || !data?.user) return user;
-    const metaId = extractAuthMetadataIdNumber(data.user);
-    if (metaId) {
-      USER_ID_NUMBERS.set(user.id, metaId);
-      user.idNumber = metaId;
-      user.id_number = metaId;
-    }
-  } catch {
-    // Best-effort fallback when "User".id_number is not yet migrated or populated
+  let lookupPromise = inflightSingleAuthLookups.get(user.id);
+  if (!lookupPromise) {
+    lookupPromise = (async () => {
+      try {
+        const { data, error } = await supabase.auth.admin.getUserById(user.id);
+        if (error) return '';
+        const metaId = data?.user ? extractAuthMetadataIdNumber(data.user) : '';
+        if (metaId) {
+          USER_ID_NUMBERS.set(user.id, metaId);
+          AUTH_ID_NEGATIVE_CACHE.delete(user.id);
+          return metaId;
+        }
+        // Cache negative result with TTL so subsequent requests skip Auth Admin RTT
+        AUTH_ID_NEGATIVE_CACHE.set(user.id, Date.now());
+        return '';
+      } catch {
+        // Best-effort fallback when "User".id_number is not yet migrated or populated
+        return '';
+      } finally {
+        inflightSingleAuthLookups.delete(user.id);
+      }
+    })();
+    inflightSingleAuthLookups.set(user.id, lookupPromise);
+  }
+
+  const metaId = await lookupPromise;
+  if (metaId) {
+    user.idNumber = metaId;
+    user.id_number = metaId;
   }
 
   return user;
@@ -35,36 +86,60 @@ async function hydrateSingleUserIdNumberFromAuth(user) {
 
 async function hydrateUsersIdNumbersFromAuth(users) {
   if (!Array.isArray(users) || users.length === 0) return users;
-  const missing = users.filter((u) => u && !u.idNumber);
+  const now = Date.now();
+  const missing = users.filter((u) => u && !u.idNumber && !isNegativeAuthLookupFresh(u.id, now));
   if (missing.length === 0) return users;
   if (typeof supabase.auth?.admin?.listUsers !== 'function') return users;
 
-  try {
-    const missingById = new Map(missing.map((u) => [u.id, u]));
-    const perPage = 200;
-    const maxPages = 50;
-    for (let page = 1; page <= maxPages && missingById.size > 0; page += 1) {
-      const { data: usersList, error } = await supabase.auth.admin.listUsers({
-        page,
-        perPage,
-      });
-      if (error) break;
-      const batch = usersList?.users || [];
-      for (const authUser of batch) {
-        const target = missingById.get(authUser.id);
-        if (!target) continue;
-        const metaId = extractAuthMetadataIdNumber(authUser);
-        if (metaId) {
-          USER_ID_NUMBERS.set(target.id, metaId);
-          target.idNumber = metaId;
-          target.id_number = metaId;
+  // Deduplicate concurrent listUsers() calls across parallel requests
+  if (!inflightBulkAuthLookup) {
+    inflightBulkAuthLookup = (async () => {
+      const resolvedMap = new Map();
+      const perPage = 200;
+      const maxPages = 50;
+      let completedAllPages = false;
+      try {
+        for (let page = 1; page <= maxPages; page += 1) {
+          const { data: usersList, error } = await supabase.auth.admin.listUsers({
+            page,
+            perPage,
+          });
+          if (error) break;
+          const batch = usersList?.users || [];
+          for (const authUser of batch) {
+            const metaId = extractAuthMetadataIdNumber(authUser);
+            resolvedMap.set(authUser.id, metaId);
+            if (metaId) {
+              USER_ID_NUMBERS.set(authUser.id, metaId);
+              AUTH_ID_NEGATIVE_CACHE.delete(authUser.id);
+            } else {
+              AUTH_ID_NEGATIVE_CACHE.set(authUser.id, Date.now());
+            }
+          }
+          if (batch.length < perPage || usersList?.nextPage === null) {
+            completedAllPages = true;
+            break;
+          }
         }
-        missingById.delete(authUser.id);
+      } catch {
+        // Best-effort fallback; never fail directory queries if Auth metadata lookup is unavailable
+      } finally {
+        inflightBulkAuthLookup = null;
       }
-      if (batch.length < perPage || usersList?.nextPage === null) break;
+      return { resolvedMap, completedAllPages };
+    })();
+  }
+
+  const { resolvedMap, completedAllPages } = await inflightBulkAuthLookup;
+  const checkedAt = Date.now();
+  for (const target of missing) {
+    const metaId = resolvedMap.get(target.id) || USER_ID_NUMBERS.get(target.id) || '';
+    if (metaId) {
+      target.idNumber = metaId;
+      target.id_number = metaId;
+    } else if (completedAllPages) {
+      AUTH_ID_NEGATIVE_CACHE.set(target.id, checkedAt);
     }
-  } catch {
-    // Best-effort fallback; never fail directory queries if Auth metadata lookup is unavailable
   }
 
   return users;
@@ -136,10 +211,52 @@ const USER_SELECT = `
   )
 `;
 
+const USER_LITE_SELECT = `
+  user_id,
+  university_email,
+  first_name,
+  last_name,
+  department_or_office,
+  account_status,
+  is_whitelisted,
+  id_number,
+  created_at,
+  user_role (
+    role_id,
+    role (
+      role_id,
+      role_name
+    )
+  ),
+  user_office (
+    office_id,
+    office (
+      office_id,
+      office_name,
+      office_type
+    )
+  )
+`;
+
+function cloneUserRecord(u) {
+  if (!u) return u;
+  return {
+    ...u,
+    officeIds: Array.isArray(u.officeIds) ? [...u.officeIds] : [],
+    officeNames: Array.isArray(u.officeNames) ? [...u.officeNames] : [],
+  };
+}
+
 const UserModel = {
+  _normalizeUserRow: normalizeUserRow,
+  _hydrateSingleUserIdNumberFromAuth: hydrateSingleUserIdNumberFromAuth,
+
   setCachedIdNumber(userId, idNumber) {
     if (!userId) return;
     const clean = String(idNumber || '').trim().slice(0, 50);
+    AUTH_ID_NEGATIVE_CACHE.delete(userId);
+    inflightFindAllFull = null;
+    inflightFindAllLite = null;
     if (clean) {
       USER_ID_NUMBERS.set(userId, clean);
     } else {
@@ -149,6 +266,12 @@ const UserModel = {
 
   _resetIdNumberCache() {
     USER_ID_NUMBERS.clear();
+    AUTH_ID_NEGATIVE_CACHE.clear();
+    inflightSingleAuthLookups.clear();
+    inflightBulkAuthLookup = null;
+    inflightFindAllFull = null;
+    inflightFindAllLite = null;
+    liteSelectMissingIdColumn = false;
   },
 
   async findById(id) {
@@ -231,14 +354,54 @@ const UserModel = {
     return null;
   },
 
-  async findAll() {
-    const { data, error } = await supabase
-      .from('User')
-      .select(USER_SELECT)
-      .order('created_at', { ascending: true });
-    if (error) throw error;
-    const normalized = (data || []).map(normalizeUserRow);
-    return hydrateUsersIdNumbersFromAuth(normalized);
+  async findAll(options = {}) {
+    const useLite = Boolean(options && options.lite && !liteSelectMissingIdColumn);
+
+    // If a full findAll() is already in flight, both full and lite callers can safely share it.
+    if (inflightFindAllFull) {
+      const shared = await inflightFindAllFull;
+      return shared.map(cloneUserRecord);
+    }
+    if (useLite && inflightFindAllLite) {
+      const shared = await inflightFindAllLite;
+      return shared.map(cloneUserRecord);
+    }
+
+    const runQuery = (async () => {
+      try {
+        let selectStr = useLite ? USER_LITE_SELECT : USER_SELECT;
+        let { data, error } = await supabase
+          .from('User')
+          .select(selectStr)
+          .order('created_at', { ascending: true });
+
+        if (error && useLite && isMissingColumnError(error)) {
+          liteSelectMissingIdColumn = true;
+          ({ data, error } = await supabase
+            .from('User')
+            .select(USER_SELECT)
+            .order('created_at', { ascending: true }));
+        }
+        if (error) throw error;
+        const normalized = (data || []).map(normalizeUserRow);
+        return await hydrateUsersIdNumbersFromAuth(normalized);
+      } finally {
+        if (useLite) {
+          if (inflightFindAllLite === runQuery) inflightFindAllLite = null;
+        } else {
+          if (inflightFindAllFull === runQuery) inflightFindAllFull = null;
+        }
+      }
+    })();
+
+    if (useLite) {
+      inflightFindAllLite = runQuery;
+    } else {
+      inflightFindAllFull = runQuery;
+    }
+
+    const result = await runQuery;
+    return result.map(cloneUserRecord);
   },
 
   async getRoleIdByName(dbRoleName) {
@@ -317,6 +480,8 @@ const UserModel = {
     if (error) throw error;
 
     await this.revokeUserOffices(id);
+    inflightFindAllFull = null;
+    inflightFindAllLite = null;
     return this.findById(id);
   },
 };

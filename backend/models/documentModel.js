@@ -34,12 +34,6 @@ const DOC_SELECT = `
       first_name,
       last_name,
       university_email
-    ),
-    user:action_by_user_id (
-      user_id,
-      first_name,
-      last_name,
-      university_email
     )
   )
 `;
@@ -95,6 +89,8 @@ const prefCache = new Map();
 const attachmentStoragePaths = new Map();
 let officeLookupByName = {};
 let officeLookupById = {};
+let cachedOfficesList = [];
+let officesLoadInflight = null;
 
 function isMissingColumnError(error) {
   if (!error) return false;
@@ -109,14 +105,33 @@ function isMissingColumnError(error) {
 }
 
 async function ensureOfficesLoaded() {
-  if (Object.keys(officeLookupByName).length > 0) return;
-  const { data } = await supabase.from('office').select('office_id, office_name, office_type');
-  if (Array.isArray(data)) {
-    for (const o of data) {
-      officeLookupByName[o.office_name] = o;
-      officeLookupById[o.office_id] = o;
-    }
+  if (cachedOfficesList.length > 0 && Object.keys(officeLookupByName).length > 0) return;
+  if (!officesLoadInflight) {
+    officesLoadInflight = (async () => {
+      try {
+        let { data, error } = await supabase
+          .from('office')
+          .select('office_id, office_name, office_type, is_active')
+          .order('office_id', { ascending: true });
+        if (error && isMissingColumnError(error)) {
+          ({ data } = await supabase
+            .from('office')
+            .select('office_id, office_name, office_type')
+            .order('office_id', { ascending: true }));
+        }
+        if (Array.isArray(data) && data.length > 0) {
+          cachedOfficesList = data;
+          for (const o of data) {
+            officeLookupByName[o.office_name] = o;
+            officeLookupById[o.office_id] = o;
+          }
+        }
+      } finally {
+        officesLoadInflight = null;
+      }
+    })();
   }
+  await officesLoadInflight;
 }
 
 function resolveNextOfficeFromDecision(actionType, actingOfficeName, origin = 'CESS', documentId = null) {
@@ -162,9 +177,9 @@ function resolveNextOfficeFromDecision(actionType, actingOfficeName, origin = 'C
 function normalizeDoc(raw) {
   if (!raw) return null;
   const history = Array.isArray(raw.document_history)
-    ? [...raw.document_history].sort(
-        (a, b) => new Date(a.action_timestamp) - new Date(b.action_timestamp)
-      )
+    ? [...raw.document_history]
+        .map((h) => (h && h.actor && !h.user ? { ...h, user: h.actor } : h))
+        .sort((a, b) => new Date(a.action_timestamp) - new Date(b.action_timestamp))
     : [];
 
   let current_status = raw.current_status;
@@ -946,16 +961,19 @@ const DocumentModel = {
    * Guaranteed Zero Double-Counting: Every document belongs to strictly one stage
    * and at most one active holding office at any instant.
    */
-  async getWorkflowMapData() {
+  async getWorkflowMapData(preloadedDocs = null) {
     await ensureOfficesLoaded();
     const WorkflowRouteModel = require('./workflowRouteModel');
-    const allDocs = await this.findAll();
-    const { data: allOffices } = await supabase
-      .from('office')
-      .select('office_id, office_name, office_type, is_active')
-      .order('office_id', { ascending: true });
+    const allDocs = Array.isArray(preloadedDocs) ? preloadedDocs : await this.findAll();
 
-    const offices = (allOffices && allOffices.length > 0) ? allOffices : Object.values(officeLookupById);
+    let offices = cachedOfficesList.length > 0 ? cachedOfficesList : Object.values(officeLookupById);
+    if (offices.length === 0) {
+      const { data: allOffices } = await supabase
+        .from('office')
+        .select('office_id, office_name, office_type, is_active')
+        .order('office_id', { ascending: true });
+      offices = Array.isArray(allOffices) ? allOffices : [];
+    }
 
     // 1. Mutually Exclusive Lifecycle Stages
     const awaiting_verification = allDocs.filter((d) => d.current_status === 'Submitted');

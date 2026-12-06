@@ -13,8 +13,33 @@ const defaultSupabase = require('../config/database');
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 // 24 hours in milliseconds (for non-remember-me sessions) = 86,400,000 ms
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+// Minimum interval between rolling `last_active_at` DB writes (eliminates per-request write RTT
+// and PostgreSQL row-lock contention on concurrent requests while preserving 7-day rolling expiry).
+const LAST_ACTIVE_TOUCH_INTERVAL_MS = 60 * 1000;
 
 const TABLE = 'user_session';
+
+const SESSION_WITH_USER_SELECT = `
+  *,
+  user:user_id (
+    *,
+    user_role (
+      role_id,
+      role (
+        role_id,
+        role_name
+      )
+    ),
+    user_office (
+      office_id,
+      office (
+        office_id,
+        office_name,
+        office_type
+      )
+    )
+  )
+`;
 
 // Allows unit tests to inject a mock Supabase client without creating duplicate real clients
 let supabaseClient = defaultSupabase;
@@ -52,6 +77,7 @@ function mapRowToSession(row, rawToken = undefined) {
 const SessionModel = {
   SEVEN_DAYS_MS,
   ONE_DAY_MS,
+  LAST_ACTIVE_TOUCH_INTERVAL_MS,
   TABLE,
 
   hashToken,
@@ -127,17 +153,53 @@ const SessionModel = {
    * @param {string} token
    * @returns {Promise<{ valid: boolean, session?: Object, reason?: string, status?: number }>}
    */
-  async validateSession(token) {
+  async validateSession(token, options = {}) {
     if (!token || typeof token !== 'string') {
       return { valid: false, status: 401, reason: 'Missing authentication credentials.' };
     }
 
+    const includeUser = Boolean(options && options.includeUser);
+    const forceTouch = Boolean(options && options.forceTouch);
     const tokenHash = hashToken(token);
-    const { data: row, error } = await supabaseClient
-      .from(TABLE)
-      .select('*')
-      .eq('token_hash', tokenHash)
-      .maybeSingle();
+
+    let row = null;
+    let error = null;
+
+    if (includeUser) {
+      const joinedRes = await supabaseClient
+        .from(TABLE)
+        .select(SESSION_WITH_USER_SELECT)
+        .eq('token_hash', tokenHash)
+        .maybeSingle();
+
+      // Gracefully fall back to plain select('*') if a schema/relationship error occurs (e.g. mock client)
+      if (joinedRes.error) {
+        const code = String(joinedRes.error.code || '').toUpperCase();
+        const msg = String(joinedRes.error.message || '');
+        const isRelationshipError =
+          code === 'PGRST200' ||
+          code === 'PGRST201' ||
+          /relationship/i.test(msg) ||
+          /could not find a relationship/i.test(msg);
+        if (isRelationshipError) {
+          ({ data: row, error } = await supabaseClient
+            .from(TABLE)
+            .select('*')
+            .eq('token_hash', tokenHash)
+            .maybeSingle());
+        } else {
+          error = joinedRes.error;
+        }
+      } else {
+        row = joinedRes.data;
+      }
+    } else {
+      ({ data: row, error } = await supabaseClient
+        .from(TABLE)
+        .select('*')
+        .eq('token_hash', tokenHash)
+        .maybeSingle());
+    }
 
     if (error) {
       throw new Error(`Failed to validate user session: ${error.message}`);
@@ -186,31 +248,64 @@ const SessionModel = {
       };
     }
 
-    // Race-condition-safe rolling activity touch:
-    // Only updates if the session is STILL unrevoked and unexpired in PostgreSQL.
-    const { data: updatedRow, error: touchError } = await supabaseClient
-      .from(TABLE)
-      .update({ last_active_at: nowIso })
-      .eq('token_hash', tokenHash)
-      .eq('is_revoked', false)
-      .gt('expires_at', nowIso)
-      .select('*')
-      .maybeSingle();
+    // Throttle rolling `last_active_at` DB writes to once per LAST_ACTIVE_TOUCH_INTERVAL_MS (60s).
+    // Revocation and expiration checks above remain authoritative on PostgreSQL for every request,
+    // while avoiding a redundant write RTT + PostgreSQL row-lock contention across parallel requests.
+    // Note: `expires_at` is NEVER modified here — maximum session lifetime is strictly enforced above.
+    const shouldTouchDb =
+      forceTouch ||
+      !Number.isFinite(lastActiveTime) ||
+      inactiveDuration >= LAST_ACTIVE_TOUCH_INTERVAL_MS;
 
-    if (touchError) {
-      throw new Error(`Failed to update session activity: ${touchError.message}`);
+    let finalSessionRow = row;
+    if (shouldTouchDb) {
+      // Race-condition-safe rolling activity touch:
+      // Only updates if the session is STILL unrevoked and unexpired in PostgreSQL.
+      const { data: updatedRow, error: touchError } = await supabaseClient
+        .from(TABLE)
+        .update({ last_active_at: nowIso })
+        .eq('token_hash', tokenHash)
+        .eq('is_revoked', false)
+        .gt('expires_at', nowIso)
+        .select('*')
+        .maybeSingle();
+
+      if (touchError) {
+        throw new Error(`Failed to update session activity: ${touchError.message}`);
+      }
+
+      // If a concurrent logout/revoke/expiry won the race, updatedRow will be null
+      if (!updatedRow || updatedRow.is_revoked) {
+        return {
+          valid: false,
+          status: 401,
+          reason: 'Session has been terminated. Please sign in again.',
+        };
+      }
+      finalSessionRow = updatedRow;
     }
 
-    // If a concurrent logout/revoke/expiry won the race, updatedRow will be null
-    if (!updatedRow || updatedRow.is_revoked) {
-      return {
-        valid: false,
-        status: 401,
-        reason: 'Session has been terminated. Please sign in again.',
-      };
+    // Normalize joined user profile AFTER session validity (and any conditional touch) is confirmed.
+    // Strictly require matching user_id and embedded user_role array so partial joins fall back to UserModel.findById().
+    let embeddedUser = null;
+    if (includeUser && row.user) {
+      const rawUser = Array.isArray(row.user) ? row.user[0] : row.user;
+      if (
+        rawUser &&
+        rawUser.user_id &&
+        rawUser.user_id === finalSessionRow.user_id &&
+        Array.isArray(rawUser.user_role)
+      ) {
+        const UserModel = require('./userModel');
+        embeddedUser = await UserModel._hydrateSingleUserIdNumberFromAuth(
+          UserModel._normalizeUserRow(rawUser)
+        );
+      }
     }
 
-    return { valid: true, session: mapRowToSession(updatedRow) };
+    const result = { valid: true, session: mapRowToSession(finalSessionRow) };
+    if (embeddedUser) result.user = embeddedUser;
+    return result;
   },
 
   /**

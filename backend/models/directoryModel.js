@@ -275,9 +275,16 @@ function inferSubjectDepartment(subjectRow, facultyEntry) {
   return 'Department of Secondary and Elementary Education';
 }
 
+const OFFICIAL_TEMPLATE_CHECK_TTL_MS = 60 * 1000;
+let officialTemplateCheckedAt = 0;
+let inflightOfficialTemplateResolve = null;
+let inflightFetchDatabaseTables = null;
+
 const DirectoryModel = {
   _resetOfficialTemplateMemory() {
     memoryState.officialTemplate = { ...INITIAL_TEMPLATE_SNAPSHOT };
+    officialTemplateCheckedAt = 0;
+    inflightOfficialTemplateResolve = null;
   },
 
   getOfficialTemplate() {
@@ -294,29 +301,47 @@ const DirectoryModel = {
   /**
    * Resolves the active Official Syllabus Template across Vercel Serverless cold starts
    * by checking Supabase Storage (`official-syllabus-template/current/`) if memory has no uploaded file yet.
+   * Negative results (no uploaded file in Storage) are cached with a bounded TTL and deduplicated
+   * across concurrent requests to avoid repeated Storage folder listings on every page visit.
    */
-  async resolveOfficialTemplate() {
-    if (!memoryState.officialTemplate.storagePath) {
-      try {
-        const storedFiles = await FileStorageService.listFilesInFolder(OFFICIAL_TEMPLATE_STORAGE_PREFIX);
-        if (storedFiles.length > 0) {
-          const latest = storedFiles[0];
-          const sizeKb = latest.sizeBytes ? `${Math.max(1, Math.ceil(latest.sizeBytes / 1024))} KB` : memoryState.officialTemplate.fileSize;
-          memoryState.officialTemplate = {
-            ...memoryState.officialTemplate,
-            fileName: latest.fileName || memoryState.officialTemplate.fileName,
-            storagePath: latest.storagePath,
-            mimeType: latest.mimeType || memoryState.officialTemplate.mimeType,
-            fileUrl: '/api/directory/template/download?download=true',
-            downloadUrl: '/api/directory/template/download?download=true',
-            previewUrl: '/api/directory/template/preview',
-            fileSize: sizeKb,
-            updatedAt: latest.updatedAt || memoryState.officialTemplate.updatedAt,
-          };
-        }
-      } catch {
-        // Keep current template metadata if storage listing fails
+  async resolveOfficialTemplate({ force = false } = {}) {
+    const now = Date.now();
+    const recentlyChecked =
+      !force &&
+      officialTemplateCheckedAt > 0 &&
+      now - officialTemplateCheckedAt < OFFICIAL_TEMPLATE_CHECK_TTL_MS;
+
+    if (!memoryState.officialTemplate.storagePath && !recentlyChecked) {
+      if (!inflightOfficialTemplateResolve) {
+        inflightOfficialTemplateResolve = (async () => {
+          try {
+            const storedFiles = await FileStorageService.listFilesInFolder(OFFICIAL_TEMPLATE_STORAGE_PREFIX, {
+              throwOnStorageError: true,
+            });
+            officialTemplateCheckedAt = Date.now();
+            if (storedFiles.length > 0) {
+              const latest = storedFiles[0];
+              const sizeKb = latest.sizeBytes ? `${Math.max(1, Math.ceil(latest.sizeBytes / 1024))} KB` : memoryState.officialTemplate.fileSize;
+              memoryState.officialTemplate = {
+                ...memoryState.officialTemplate,
+                fileName: latest.fileName || memoryState.officialTemplate.fileName,
+                storagePath: latest.storagePath,
+                mimeType: latest.mimeType || memoryState.officialTemplate.mimeType,
+                fileUrl: '/api/directory/template/download?download=true',
+                downloadUrl: '/api/directory/template/download?download=true',
+                previewUrl: '/api/directory/template/preview',
+                fileSize: sizeKb,
+                updatedAt: latest.updatedAt || memoryState.officialTemplate.updatedAt,
+              };
+            }
+          } catch {
+            // Keep current template metadata if storage listing fails
+          } finally {
+            inflightOfficialTemplateResolve = null;
+          }
+        })();
       }
+      await inflightOfficialTemplateResolve;
     }
     return this.getOfficialTemplate();
   },
@@ -371,6 +396,7 @@ const DirectoryModel = {
     };
 
     memoryState.officialTemplate = updatedTemplate;
+    officialTemplateCheckedAt = Date.now();
 
     const historyEntry = {
       ...updatedTemplate,
@@ -766,19 +792,31 @@ const DirectoryModel = {
   },
 
   async fetchDatabaseTables() {
-    const [profilesRes, subjectsRes, syllabiRes, users] = await Promise.all([
-      supabase.from('faculty_profile').select('*').order('updated_at', { ascending: false }),
-      supabase.from('subject').select('*').order('subject_code', { ascending: true }),
-      supabase.from('syllabus').select('*').order('uploaded_at', { ascending: false }),
-      UserModel.findAll().catch(() => []),
-    ]);
+    if (inflightFetchDatabaseTables) {
+      return inflightFetchDatabaseTables;
+    }
 
-    return {
-      profiles: profilesRes.error ? [] : profilesRes.data || [],
-      subjects: subjectsRes.error ? [] : subjectsRes.data || [],
-      syllabi: syllabiRes.error ? [] : syllabiRes.data || [],
-      users: Array.isArray(users) ? users : [],
-    };
+    inflightFetchDatabaseTables = (async () => {
+      try {
+        const [profilesRes, subjectsRes, syllabiRes, users] = await Promise.all([
+          supabase.from('faculty_profile').select('*').order('updated_at', { ascending: false }),
+          supabase.from('subject').select('*').order('subject_code', { ascending: true }),
+          supabase.from('syllabus').select('*').order('uploaded_at', { ascending: false }),
+          UserModel.findAll({ lite: true }).catch(() => []),
+        ]);
+
+        return {
+          profiles: profilesRes.error ? [] : profilesRes.data || [],
+          subjects: subjectsRes.error ? [] : subjectsRes.data || [],
+          syllabi: syllabiRes.error ? [] : syllabiRes.data || [],
+          users: Array.isArray(users) ? users : [],
+        };
+      } finally {
+        inflightFetchDatabaseTables = null;
+      }
+    })();
+
+    return inflightFetchDatabaseTables;
   },
 
   async getRawCatalog() {
