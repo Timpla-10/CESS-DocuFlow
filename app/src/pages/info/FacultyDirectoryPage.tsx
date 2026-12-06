@@ -338,7 +338,7 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
               options={[
                 { value: 'all', label: 'All Units' },
                 { value: 'CESS', label: 'CESS Collegiate' },
-                { value: 'IDS', label: 'IDS Department' },
+                { value: 'IDS', label: 'Faculty Directory' },
               ]}
             />
           )}
