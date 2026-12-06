@@ -391,24 +391,15 @@ function NotificationBell() {
       {open && (
         <div className="absolute right-0 top-11 sm:top-12 z-30 w-[min(calc(100vw-16px),380px)] origin-top-right animate-scale-in overflow-hidden rounded-xl bg-white shadow-raised ring-1 ring-ink-100">
           <div className="border-b border-ink-100 bg-brand-50/50 p-3 sm:p-3.5">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-bold text-ink-900">Notifications &amp; Alerts</p>
-                <p className="mt-0.5 truncate text-xs text-ink-500" title={currentPref === 'in_system_only' ? 'In-system notifications only' : user.email}>
-                  {currentPref === 'email_only'
-                    ? `External email only (${user.email})`
-                    : currentPref === 'in_system_only'
-                    ? 'In-system notifications only'
-                    : `In-system & sent to ${user.email}`}
-                </p>
-              </div>
-              <Link
-                to="/app/account#notification-preferences"
-                onClick={() => setOpen(false)}
-                className="shrink-0 whitespace-nowrap pt-0.5 text-xs font-semibold text-brand-700 hover:underline"
-              >
-                Notification Settings
-              </Link>
+            <div>
+              <p className="text-sm font-bold text-ink-900">Notifications &amp; Alerts</p>
+              <p className="mt-0.5 truncate text-xs text-ink-500" title={currentPref === 'in_system_only' ? 'In-system notifications only' : user.email}>
+                {currentPref === 'email_only'
+                  ? `External email only (${user.email})`
+                  : currentPref === 'in_system_only'
+                  ? 'In-system notifications only'
+                  : `In-system & sent to ${user.email}`}
+              </p>
             </div>
             {/* Quick 3-mode preference switcher */}
             <div className="mt-2.5 flex rounded-lg bg-white p-0.5 ring-1 ring-inset ring-ink-200">
