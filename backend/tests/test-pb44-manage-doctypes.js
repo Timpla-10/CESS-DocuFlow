@@ -129,13 +129,13 @@ async function runTests() {
       audience: 'student',
       standard_processing_days: 3,
       description: 'Official certification of student conduct issued by CESS Dean Office.',
-      template_url: '/templates/Good_Moral_Template_v1.pdf',
+      template_url: 'https://storage.msunaawan.edu.ph/templates/Good_Moral_Template_v1.pdf',
       requirements: [
         {
           form_name: 'Good Moral Request Form',
           is_required: true,
           source_office: 'College Secretary',
-          template_url: '/templates/Good_Moral_Template_v1.pdf',
+          template_url: 'https://storage.msunaawan.edu.ph/templates/Good_Moral_Template_v1.pdf',
         },
         {
           form_name: 'Clearance from Student Affairs',
@@ -234,7 +234,7 @@ async function runTests() {
     // -------------------------------------------------------------------------
     console.log('\n4️⃣  Testing Blank Form Template Replacement & Retrieval (REQ-REQT-9, REQ-REQT-10)...');
 
-    const newTemplateUrl = '/templates/Good_Moral_Template_v2_Official.pdf';
+    const newTemplateUrl = 'https://storage.msunaawan.edu.ph/templates/Good_Moral_Template_v2_Official.pdf';
     const replaceTemplateRes = await request(`/documents/types/${createdDocTypeId}/template`, {
       method: 'PUT',
       headers: secHeaders,
@@ -350,7 +350,7 @@ async function runTests() {
     const denTemplateRes = await request(`/documents/types/${createdDocTypeId}/template`, {
       method: 'PUT',
       headers: denHeaders,
-      body: { template_url: '/templates/Hacked_Template.pdf' },
+      body: { template_url: 'https://storage.msunaawan.edu.ph/templates/Hacked_Template.pdf' },
     });
     assert.strictEqual(denTemplateRes.status, 403, 'Dean cannot replace official templates');
     console.log(`   ✅ College Dean blocked from replacing templates -> 403 Forbidden: "${denTemplateRes.body.error}"`);

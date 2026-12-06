@@ -26,6 +26,8 @@ router.post('/types/:id/template', requireAction('manage_requirements'), optiona
 
 // PB-11: Show required forms, attachments, and source office
 router.get('/types/:id/requirements', DocumentController.getDocumentTypeRequirements);
+router.get('/types/:id/requirements/:formId/download', DocumentController.downloadDocumentTypeRequirement);
+router.get('/types/:id/requirements/:formId/preview', DocumentController.previewDocumentTypeRequirement);
 router.post('/types/:id/requirements', requireAction('manage_requirements'), DocumentController.createDocumentTypeRequirement);
 router.put('/types/:id/requirements/:formId', requireAction('manage_requirements'), DocumentController.updateDocumentTypeRequirement);
 router.delete('/types/:id/requirements/:formId', requireAction('manage_requirements'), DocumentController.deleteDocumentTypeRequirement);

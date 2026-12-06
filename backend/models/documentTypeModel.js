@@ -31,10 +31,20 @@ const TYPE_UPDATED_AT = {};
 const TYPE_CREATED_BY = {};
 
 const LOCAL_BROWSER_FILE_URL_RE = /^docuflow-file:/i;
-const UPLOADED_DOC_TYPE_FILE_URL_RE = /^\/api\/document-types\/files\/([0-9a-f-]{36})\/(?:download|preview)$/i;
+const DEAD_STATIC_TEMPLATE_URL_RE = /^\/templates\//i;
+const UPLOADED_DOC_TYPE_FILE_URL_RE = /^\/api\/(?:document-types|documents\/types)\/files\/([0-9a-f-]{36})\/(?:download|preview)$/i;
+const REQUIREMENT_DOWNLOAD_URL_RE = /^\/api\/(?:document-types|documents\/types)\/[^/]+\/requirements\/[^/]+\/(?:download|preview)$/i;
 
 function isLocalBrowserFileUrl(url) {
   return typeof url === 'string' && LOCAL_BROWSER_FILE_URL_RE.test(url.trim());
+}
+
+function isDeadStaticTemplateUrl(url) {
+  return typeof url === 'string' && DEAD_STATIC_TEMPLATE_URL_RE.test(url.trim());
+}
+
+function isBrokenTemplateUrl(url) {
+  return isLocalBrowserFileUrl(url) || isDeadStaticTemplateUrl(url);
 }
 
 function extractUploadedDocTypeFileId(url) {
@@ -142,31 +152,31 @@ const STANDARD_FOLDER_CATEGORIES = new Set([
  */
 const DEFAULT_REQUIREMENTS = {
   1: [
-    { form_name: 'Official INC Completion Form', is_required: true, source_office: "Registrar's Office", template_url: '/templates/INC_Form_Template.pdf' },
-    { form_name: 'Affidavit / Grade Slip Copy', is_required: true, source_office: "Registrar's Office", template_url: null },
-    { form_name: 'Official Assessment Receipt', is_required: false, source_office: 'Cashier / Accounting', template_url: null },
+    { form_id: 1, form_name: 'Official INC Completion Form', is_required: true, source_office: "Registrar's Office", template_url: '/api/document-types/1/requirements/1/download' },
+    { form_id: 2, form_name: 'Affidavit / Grade Slip Copy', is_required: true, source_office: "Registrar's Office", template_url: null },
+    { form_id: 3, form_name: 'Official Assessment Receipt', is_required: false, source_office: 'Cashier / Accounting', template_url: null },
   ],
   2: [
-    { form_name: 'Adding/Dropping/Changing Form', is_required: true, source_office: "Registrar's Office", template_url: '/templates/Add_Drop_Form_Template.pdf' },
-    { form_name: 'Instructor Endorsement Slip', is_required: true, source_office: 'Department Chairperson', template_url: null },
+    { form_id: 4, form_name: 'Adding/Dropping/Changing Form', is_required: true, source_office: "Registrar's Office", template_url: '/api/document-types/2/requirements/4/download' },
+    { form_id: 5, form_name: 'Instructor Endorsement Slip', is_required: true, source_office: 'Department Chairperson', template_url: null },
   ],
   3: [
-    { form_name: 'Application for Graduation Form', is_required: true, source_office: 'College Secretary', template_url: '/templates/Graduation_Application_Template.pdf' },
-    { form_name: 'Transcript of Records / Evaluation Copy', is_required: true, source_office: "Registrar's Office", template_url: null },
-    { form_name: 'Birth Certificate (PSA copy)', is_required: true, source_office: 'Philippine Statistics Authority', template_url: null },
+    { form_id: 6, form_name: 'Application for Graduation Form', is_required: true, source_office: 'College Secretary', template_url: '/api/document-types/3/requirements/6/download' },
+    { form_id: 7, form_name: 'Transcript of Records / Evaluation Copy', is_required: true, source_office: "Registrar's Office", template_url: null },
+    { form_id: 8, form_name: 'Birth Certificate (PSA copy)', is_required: true, source_office: 'Philippine Statistics Authority', template_url: null },
   ],
   4: [
-    { form_name: 'Civil Service Form No. 6 (Application for Leave)', is_required: true, source_office: 'HRMO', template_url: '/templates/CSC_Form_6_Leave.pdf' },
-    { form_name: 'Medical Certificate / Clearance (if sick leave > 5 days)', is_required: false, source_office: 'University Clinic', template_url: null },
+    { form_id: 9, form_name: 'Civil Service Form No. 6 (Application for Leave)', is_required: true, source_office: 'HRMO', template_url: '/api/document-types/4/requirements/9/download' },
+    { form_id: 10, form_name: 'Medical Certificate / Clearance (if sick leave > 5 days)', is_required: false, source_office: 'University Clinic', template_url: null },
   ],
   5: [
-    { form_name: 'Travel Order Request Form', is_required: true, source_office: 'HRMO / College Secretary', template_url: '/templates/Travel_Order_Template.pdf' },
-    { form_name: 'Official Invitation Letter or Training Memo', is_required: true, source_office: 'Organizing Agency / Host', template_url: null },
-    { form_name: 'Detailed Activity Design (DAD)', is_required: false, source_office: 'College Secretary', template_url: null },
+    { form_id: 11, form_name: 'Travel Order Request Form', is_required: true, source_office: 'HRMO / College Secretary', template_url: '/api/document-types/5/requirements/11/download' },
+    { form_id: 12, form_name: 'Official Invitation Letter or Training Memo', is_required: true, source_office: 'Organizing Agency / Host', template_url: null },
+    { form_id: 13, form_name: 'Detailed Activity Design (DAD)', is_required: false, source_office: 'College Secretary', template_url: null },
   ],
   6: [
-    { form_name: 'IDS Student Clearance Form', is_required: true, source_office: 'IDS Principal Office', template_url: '/templates/IDS_Clearance_Template.pdf' },
-    { form_name: 'Library Clearance Slip', is_required: true, source_office: 'Campus Library', template_url: null },
+    { form_id: 14, form_name: 'IDS Student Clearance Form', is_required: true, source_office: 'IDS Principal Office', template_url: '/api/document-types/6/requirements/14/download' },
+    { form_id: 15, form_name: 'Library Clearance Slip', is_required: true, source_office: 'Campus Library', template_url: null },
   ],
 };
 
@@ -192,6 +202,13 @@ function assertNotLocalBrowserFileUrl(url, fieldLabel = 'template_url') {
       `Browser-local '${fieldLabel}' values (docuflow-file:) cannot be saved because other users cannot download them. Upload the actual template file to the server instead.`,
       400,
       'LOCAL_FILE_URL_NOT_ALLOWED'
+    );
+  }
+  if (isDeadStaticTemplateUrl(url)) {
+    throw createHttpError(
+      `Static placeholder '${fieldLabel}' values (/templates/...) cannot be saved because they resolve to HTML instead of a form file. Upload the actual template file to the server or use a valid API/HTTPS URL.`,
+      400,
+      'STATIC_TEMPLATE_URL_NOT_ALLOWED'
     );
   }
 }
@@ -287,15 +304,24 @@ function getAudienceForType(typeName = '') {
 
 function normalizeRequirement(f, defaultDocTypeId = null) {
   if (!f) return null;
+  const formId = f.form_id || f.id || null;
+  const docTypeId = f.doc_type_id || defaultDocTypeId;
   const isReq = f.is_required !== undefined ? Boolean(f.is_required) : Boolean(f.required);
   const rawTemplateUrl = f.template_url || f.templateUrl || null;
-  const safeTemplateUrl = isLocalBrowserFileUrl(rawTemplateUrl)
-    ? (defaultDocTypeId ? `/api/document-types/${defaultDocTypeId}/template/download` : null)
-    : rawTemplateUrl;
+  let safeTemplateUrl = rawTemplateUrl;
+  if (isBrokenTemplateUrl(rawTemplateUrl)) {
+    if (docTypeId && formId) {
+      safeTemplateUrl = `/api/document-types/${docTypeId}/requirements/${formId}/download`;
+    } else if (docTypeId) {
+      safeTemplateUrl = `/api/document-types/${docTypeId}/template/download`;
+    } else {
+      safeTemplateUrl = null;
+    }
+  }
   return {
-    form_id: f.form_id || f.id || null,
-    id: f.form_id || f.id || null,
-    doc_type_id: f.doc_type_id || defaultDocTypeId,
+    form_id: formId,
+    id: formId,
+    doc_type_id: docTypeId,
     form_name: f.form_name || f.label || 'Document Attachment',
     label: f.form_name || f.label || 'Document Attachment',
     is_required: isReq,
@@ -312,6 +338,7 @@ function normalizeDocType(raw) {
   const docTypeId = raw.doc_type_id;
   const dbAudience = normalizeAudience(raw.audience, { strict: false });
   const customAudience = normalizeAudience(TYPE_AUDIENCES[docTypeId], { strict: false });
+  const hasExplicitAudience = Boolean(dbAudience || customAudience || Number(docTypeId) <= 6);
   const audience = dbAudience || customAudience || getAudienceForType(raw.type_name);
   const summary =
     raw.summary ||
@@ -333,12 +360,16 @@ function normalizeDocType(raw) {
 
   const customTemplate = TYPE_TEMPLATES[docTypeId] || null;
   const candidateTemplate = raw.template_url || customTemplate || null;
-  const hadBrokenLocalUrl = isLocalBrowserFileUrl(candidateTemplate);
+  const hadBrokenTemplateUrl = isBrokenTemplateUrl(candidateTemplate);
   const firstSafeReqTemplate =
-    requirements.find((r) => r.template_url && !isLocalBrowserFileUrl(r.template_url))?.template_url ||
-    null;
+    requirements.find(
+      (r) =>
+        r.template_url &&
+        !isBrokenTemplateUrl(r.template_url) &&
+        !REQUIREMENT_DOWNLOAD_URL_RE.test(r.template_url)
+    )?.template_url || null;
 
-  const primaryTemplate = hadBrokenLocalUrl
+  const primaryTemplate = hadBrokenTemplateUrl
     ? downloadEndpoint
     : (candidateTemplate || firstSafeReqTemplate || downloadEndpoint);
 
@@ -352,15 +383,11 @@ function normalizeDocType(raw) {
     rawTemplateName && !isLocalBrowserFileUrl(rawTemplateName) ? rawTemplateName : null;
   const derivedFromUrl =
     primaryTemplate &&
-    !isLocalBrowserFileUrl(primaryTemplate) &&
+    !isBrokenTemplateUrl(primaryTemplate) &&
     !primaryTemplate.endsWith('/template/download') &&
     !uploadedDocTypeFileId
       ? String(primaryTemplate).split('/').pop().split('?')[0]
       : null;
-  const templateName =
-    safeExplicitTemplateName ||
-    derivedFromUrl ||
-    sanitizeStarterTemplateName(raw.type_name);
 
   const templateMimeType =
     raw.template_mime_type ||
@@ -368,6 +395,15 @@ function normalizeDocType(raw) {
     (hasStoredTemplate
       ? null
       : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+
+  const rawResolvedName =
+    safeExplicitTemplateName ||
+    derivedFromUrl ||
+    sanitizeStarterTemplateName(raw.type_name);
+  const templateName =
+    !hasStoredTemplate && templateMimeType
+      ? FileStorageService.alignFileNameExtensionWithMime(rawResolvedName, templateMimeType)
+      : rawResolvedName;
   const templateDownloadUrl = downloadEndpoint;
   const templatePreviewUrl = previewEndpoint;
 
@@ -380,6 +416,7 @@ function normalizeDocType(raw) {
     audience,
     target_audience: audience,
     configured_audience: audience,
+    hasExplicitAudience,
     is_shared_audience: audience === 'all',
     standard_processing_days: raw.standard_processing_days,
     standardProcessingDays: raw.standard_processing_days,
@@ -786,7 +823,7 @@ const DocumentTypeModel = {
     let templateStoragePath = payload.template_storage_path || payload.templateStoragePath || null;
     const incomingTemplate = extractIncomingTemplateFile(payload, options.uploadedFile || null);
     if (incomingTemplate) {
-      if (isLocalBrowserFileUrl(templateUrl)) {
+      if (isBrokenTemplateUrl(templateUrl)) {
         templateUrl = null;
       }
       const storedTemplate = await FileStorageService.uploadFile({
@@ -914,7 +951,7 @@ const DocumentTypeModel = {
           form_name: r.form_name,
           is_required: r.is_required,
           source_office: r.source_office,
-          template_url: r.template_url || (i === 0 ? templateUrl : null),
+          template_url: r.template_url || null,
         });
       }
     }
@@ -1040,7 +1077,7 @@ const DocumentTypeModel = {
           : storedTemplate.fileName;
       nextTemplateMime = storedTemplate.mimeType;
       nextTemplateUrl =
-        providedUrl && !isLocalBrowserFileUrl(providedUrl)
+        providedUrl && !isBrokenTemplateUrl(providedUrl)
           ? providedUrl
           : `/api/document-types/${numericId}/template/download`;
       extendedUpdates.template_url = nextTemplateUrl;
@@ -1169,7 +1206,7 @@ const DocumentTypeModel = {
 
     const incomingTemplate = extractIncomingTemplateFile(options.payload || {}, options.uploadedFile || null);
     if (incomingTemplate) {
-      if (isLocalBrowserFileUrl(resolvedUrl)) {
+      if (isBrokenTemplateUrl(resolvedUrl)) {
         resolvedUrl = null;
       }
       const stored = await FileStorageService.uploadFile({
@@ -1231,6 +1268,179 @@ const DocumentTypeModel = {
   },
 
   /**
+   * Builds a strictly Microsoft Word-valid OOXML `.docx` starter blank form
+   * tailored either to a document type or to a specific required form entry.
+   */
+  buildStarterTemplateBinary(docType, requirement = null) {
+    const unitTitle =
+      String(docType?.origin || 'CESS').toUpperCase() === 'IDS'
+        ? 'Integrated Developmental School (MSUN-IDS)'
+        : 'College of Education and Social Sciences (CESS)';
+    const reqList = Array.isArray(docType?.requirements) ? docType.requirements : [];
+    const reqLines =
+      reqList.length > 0
+        ? reqList.map(
+            (r, idx) =>
+              `${idx + 1}. [  ] ${r.form_name || r.label} (${r.is_required ? 'Required' : 'Optional'} — Source: ${r.source_office || r.source || 'College Secretary'})`
+          )
+        : ['1. [  ] Accomplished request form and supporting documents (Source: College Secretary)'];
+
+    const routingChain =
+      String(docType?.origin || 'CESS').toUpperCase() === 'IDS'
+        ? [
+            '1. College Secretary (Completeness Verification)',
+            '2. Department Chairperson (Endorsement)',
+            '3. IDS Principal (Endorsement)',
+            '4. College Dean (Approval / Higher Endorsement)',
+            '5. College Secretary (Document Release)',
+          ]
+        : [
+            '1. College Secretary (Completeness Verification)',
+            '2. Department Chairperson (Endorsement)',
+            '3. College Dean (Approval / Higher Endorsement)',
+            '4. College Secretary (Document Release)',
+          ];
+
+    const formTitle = requirement?.form_name || requirement?.label || docType?.name || 'Official Form';
+    const sections = requirement
+      ? [
+          {
+            heading: '1. Required Form Details',
+            lines: [
+              `Form Name: ${formTitle}`,
+              `Document Type: ${docType?.name || 'Document Request'}`,
+              `Academic Unit: ${docType?.origin || 'CESS'}`,
+              `Where to Secure / Office: ${requirement.source_office || requirement.source || 'College Secretary'}`,
+              `Status: ${requirement.is_required ? 'Required' : 'Optional'}`,
+            ],
+          },
+          {
+            heading: '2. Requester Information (Please Fill Out)',
+            lines: [
+              'Full Name: ____________________________________________________',
+              'Student / Employee ID Number: _________________________________',
+              'Institutional Email (@msunaawan.edu.ph): ______________________',
+              'Department / Program: _________________________________________',
+              'Date Accomplished: ____________________________________________',
+              'Details / Purpose: ____________________________________________',
+            ],
+          },
+          {
+            heading: '3. Official Routing & Sign-Off',
+            lines: routingChain,
+          },
+        ]
+      : [
+          {
+            heading: '1. Document Overview',
+            lines: [
+              `Document Type: ${docType.name}`,
+              `Academic Unit: ${docType.origin || 'CESS'}`,
+              `Target Audience: ${String(docType.configured_audience || docType.audience || 'all').toUpperCase()}`,
+              `Standard Processing Time: ${docType.standard_processing_days || 3} working day(s)`,
+              `Description: ${docType.description || docType.summary || `${docType.name} official request form.`}`,
+            ],
+          },
+          {
+            heading: '2. Requester Information (Please Fill Out)',
+            lines: [
+              'Full Name: ____________________________________________________',
+              'Student / Employee ID Number: _________________________________',
+              'Institutional Email (@msunaawan.edu.ph): ______________________',
+              'Department / Program: _________________________________________',
+              'Date Filed: ___________________________________________________',
+              'Request Details / Purpose: ____________________________________',
+            ],
+          },
+          {
+            heading: '3. Required Supporting Attachments Checklist',
+            lines: reqLines,
+          },
+          {
+            heading: '4. Official Routing & Sign-Off',
+            lines: routingChain,
+          },
+        ];
+
+    const buffer = FileStorageService.buildValidDocxBuffer({
+      title: `MSU-Naawan — ${formTitle}`,
+      subtitle: `${unitTitle} — Official Blank Form Template`,
+      sections,
+    });
+
+    return {
+      docType,
+      requirement,
+      buffer,
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      fileName: sanitizeStarterTemplateName(formTitle),
+      isStarterTemplate: true,
+    };
+  },
+
+  /**
+   * Finds the owning document type (and matching required form, if any) that references an uploaded fileId.
+   */
+  async findOwnerByFileId(fileId) {
+    if (!fileId) return null;
+    const normalizedId = String(fileId).trim().toLowerCase();
+    const allTypes = await this.findAll({ includeInactive: true });
+    for (const t of allTypes) {
+      const typeUrlId = extractUploadedDocTypeFileId(t.template_url)?.toLowerCase();
+      const typeDlId = extractUploadedDocTypeFileId(t.templateDownloadUrl)?.toLowerCase();
+      if (typeUrlId === normalizedId || typeDlId === normalizedId) {
+        return { docType: t, requirement: null };
+      }
+      const matchedReq = (t.requirements || []).find(
+        (r) => extractUploadedDocTypeFileId(r.template_url)?.toLowerCase() === normalizedId
+      );
+      if (matchedReq) {
+        return { docType: t, requirement: matchedReq };
+      }
+    }
+    return null;
+  },
+
+  /**
+   * Retrieve real stored binary for a specific required form (`GET /api/document-types/:id/requirements/:formId/download`),
+   * or generate a strict Microsoft Word-valid `.docx` blank starter form tailored to that requirement
+   * when it references a legacy `/templates/...` / `docuflow-file:` link or lost pre-Storage upload.
+   */
+  async getRequirementTemplateBinary(docTypeIdOrSlug, formId) {
+    const docType = await this.findById(docTypeIdOrSlug);
+    if (!docType) {
+      throw createHttpError('Document type / folder not found.', 404);
+    }
+
+    const requirements = Array.isArray(docType.requirements) ? docType.requirements : [];
+    const requirement = requirements.find(
+      (r) => String(r.form_id) === String(formId) || String(r.id) === String(formId)
+    );
+    if (!requirement) {
+      throw createHttpError('Required form not found for this document type.', 404);
+    }
+
+    const linkedFileId = extractUploadedDocTypeFileId(requirement.template_url);
+    if (linkedFileId && typeof FileStorageService.resolveDocumentTypeFile === 'function') {
+      const linked = await FileStorageService.resolveDocumentTypeFile(linkedFileId).catch(() => null);
+      if (linked && linked.buffer) {
+        return {
+          docType,
+          requirement,
+          buffer: linked.buffer,
+          mimeType: linked.mimeType,
+          fileName: FileStorageService.alignFileNameExtensionWithMime(
+            linked.fileName || sanitizeStarterTemplateName(requirement.form_name),
+            linked.mimeType
+          ),
+        };
+      }
+    }
+
+    return this.buildStarterTemplateBinary(docType, requirement);
+  },
+
+  /**
    * Retrieve real stored binary template file for download or inline preview.
    * When no custom file is uploaded yet (or a legacy row had a dead `docuflow-file:` / `/templates/` URL),
    * generates a genuine OOXML `.docx` starter template populated with the document type's metadata & checklist
@@ -1247,12 +1457,17 @@ const DocumentTypeModel = {
       const file = await FileStorageService.downloadFile(docType.templateStoragePath, {
         fallbackFileName: docType.templateName || `${docType.name}_template.pdf`,
         fallbackMimeType: docType.templateMimeType || 'application/pdf',
-      });
-      return {
-        docType,
-        ...file,
-        fileName: docType.templateName || file.fileName,
-      };
+      }).catch(() => null);
+      if (file && file.buffer) {
+        return {
+          docType,
+          ...file,
+          fileName: FileStorageService.alignFileNameExtensionWithMime(
+            docType.templateName || file.fileName,
+            file.mimeType
+          ),
+        };
+      }
     }
 
     // 2. Uploaded file linked via /api/document-types/files/:fileId/download
@@ -1264,84 +1479,16 @@ const DocumentTypeModel = {
           docType,
           buffer: linked.buffer,
           mimeType: linked.mimeType,
-          fileName: linked.fileName || docType.templateName || sanitizeStarterTemplateName(docType.name),
+          fileName: FileStorageService.alignFileNameExtensionWithMime(
+            linked.fileName || docType.templateName || sanitizeStarterTemplateName(docType.name),
+            linked.mimeType
+          ),
         };
       }
     }
 
-    // 3. Guaranteed OOXML `.docx` official starter template fallback
-    const unitTitle =
-      String(docType.origin || 'CESS').toUpperCase() === 'IDS'
-        ? 'Integrated Developmental School (MSUN-IDS)'
-        : 'College of Education and Social Sciences (CESS)';
-    const reqList = Array.isArray(docType.requirements) ? docType.requirements : [];
-    const reqLines =
-      reqList.length > 0
-        ? reqList.map(
-            (r, idx) =>
-              `${idx + 1}. [  ] ${r.form_name || r.label} (${r.is_required ? 'Required' : 'Optional'} — Source: ${r.source_office || r.source || 'College Secretary'})`
-          )
-        : ['1. [  ] Accomplished request form and supporting documents (Source: College Secretary)'];
-
-    const routingChain =
-      String(docType.origin || 'CESS').toUpperCase() === 'IDS'
-        ? [
-            '1. College Secretary (Completeness Verification)',
-            '2. Department Chairperson (Endorsement)',
-            '3. IDS Principal (Endorsement)',
-            '4. College Dean (Approval / Higher Endorsement)',
-            '5. College Secretary (Document Release)',
-          ]
-        : [
-            '1. College Secretary (Completeness Verification)',
-            '2. Department Chairperson (Endorsement)',
-            '3. College Dean (Approval / Higher Endorsement)',
-            '4. College Secretary (Document Release)',
-          ];
-
-    const buffer = FileStorageService.buildValidDocxBuffer({
-      title: `MSU-Naawan — ${docType.name}`,
-      subtitle: `${unitTitle} — Official Starter Form Template`,
-      sections: [
-        {
-          heading: '1. Document Overview',
-          lines: [
-            `Document Type: ${docType.name}`,
-            `Academic Unit: ${docType.origin || 'CESS'}`,
-            `Target Audience: ${String(docType.configured_audience || docType.audience || 'all').toUpperCase()}`,
-            `Standard Processing Time: ${docType.standard_processing_days || 3} working day(s)`,
-            `Description: ${docType.description || docType.summary || `${docType.name} official request form.`}`,
-          ],
-        },
-        {
-          heading: '2. Requester Information (Please Fill Out)',
-          lines: [
-            'Full Name: ____________________________________________________',
-            'Student / Employee ID Number: _________________________________',
-            'Institutional Email (@msunaawan.edu.ph): ______________________',
-            'Department / Program: _________________________________________',
-            'Date Filed: ___________________________________________________',
-            'Request Details / Purpose: ____________________________________',
-          ],
-        },
-        {
-          heading: '3. Required Supporting Attachments Checklist',
-          lines: reqLines,
-        },
-        {
-          heading: '4. Official Routing & Sign-Off',
-          lines: routingChain,
-        },
-      ],
-    });
-
-    return {
-      docType,
-      buffer,
-      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      fileName: sanitizeStarterTemplateName(docType.name),
-      isStarterTemplate: true,
-    };
+    // 3. Guaranteed strict-Word OOXML `.docx` official starter template fallback
+    return this.buildStarterTemplateBinary(docType);
   },
 
   /**

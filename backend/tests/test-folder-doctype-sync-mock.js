@@ -393,7 +393,7 @@ async function run() {
         origin: 'CESS',
         audience: 'student',
         standard_processing_days: 4,
-        template_url: '/templates/Scholarship_Endorsement.pdf',
+        template_url: 'https://storage.msunaawan.edu.ph/templates/Scholarship_Endorsement.pdf',
         requirements: [
           { form_name: 'Scholarship Endorsement Form', is_required: true, source_office: 'College Secretary' },
         ],
@@ -690,7 +690,7 @@ async function run() {
     assert.strictEqual(afterColdStart.body.folder.audience, 'faculty', 'Audience must survive runtime cache wipe');
     assert.strictEqual(afterColdStart.body.folder.category, 'financial', 'Category must survive runtime cache wipe');
     assert.strictEqual(afterColdStart.body.folder.purpose, 'Updated for faculty grant filings.', 'Purpose must survive runtime cache wipe');
-    assert.strictEqual(afterColdStart.body.folder.template_url, '/templates/Scholarship_Endorsement.pdf', 'Template URL must survive runtime cache wipe');
+    assert.strictEqual(afterColdStart.body.folder.template_url, 'https://storage.msunaawan.edu.ph/templates/Scholarship_Endorsement.pdf', 'Template URL must survive runtime cache wipe');
     console.log('✅ Test 9 passed: Persisted document_type metadata survives serverless cold-start cache wipe.');
 
     // -----------------------------------------------------------------------

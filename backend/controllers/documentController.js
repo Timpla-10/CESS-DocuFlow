@@ -4,45 +4,53 @@ const DocumentModel = require('../models/documentModel');
 const FileStorageService = require('../services/fileStorageService');
 const { ROLES } = require('../utils/roles');
 
-async function verifyDocumentTypeFileAccess(user, fileId) {
-  if (!user) return;
+function assertUserCanAccessDocType(user, owningType) {
+  if (!user || !owningType) return;
   if (user.role !== ROLES.STUDENT && user.role !== ROLES.FACULTY) return;
 
-  const fileUrl = `/api/document-types/files/${fileId}/download`;
-  try {
-    const allTypes = await DocumentTypeModel.findAll({ includeInactive: true });
-    const owningType = allTypes.find(
-      (t) =>
-        t.template_url === fileUrl ||
-        t.templateDownloadUrl === fileUrl ||
-        (t.requirements || []).some((r) => r.template_url === fileUrl)
+  const expectedAudience = user.role === ROLES.STUDENT ? 'student' : 'faculty';
+  const targetAud = String(
+    owningType.configured_audience || owningType.target_audience || owningType.audience || 'all'
+  ).toLowerCase();
+
+  if (
+    owningType.hasExplicitAudience !== false &&
+    targetAud &&
+    targetAud !== 'both' &&
+    targetAud !== 'all' &&
+    targetAud !== expectedAudience
+  ) {
+    const err = new Error(
+      'Forbidden: You do not have permission to access attachments for this document audience.'
     );
-    if (!owningType) return;
-
-    const expectedAudience = user.role === ROLES.STUDENT ? 'student' : 'faculty';
-    const targetAud = String(owningType.target_audience || owningType.audience || 'both').toLowerCase();
-    if (targetAud && targetAud !== 'both' && targetAud !== 'all' && targetAud !== expectedAudience) {
-      const err = new Error(
-        'Forbidden: You do not have permission to access attachments for this document audience.'
-      );
-      err.status = 403;
-      throw err;
-    }
-
-    if (
-      user.origin &&
-      owningType.origin &&
-      owningType.origin !== 'ALL' &&
-      user.origin !== 'ALL' &&
-      owningType.origin !== user.origin
-    ) {
-      const err = new Error('Forbidden: This attachment belongs to a different academic unit.');
-      err.status = 403;
-      throw err;
-    }
-  } catch (err) {
-    if (err.status === 403) throw err;
+    err.status = 403;
+    throw err;
   }
+
+  if (
+    user.origin &&
+    owningType.origin &&
+    owningType.origin !== 'ALL' &&
+    user.origin !== 'ALL' &&
+    owningType.origin !== user.origin
+  ) {
+    const err = new Error('Forbidden: This attachment belongs to a different academic unit.');
+    err.status = 403;
+    throw err;
+  }
+}
+
+async function verifyDocumentTypeFileAccess(user, fileId) {
+  let owner = null;
+  try {
+    owner = await DocumentTypeModel.findOwnerByFileId(fileId);
+  } catch {
+    return null;
+  }
+  if (owner?.docType) {
+    assertUserCanAccessDocType(user, owner.docType);
+  }
+  return owner;
 }
 
 const DocumentController = {
@@ -245,20 +253,33 @@ const DocumentController = {
   /**
    * GET /api/document-types/files/:fileId/download
    * Authenticated & role-checked binary download for uploaded template / requirement files.
+   * Gracefully falls back to a strict Microsoft Word-valid starter `.docx` when an older
+   * pre-Storage UUID is still linked to an active document type or required form.
    */
   async downloadDocumentTypeFile(req, res, next) {
     try {
-      await verifyDocumentTypeFileAccess(req.user, req.params.fileId);
+      const owner = await verifyDocumentTypeFileAccess(req.user, req.params.fileId);
       const record = await FileStorageService.resolveDocumentTypeFile(req.params.fileId);
-      if (!record) {
-        return res.status(404).json({ error: 'Requested attachment was not found.' });
+      if (record) {
+        return FileStorageService.streamFileResponse(res, {
+          buffer: record.buffer,
+          mimeType: record.mimeType,
+          fileName: FileStorageService.alignFileNameExtensionWithMime(record.fileName, record.mimeType),
+          disposition: 'attachment',
+        });
       }
-      return FileStorageService.streamFileResponse(res, {
-        buffer: record.buffer,
-        mimeType: record.mimeType,
-        fileName: record.fileName,
-        disposition: 'attachment',
-      });
+
+      if (owner?.docType && owner.docType.is_active !== false) {
+        const starter = DocumentTypeModel.buildStarterTemplateBinary(owner.docType, owner.requirement);
+        return FileStorageService.streamFileResponse(res, {
+          buffer: starter.buffer,
+          mimeType: starter.mimeType,
+          fileName: starter.fileName,
+          disposition: 'attachment',
+        });
+      }
+
+      return res.status(404).json({ error: 'Requested attachment was not found.' });
     } catch (err) {
       next(err);
     }
@@ -270,17 +291,28 @@ const DocumentController = {
    */
   async previewDocumentTypeFile(req, res, next) {
     try {
-      await verifyDocumentTypeFileAccess(req.user, req.params.fileId);
+      const owner = await verifyDocumentTypeFileAccess(req.user, req.params.fileId);
       const record = await FileStorageService.resolveDocumentTypeFile(req.params.fileId);
-      if (!record) {
-        return res.status(404).json({ error: 'Requested attachment was not found.' });
+      if (record) {
+        return FileStorageService.streamPreviewResponse(res, {
+          buffer: record.buffer,
+          mimeType: record.mimeType,
+          fileName: FileStorageService.alignFileNameExtensionWithMime(record.fileName, record.mimeType),
+          raw: req.query.raw === 'true',
+        });
       }
-      return FileStorageService.streamPreviewResponse(res, {
-        buffer: record.buffer,
-        mimeType: record.mimeType,
-        fileName: record.fileName,
-        raw: req.query.raw === 'true',
-      });
+
+      if (owner?.docType && owner.docType.is_active !== false) {
+        const starter = DocumentTypeModel.buildStarterTemplateBinary(owner.docType, owner.requirement);
+        return FileStorageService.streamPreviewResponse(res, {
+          buffer: starter.buffer,
+          mimeType: starter.mimeType,
+          fileName: starter.fileName,
+          raw: req.query.raw === 'true',
+        });
+      }
+
+      return res.status(404).json({ error: 'Requested attachment was not found.' });
     } catch (err) {
       next(err);
     }
@@ -334,6 +366,51 @@ const DocumentController = {
         docTypeId: req.params.id,
         count: requirements.length,
         requirements,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * GET /api/document-types/:id/requirements/:formId/download
+   * Streams the requirement's uploaded blank form file or a strict Microsoft Word-valid
+   * `.docx` blank starter form tailored to that specific requirement.
+   */
+  async downloadDocumentTypeRequirement(req, res, next) {
+    try {
+      const file = await DocumentTypeModel.getRequirementTemplateBinary(
+        req.params.id,
+        req.params.formId
+      );
+      assertUserCanAccessDocType(req.user, file.docType);
+      return FileStorageService.streamFileResponse(res, {
+        buffer: file.buffer,
+        mimeType: file.mimeType,
+        fileName: file.fileName,
+        disposition: 'attachment',
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * GET /api/document-types/:id/requirements/:formId/preview
+   * Streams inline preview for a specific required form's blank copy.
+   */
+  async previewDocumentTypeRequirement(req, res, next) {
+    try {
+      const file = await DocumentTypeModel.getRequirementTemplateBinary(
+        req.params.id,
+        req.params.formId
+      );
+      assertUserCanAccessDocType(req.user, file.docType);
+      return FileStorageService.streamPreviewResponse(res, {
+        buffer: file.buffer,
+        mimeType: file.mimeType,
+        fileName: file.fileName,
+        raw: req.query.raw === 'true',
       });
     } catch (err) {
       next(err);

@@ -39,6 +39,8 @@ router.get('/document-types/:id/template/preview', verifyUser, DocumentControlle
 router.put('/document-types/:id/template', verifyUser, requireAction('manage_requirements'), optionalSingleFile(['templateFile', 'template', 'file']), DocumentController.replaceDocumentTypeTemplate);
 router.post('/document-types/:id/template', verifyUser, requireAction('manage_requirements'), optionalSingleFile(['templateFile', 'template', 'file']), DocumentController.replaceDocumentTypeTemplate);
 router.get('/document-types/:id/requirements', verifyUser, DocumentController.getDocumentTypeRequirements);
+router.get('/document-types/:id/requirements/:formId/download', verifyUser, DocumentController.downloadDocumentTypeRequirement);
+router.get('/document-types/:id/requirements/:formId/preview', verifyUser, DocumentController.previewDocumentTypeRequirement);
 router.post('/document-types/:id/requirements', verifyUser, requireAction('manage_requirements'), DocumentController.createDocumentTypeRequirement);
 router.put('/document-types/:id/requirements/:formId', verifyUser, requireAction('manage_requirements'), DocumentController.updateDocumentTypeRequirement);
 router.delete('/document-types/:id/requirements/:formId', verifyUser, requireAction('manage_requirements'), DocumentController.deleteDocumentTypeRequirement);

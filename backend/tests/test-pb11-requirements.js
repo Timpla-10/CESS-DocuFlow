@@ -173,7 +173,7 @@ async function runTests() {
       form_name: 'Official Endorsement Slip (Test Item)',
       is_required: true,
       source_office: "Office of the College Secretary",
-      template_url: '/templates/Test_Endorsement_Template.pdf',
+      template_url: 'https://storage.msunaawan.edu.ph/templates/Test_Endorsement_Template.pdf',
     };
 
     const createRes = await request('/document-types/1/requirements', {
