@@ -263,6 +263,7 @@ function SubjectsHandledEditor({
   errors: Record<string, string>
   onChange: (subjects: ProfileSubject[]) => void
 }) {
+  const toast = useToast()
   const addSubject = () => {
     onChange([
       ...subjects,
