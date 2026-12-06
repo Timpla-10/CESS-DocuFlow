@@ -1,6 +1,6 @@
 import { Bell, Camera, FileSignature, KeyRound, LogOut, Save, Shield, Trash2 } from 'lucide-react'
-import { useState, type ChangeEvent, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useSession, useUser } from '../../app/session'
 import { UploadUserSignatureButton } from '../../components/DocumentSignatures'
 import { Field, Input } from '../../components/form'
@@ -38,10 +38,21 @@ const PREF_OPTIONS: {
 export function AccountPage() {
   const user = useUser()
   const { signOut } = useSession()
+  const location = useLocation()
   const navigate = useNavigate()
   const toast = useToast()
 
   const [notifPref, setNotifPref] = useState<NotificationPreference>(user.notificationPreference ?? 'both')
+
+  useEffect(() => {
+    setNotifPref(user.notificationPreference ?? 'both')
+  }, [user.notificationPreference])
+
+  useEffect(() => {
+    if (location.hash === '#notification-preferences') {
+      document.getElementById('notification-preferences')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }, [location.hash])
   const [notifBusy, setNotifBusy] = useState(false)
   const [avatarBusy, setAvatarBusy] = useState(false)
 
@@ -312,7 +323,7 @@ export function AccountPage() {
       )}
 
       {/* Hybrid Notification Preferences */}
-      <Card className="p-6">
+      <Card id="notification-preferences" className="scroll-mt-20 p-6">
         <CardHeader
           icon={Bell}
           title="Hybrid Notification Preferences"
