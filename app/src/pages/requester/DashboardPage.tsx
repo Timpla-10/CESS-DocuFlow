@@ -176,13 +176,6 @@ function RequesterDashboard() {
               Search, filter, and track where your documents currently are in the college routing pipeline.
             </p>
           </div>
-          <Link
-            to="/app/my-documents"
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-700 hover:text-brand-900"
-          >
-            <span>Open in My Documents</span>
-            <FolderOpen className="size-3.5" />
-          </Link>
         </div>
 
         <FilterBar
