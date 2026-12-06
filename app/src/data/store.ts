@@ -1064,6 +1064,36 @@ export const api = {
     return removedCount
   },
 
+  /** Clear archived, released, or rejected documents from the Archive Vault. */
+  clearArchiveDocuments: (actor: User, docIds?: string[]) => {
+    let removedCount = 0
+    mutate((d) => {
+      if (actor.role !== 'secretary' && actor.role !== 'dean') {
+        throw new FriendlyError('Only the College Secretary or Dean can clear the archive.')
+      }
+      const targetIds = docIds ? new Set(docIds) : null
+      const before = d.documents.length
+      d.documents = d.documents.filter((doc) => {
+        const isArchivedItem = doc.archived || doc.status === 'rejected' || doc.status === 'released'
+        if (!isArchivedItem) return true
+        if (targetIds && !targetIds.has(doc.id)) return true
+        return false
+      })
+      removedCount = before - d.documents.length
+    }, true)
+    return removedCount
+  },
+
+  /** Remove a single archived document from the Archive Vault. */
+  removeArchivedDocument: (actor: User, docId: string) => {
+    mutate((d) => {
+      if (actor.role !== 'secretary' && actor.role !== 'dean') {
+        throw new FriendlyError('Only the College Secretary or Dean can remove archived records.')
+      }
+      d.documents = d.documents.filter((doc) => doc.id !== docId)
+    }, true)
+  },
+
   /** REQ-EXT-1: Add, edit, or remove external offices. */
   saveExternalOffice: (actor: User, item: ExternalOfficeItem) =>
     mutate((d) => {
