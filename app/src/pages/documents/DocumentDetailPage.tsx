@@ -28,7 +28,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { DocumentNumberField } from '../../components/DocumentNumberField'
-import { SignDocumentDialog, SignatureList } from '../../components/DocumentSignatures'
+import { SignDocumentDialog, SignatureList, SignatureMethodSelector } from '../../components/DocumentSignatures'
 import {
   AttachmentList,
   DelayedBadge,
@@ -113,9 +113,10 @@ export function DocumentDetailPage() {
 
   // Review Office form state
   const [reviewKind, setReviewKind] = useState<ReviewKind>('endorse')
+  const [reviewSignatureMethod, setReviewSignatureMethod] = useState<'wet' | 'electronic'>('wet')
   const [reviewRemarks, setReviewRemarks] = useState('')
   const [reviewBusy, setReviewBusy] = useState(false)
-  const [reviewErrors, setReviewErrors] = useState<{ remarks?: string }>({})
+  const [reviewErrors, setReviewErrors] = useState<{ remarks?: string; signature?: string }>({})
 
   // External Office form state (Record transfer to HRMO, Registrar, Budget, etc.)
   const [externalOffice, setExternalOffice] = useState<ExternalOfficeId>(db.externalOffices[0]?.id ?? 'hrmo')
@@ -293,6 +294,7 @@ export function DocumentDetailPage() {
         ? initialKind
         : allowedReviewOpts[0]?.kind ?? 'endorse'
     setReviewKind(defaultKind)
+    setReviewSignatureMethod(user.signatureImage ? 'electronic' : 'wet')
     setReviewRemarks('')
     setReviewErrors({})
     setIsReviewOpen(true)
@@ -446,11 +448,19 @@ export function DocumentDetailPage() {
       toast.error('Reason Required', 'Please provide the disapproval reason.')
       return
     }
+    const isPositiveReview = reviewKind === 'approve' || reviewKind === 'endorse' || reviewKind === 'endorse_higher'
+    if (isPositiveReview && reviewSignatureMethod === 'electronic' && !user.signatureImage) {
+      setReviewErrors({ signature: 'Please upload your e-signature above or switch to Wet Signature.' })
+      toast.error('E-Signature Required', 'Upload your electronic signature before approving with e-signature.')
+      return
+    }
     setReviewBusy(true)
     try {
       await api.recordReview(user, doc.id, {
         kind: reviewKind,
         remarks: reviewRemarks,
+        signatureMethod: isPositiveReview ? reviewSignatureMethod : undefined,
+        signatureImage: isPositiveReview && reviewSignatureMethod === 'electronic' ? user.signatureImage : undefined,
       })
       toast.success(
         reviewKind === 'return'
@@ -1929,6 +1939,18 @@ export function DocumentDetailPage() {
               )}
             </div>
           </div>
+
+          {(reviewKind === 'approve' || reviewKind === 'endorse' || reviewKind === 'endorse_higher') && (
+            <SignatureMethodSelector
+              user={user}
+              method={reviewSignatureMethod}
+              onMethodChange={(next) => {
+                setReviewSignatureMethod(next)
+                if (reviewErrors.signature) setReviewErrors((prev) => ({ ...prev, signature: undefined }))
+              }}
+              error={reviewErrors.signature}
+            />
+          )}
 
           <Field
             label="Remarks / Comments"

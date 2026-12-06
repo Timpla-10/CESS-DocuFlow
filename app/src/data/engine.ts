@@ -739,7 +739,12 @@ export function recordReview(
   db: Database,
   actor: User,
   docId: string,
-  input: { kind: ReviewKind; remarks: string },
+  input: {
+    kind: ReviewKind
+    remarks: string
+    signatureMethod?: 'wet' | 'electronic'
+    signatureImage?: string
+  },
   at: string,
 ): DocRecord {
   const office = officeOf(actor)
@@ -781,6 +786,34 @@ export function recordReview(
     doc.route.splice(doc.routeIndex + 1, 0, ...extra)
   }
 
+  const signatureMethod = input.signatureMethod
+  if (signatureMethod === 'electronic') {
+    const alreadySigned = doc.signatures?.some((s) => s.signerId === actor.id && s.revision === doc.revision)
+    if (!alreadySigned) {
+      if (!input.signatureImage || !isSignatureImage(input.signatureImage)) {
+        throw new FriendlyError('Please upload or select a valid electronic signature before approving with e-signature.')
+      }
+      const signatures = (doc.signatures ??= [])
+      signatures.push({
+        id: nextId(db, 'signature-'),
+        signerId: actor.id,
+        signerName: actor.name,
+        office,
+        signedAt: at,
+        revision: doc.revision,
+        image: input.signatureImage,
+      })
+    }
+  }
+
+  const methodTag =
+    signatureMethod === 'electronic'
+      ? '[Electronic Signature]'
+      : signatureMethod === 'wet'
+      ? '[Wet Signature]'
+      : ''
+  const combinedRemarks = [methodTag, remarks].filter(Boolean).join(' ') || undefined
+
   const next = doc.route[doc.routeIndex + 1]
   const isApproval = input.kind === 'approve'
   addHistory(
@@ -791,7 +824,8 @@ export function recordReview(
       actorName: actor.name,
       action: isApproval ? 'approved' : 'endorsed',
       target: !isApproval && next ? (next.label ?? OFFICE_LABEL[next.office]) : undefined,
-      remarks,
+      remarks: combinedRemarks,
+      signatureMethod,
     },
     db,
   )
@@ -1010,6 +1044,7 @@ export function postNotice(
           u.role === 'ids_principal' ||
           u.role === 'ovcaa' ||
           u.role === 'vcaf' ||
+          u.role === 'ovcsas' ||
           u.role === 'chancellor')
       )
         return true
@@ -1092,6 +1127,7 @@ export function publishDraftNotice(db: Database, actor: User, id: string, at: st
         u.role === 'ids_principal' ||
         u.role === 'ovcaa' ||
         u.role === 'vcaf' ||
+        u.role === 'ovcsas' ||
         u.role === 'chancellor')
     )
       return true

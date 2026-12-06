@@ -29,23 +29,28 @@ export function Field({
   const hintId = `${id}-hint`
   const errId = `${id}-err`
   const describedBy = [hint ? hintId : null, error ? errId : null].filter(Boolean).join(' ') || undefined
+  const childId = isValidElement(children) && children.props.id ? children.props.id : id
   const control = isValidElement(children)
-  ? cloneElement(children, { id, 'aria-describedby': describedBy, 'aria-invalid': !!error })
+    ? cloneElement(children, { id: childId, 'aria-describedby': describedBy, 'aria-invalid': Boolean(error) })
     : children
   return (
     <div className={className}>
-      <label htmlFor={id} className="mb-2 flex min-h-[22px] items-center justify-between gap-2 text-sm font-semibold text-ink-800">
+      <label htmlFor={childId} className="mb-2 flex min-h-[22px] items-center justify-between gap-2 text-sm font-semibold text-ink-800">
         <span className="inline-flex items-center gap-1.5 min-w-0">
           <span>{label}</span>
           {hint && <InfoTooltip content={hint} />}
         </span>
-        {required && <span className="shrink-0 text-xs font-semibold text-brand-700">Required</span>}
+        {required && (
+          <span className={cn('shrink-0 text-xs font-semibold transition-colors', error ? 'text-danger-600 font-bold' : 'text-brand-700')}>
+            Required
+          </span>
+        )}
         {optional && <span className="shrink-0 text-xs font-medium text-ink-500">Optional</span>}
       </label>
       {control}
       {hint && <span id={hintId} className="sr-only">{hint}</span>}
       {error && (
-        <p id={errId} className="mt-1.5 flex items-start gap-1.5 text-[13px] font-medium text-danger-700" role="alert">
+        <p id={errId} className="mt-1.5 flex items-start gap-1.5 text-[13px] font-medium text-danger-700 animate-in fade-in duration-200" role="alert">
           <AlertCircle className="mt-px size-3.5 shrink-0" aria-hidden />
           {error}
         </p>
@@ -55,9 +60,9 @@ export function Field({
 }
 
 const controlBase =
-  'block w-full rounded-lg bg-white text-sm text-ink-900 ring-1 ring-inset ring-ink-200 transition-shadow ' +
+  'block w-full rounded-lg bg-white text-sm text-ink-900 ring-1 ring-inset ring-ink-200 transition-all ' +
   'placeholder:text-ink-400 hover:ring-ink-300 focus:outline-none focus:ring-2 focus:ring-brand-500 ' +
-  'aria-[invalid=true]:ring-danger-500 aria-[invalid=true]:bg-danger-50/40 disabled:bg-ink-50 disabled:text-ink-500'
+  'aria-invalid:ring-2 aria-invalid:ring-danger-500 aria-invalid:border-danger-500 aria-invalid:bg-danger-50/40 aria-invalid:focus:ring-danger-500 aria-invalid:focus:border-danger-600 disabled:bg-ink-50 disabled:text-ink-500'
 
 export function Input({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
   return <input className={cn(controlBase, 'h-10 px-3.5', className)} {...rest} />
@@ -117,6 +122,8 @@ export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSel
               'size-4 transform-gpu transition-all duration-300 [transition-timing-function:cubic-bezier(0.16,1,0.3,1)]',
               disabled
                 ? 'text-ink-300'
+                : ariaInvalid
+                ? 'text-danger-500'
                 : isFocused
                 ? 'text-brand-600'
                 : 'text-ink-500 group-hover:translate-y-0.5 group-hover:text-brand-600',

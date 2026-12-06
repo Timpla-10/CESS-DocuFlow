@@ -2,16 +2,19 @@ import { Award, BookOpen, FileText, Plus, Save, UserRound, X } from 'lucide-reac
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
+import { UploadUserSignatureButton } from '../../components/DocumentSignatures'
 import { Field, Input, Select, Textarea } from '../../components/form'
 import { useToast } from '../../components/Toast'
-import { Badge, Button, Card } from '../../components/ui'
+import { Avatar, Badge, Button, Card } from '../../components/ui'
 import { FriendlyError } from '../../content/language'
 import {
   CREDENTIAL_CATEGORIES, CREDENTIAL_FILE_LIMIT_MB, PROFILE_ENTRY_LIMIT, credentialFileError,
   facultyProfileErrors, loadFacultyDirectoryFields, loadFacultyProfile, newProfile, saveFacultyProfile,
-  type Credential, type CredentialCategory, type FacultyProfile, type FacultyProfileFields, type PendingCredential, type ProfileEntry,
+  type Credential, type CredentialCategory, type FacultyProfile, type FacultyProfileFields, type PendingCredential, type ProfileEntry, type ProfileSubject,
 } from '../../data/facultyProfiles'
+import { api } from '../../data/store'
 import type { User } from '../../data/types'
+import { saveUploadedFile } from '../../lib/storedFiles'
 import { CredentialPreview } from './CredentialPreview'
 import { FacultyDirectory } from '../info/FacultyDirectoryPage'
 
@@ -48,7 +51,7 @@ function FacultyProfileWorkspace({ user }: { user: User }) {
       <header className="flex items-start gap-4 rounded-2xl border border-brand-200/70 bg-brand-50 p-4 sm:items-center sm:p-6">
         <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-brand-600 text-white"><UserRound className="size-5" aria-hidden /></span>
         <div className="min-w-0">
-          <h1 className="text-xl font-extrabold text-brand-900 sm:text-2xl">Faculty Profile</h1>
+          <h1 className="text-xl font-extrabold text-brand-900 sm:text-2xl">CESS Faculty Profile</h1>
         </div>
       </header>
       {failure && <Card className="space-y-3 p-4"><p role="alert" className="text-sm text-danger-800">{failure}</p><Button variant="secondary" onClick={() => { setFailure(''); setRetry((value) => value + 1) }}>Try again</Button></Card>}
@@ -93,6 +96,7 @@ function ProfileEditor({ initial, user, onCancel, onSaved }: {
     setBusy(true)
     try {
       const updated = await saveFacultyProfile(user, { ...draft, keep: draft.credentials.map((item) => item.id), uploads })
+      api.syncOwnFacultySubjects(user, updated.subjects ?? [])
       toast.success('Faculty profile saved')
       onSaved(updated)
     } catch (error) {
@@ -105,7 +109,19 @@ function ProfileEditor({ initial, user, onCancel, onSaved }: {
       <form ref={form} onSubmit={save} noValidate className="space-y-5">
         <fieldset disabled={busy} className="min-w-0 space-y-5">
           <Card className="space-y-4 p-4 sm:p-6">
-            <h2 className="text-base font-bold">Personal and professional details</h2>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <Avatar name={draft.name || user.name} src={user.avatarUrl} size="lg" />
+                <h2 className="text-base font-bold">Personal and professional details</h2>
+              </div>
+              <UploadUserSignatureButton user={user} compact />
+            </div>
+            {user.signatureImage && (
+              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-ink-100 bg-ink-50/70 px-3 py-2">
+                <span className="text-xs font-semibold text-ink-600">Saved E-Signature:</span>
+                <img src={user.signatureImage} alt={`Electronic signature of ${user.name}`} className="h-10 max-w-full rounded bg-white px-2 py-1 object-contain" />
+              </div>
+            )}
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Full name" required error={errors.name}><Input required value={draft.name} maxLength={100} onChange={(e) => setField('name', e.target.value)} /></Field>
               <Field label="Professional title" required error={errors.title}><Input required value={draft.title} maxLength={120} onChange={(e) => setField('title', e.target.value)} /></Field>
@@ -120,6 +136,12 @@ function ProfileEditor({ initial, user, onCancel, onSaved }: {
             <EntryEditor group="education" entries={draft.education} errors={errors} onChange={(entries) => setField('education', entries)} />
             <EntryEditor group="accomplishments" entries={draft.accomplishments} errors={errors} onChange={(entries) => setField('accomplishments', entries)} />
           </div>
+
+          <SubjectsHandledEditor
+            subjects={draft.subjects ?? []}
+            errors={errors}
+            onChange={(subjects) => setField('subjects', subjects)}
+          />
 
           <Card className="space-y-4 p-4 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -224,5 +246,143 @@ function CredentialUpload({ onClose, onAdd }: { onClose: () => void; onAdd: (ite
         <Field label="Credential file" required error={file || attempted ? credentialFileError(file) : undefined}><Input type="file" required accept=".pdf,.png,.jpg,.jpeg" className="h-auto py-2" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></Field>
       </form>
     </Dialog>
+  )
+}
+
+function SubjectsHandledEditor({
+  subjects,
+  errors,
+  onChange,
+}: {
+  subjects: ProfileSubject[]
+  errors: Record<string, string>
+  onChange: (subjects: ProfileSubject[]) => void
+}) {
+  const addSubject = () => {
+    onChange([
+      ...subjects,
+      { id: crypto.randomUUID(), code: '', title: '', semester: '1st Semester', academicYear: '2026-2027', syllabusFile: '' },
+    ])
+  }
+
+  const updateSubject = (id: string, patch: Partial<ProfileSubject>) => {
+    onChange(subjects.map((s) => (s.id === id ? { ...s, ...patch } : s)))
+  }
+
+  return (
+    <Card className="p-4 sm:p-6">
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-base font-bold">
+              <BookOpen className="size-4 text-brand-600" aria-hidden />
+              Subjects Handled &amp; Course Syllabi
+            </h2>
+            <p className="mt-0.5 text-xs text-ink-600">
+              List the courses you handle and attach your course syllabus so students and colleagues can view them in your profile.
+            </p>
+          </div>
+          <Button icon={Plus} variant="secondary" size="sm" onClick={addSubject}>
+            Add subject
+          </Button>
+        </div>
+
+        {subjects.length === 0 ? (
+          <p className="rounded-lg bg-ink-50 p-3 text-sm text-ink-600">
+            No subjects added yet. Click &ldquo;Add subject&rdquo; to list the courses you handle.
+          </p>
+        ) : (
+          <div className="space-y-3">
+            {subjects.map((subj, idx) => (
+              <fieldset key={subj.id} className="min-w-0 rounded-xl border border-ink-200 px-3 pb-3 pt-2 sm:px-4">
+                <legend className="px-1 text-sm font-semibold text-ink-700">
+                  {subj.code.trim() || `Subject ${idx + 1}`}
+                </legend>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="Course code" required error={errors[`subject-${subj.id}-code`]}>
+                    <Input
+                      required
+                      maxLength={30}
+                      placeholder="e.g. EDUC 101"
+                      value={subj.code}
+                      onChange={(e) => updateSubject(subj.id, { code: e.target.value })}
+                    />
+                  </Field>
+                  <Field label="Course title" required error={errors[`subject-${subj.id}-title`]}>
+                    <Input
+                      required
+                      maxLength={160}
+                      placeholder="e.g. The Child and Adolescent Learners"
+                      value={subj.title}
+                      onChange={(e) => updateSubject(subj.id, { title: e.target.value })}
+                    />
+                  </Field>
+                  <Field label="Semester" optional>
+                    <Input
+                      maxLength={40}
+                      placeholder="e.g. 1st Semester"
+                      value={subj.semester ?? ''}
+                      onChange={(e) => updateSubject(subj.id, { semester: e.target.value })}
+                    />
+                  </Field>
+                  <Field label="Academic year" optional>
+                    <Input
+                      maxLength={20}
+                      placeholder="e.g. 2026-2027"
+                      value={subj.academicYear ?? ''}
+                      onChange={(e) => updateSubject(subj.id, { academicYear: e.target.value })}
+                    />
+                  </Field>
+                  <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-ink-50 p-2.5">
+                    <div className="min-w-0 text-xs">
+                      <span className="font-semibold text-ink-700">Course syllabus: </span>
+                      <span className="text-ink-600 wrap-anywhere">
+                        {subj.syllabusFile || 'No syllabus uploaded'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-brand-200 bg-white px-2.5 py-1 text-xs font-semibold text-brand-800 hover:bg-brand-50">
+                        <span>{subj.syllabusFile ? 'Replace syllabus' : 'Upload syllabus'}</span>
+                        <input
+                          type="file"
+                          accept=".pdf,.doc,.docx"
+                          className="sr-only"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0]
+                            e.target.value = ''
+                            if (!file) return
+                            const url = await saveUploadedFile(file)
+                            updateSubject(subj.id, { syllabusFile: file.name, syllabusUrl: url })
+                          }}
+                        />
+                      </label>
+                      {subj.syllabusFile && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => updateSubject(subj.id, { syllabusFile: '', syllabusUrl: '' })}
+                        >
+                          Clear
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        icon={X}
+                        onClick={() => onChange(subjects.filter((s) => s.id !== subj.id))}
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              </fieldset>
+            ))}
+          </div>
+        )}
+      </div>
+    </Card>
   )
 }

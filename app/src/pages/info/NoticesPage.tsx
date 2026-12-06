@@ -89,6 +89,7 @@ export function NoticesPage() {
   const [editFileName, setEditFileName] = useState('')
   const [editUploadedFile, setEditUploadedFile] = useState<File | null>(null)
   const [isUpdating, setIsUpdating] = useState(false)
+  const [editTitleError, setEditTitleError] = useState<string | null>(null)
 
   // Delete notice state
   const [deletingNotice, setDeletingNotice] = useState<Notice | null>(null)
@@ -107,7 +108,7 @@ export function NoticesPage() {
     if (aud === 'faculty' && user.role === 'faculty') return true
     if (
       aud === 'reviewers' &&
-      ['chairperson', 'dean', 'ids_principal', 'ovcaa', 'vcaf', 'chancellor'].includes(user.role)
+      ['chairperson', 'dean', 'ids_principal', 'ovcaa', 'vcaf', 'ovcsas', 'chancellor'].includes(user.role)
     )
       return true
     if (aud === 'staff' && ['secretary', 'admin', 'faculty'].includes(user.role)) return true
@@ -245,15 +246,18 @@ export function NoticesPage() {
     setEditContent(n.content || '')
     setEditFileName(n.fileName)
     setEditUploadedFile(null)
+    setEditTitleError(null)
   }
 
   const handleUpdate = async (e: FormEvent) => {
     e.preventDefault()
     if (!editingNotice) return
     if (!editTitle.trim()) {
+      setEditTitleError('Please enter a title for this announcement.')
       toast.error('Validation Error', 'Please enter a title for this announcement.')
       return
     }
+    setEditTitleError(null)
 
     setIsUpdating(true)
     try {
@@ -274,6 +278,7 @@ export function NoticesPage() {
         'Changes saved successfully.',
       )
       setEditingNotice(null)
+      setEditTitleError(null)
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Update failed.'
       toast.error('Unable to Update', msg)
@@ -605,7 +610,10 @@ export function NoticesPage() {
       {/* Create / Publish Announcement Dialog */}
       <Dialog
         open={isPostOpen}
-        onClose={() => setIsPostOpen(false)}
+        onClose={() => {
+          setIsPostOpen(false)
+          setFormErrors({})
+        }}
         size="lg"
         title="Draft or Publish Announcement"
         description="Draft or officially release institutional notices and meeting minutes with designated target audiences and active dates."
@@ -614,7 +622,10 @@ export function NoticesPage() {
           <>
             <Button
               variant="secondary"
-              onClick={() => setIsPostOpen(false)}
+              onClick={() => {
+                setIsPostOpen(false)
+                setFormErrors({})
+              }}
               disabled={isPosting}
             >
               Cancel
@@ -805,14 +816,24 @@ export function NoticesPage() {
       {/* Edit Announcement Dialog */}
       <Dialog
         open={!!editingNotice}
-        onClose={() => setEditingNotice(null)}
+        onClose={() => {
+          setEditingNotice(null)
+          setEditTitleError(null)
+        }}
         size="lg"
         title="Edit Announcement"
         description="Update publishing status, audience routing, active dates, or announcement contents."
         busy={isUpdating}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setEditingNotice(null)} disabled={isUpdating}>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setEditingNotice(null)
+                setEditTitleError(null)
+              }}
+              disabled={isUpdating}
+            >
               Cancel
             </Button>
             <Button onClick={handleUpdate} loading={isUpdating}>
@@ -876,11 +897,14 @@ export function NoticesPage() {
             />
           </Field>
 
-          <Field label="Announcement Title" required>
+          <Field label="Announcement Title" required error={editTitleError}>
             <Input
               type="text"
               value={editTitle}
-              onChange={(e) => setEditTitle(e.target.value)}
+              onChange={(e) => {
+                setEditTitle(e.target.value)
+                if (editTitleError) setEditTitleError(null)
+              }}
               required
             />
           </Field>

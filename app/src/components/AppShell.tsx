@@ -78,11 +78,7 @@ export function AppShell() {
           isLocked ? 'lg:pl-[264px]' : 'lg:pl-[72px]'
         )}
       >
-        <TopBar
-          onMenu={() => setDrawer(true)}
-          isLocked={isLocked}
-          onToggleLock={toggleLock}
-        />
+        <TopBar onMenu={() => setDrawer(true)} />
         <main id="main" className="mx-auto w-full min-w-0 max-w-[1440px] px-2.5 pb-20 pt-4 2xl:max-w-[1560px] sm:px-6 sm:pt-6 lg:px-8 lg:pt-8">
           <Outlet />
         </main>
@@ -155,6 +151,22 @@ function Sidebar({
           )}
         </div>
 
+        {/* Expand toggle in collapsed rail mode */}
+        {!isExpanded && onToggleLock && (
+          <div className="px-2 pb-1">
+            <Tooltip content="Expand sidebar" placement="right" className="w-full justify-center">
+              <button
+                type="button"
+                onClick={onToggleLock}
+                className="flex w-full items-center justify-center rounded-xl p-2 text-brand-200 transition-colors hover:bg-white/10 hover:text-white"
+                aria-label="Expand sidebar"
+              >
+                <Menu className="size-5" aria-hidden />
+              </button>
+            </Tooltip>
+          </div>
+        )}
+
         {/* User identification card */}
         {isExpanded ? (
           <div className="mx-4 mb-2 mt-2 rounded-xl bg-white/[0.09] p-3 ring-1 ring-inset ring-white/15">
@@ -162,11 +174,11 @@ function Sidebar({
             <p className="mt-0.5 truncate text-sm font-bold">{formatRoleTitle(user)}</p>
           </div>
         ) : (
-          <Tooltip content={`Signed in as ${user.name} (${ROLE_LABEL[user.role]})`} placement="right">
+          <Tooltip content={`Signed in as ${user.name} (${ROLE_LABEL[user.role]})`} placement="right" className="w-full justify-center">
             <div
-              className="mx-2 mb-2 mt-2 flex items-center justify-center rounded-xl bg-white/[0.09] py-2 px-1 ring-1 ring-inset ring-white/15 cursor-help"
+              className="mx-2 mb-2 mt-2 flex w-full items-center justify-center rounded-xl bg-white/[0.09] py-2 px-1 ring-1 ring-inset ring-white/15 cursor-help"
             >
-              <Avatar name={user.name} size="sm" />
+              <Avatar name={user.name} src={user.avatarUrl} size="sm" />
             </div>
           </Tooltip>
         )}
@@ -183,7 +195,7 @@ function Sidebar({
                 </Tooltip>
               )}
               {s.heading && !isExpanded && i > 0 && (
-                <Tooltip content={`Section: ${s.heading}`} placement="right">
+                <Tooltip content={`Section: ${s.heading}`} placement="right" className="w-full justify-center">
                   <div className="mx-auto my-2.5 h-0.5 w-6 rounded-full bg-white/20 transition-colors hover:bg-white/60 cursor-help" />
                 </Tooltip>
               )}
@@ -244,15 +256,7 @@ function Sidebar({
   )
 }
 
-function TopBar({
-  onMenu,
-  isLocked,
-  onToggleLock,
-}: {
-  onMenu: () => void
-  isLocked: boolean
-  onToggleLock: () => void
-}) {
+function TopBar({ onMenu }: { onMenu: () => void }) {
   return (
     <header className="sticky top-0 z-20 flex h-14 sm:h-16 w-full min-w-0 max-w-full items-center gap-1.5 sm:gap-3 border-b border-ink-100 bg-white/80 px-2 sm:px-6 lg:px-8 backdrop-blur-xl">
       {/* Mobile hamburger */}
@@ -264,20 +268,6 @@ function TopBar({
       >
         <Menu className="size-4.5 sm:size-5 shrink-0" aria-hidden />
       </button>
-
-      {/* Desktop hamburger toggle: only rendered when sidebar is collapsed (rail mode) */}
-      {!isLocked && (
-        <Tooltip content="Expand sidebar">
-          <button
-            type="button"
-            onClick={onToggleLock}
-            className="hidden lg:grid size-10 place-items-center rounded-lg text-ink-600 hover:bg-brand-50 hover:text-brand-900 transition-colors"
-            aria-label="Expand sidebar"
-          >
-            <Menu className="size-5" aria-hidden />
-          </button>
-        </Tooltip>
-      )}
 
       <div className="min-w-0 shrink lg:hidden">
         <div className="hidden min-[440px]:block">
@@ -476,7 +466,7 @@ function UserMenu() {
         aria-expanded={open}
         className="flex items-center gap-1.5 sm:gap-2.5 rounded-xl p-0.5 sm:py-1 sm:pl-1 sm:pr-2 transition-colors hover:bg-brand-50"
       >
-        <Avatar name={user.name} className="size-7 sm:size-9 text-[11px] sm:text-xs" />
+        <Avatar name={user.name} src={user.avatarUrl} className="size-7 sm:size-9 text-[11px] sm:text-xs" />
         <span className="hidden text-left leading-tight sm:block">
           <span className="block text-sm font-semibold text-ink-900">{user.name}</span>
           <span className="block text-xs text-ink-500">{user.position}</span>
@@ -503,8 +493,8 @@ function UserMenu() {
           <button
             type="button"
             onClick={() => {
-              signOut()
               navigate('/sign-in', { replace: true, state: { signedOut: true } })
+              signOut()
             }}
             className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-ink-700 hover:bg-brand-50 hover:text-brand-800"
           >

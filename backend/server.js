@@ -9,7 +9,7 @@ const { sanitizeForLog } = require('./services/authService');
 const app = express();
 
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '30mb' }));
 
 // Swagger API Documentation (Interactive UI & Raw JSON Spec)
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec, {

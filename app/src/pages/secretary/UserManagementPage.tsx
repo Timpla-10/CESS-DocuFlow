@@ -23,7 +23,33 @@ import { api, useDb } from '../../data/store'
 import type { NotificationPreference, Origin, PendingRegistration, Role, User, WhitelistEntry } from '../../data/types'
 import { formatDate } from '../../lib/time'
 
-const ALL_ROLES: Role[] = ['student', 'faculty', 'secretary', 'chairperson', 'ids_principal', 'dean', 'ovcaa', 'vcaf', 'chancellor']
+const ALL_ROLES: Role[] = ['student', 'faculty', 'secretary', 'chairperson', 'ids_principal', 'dean', 'ovcaa', 'vcaf', 'ovcsas', 'chancellor']
+
+const STUDENT_PROGRAMS = [
+  'BSEd English',
+  'BSEd Filipino',
+  'BSEd Mathematics',
+  'BSEd Science',
+  'BSEd Social Studies',
+  'BEEd General Curriculum',
+  'BA Social Sciences',
+  'IDS Senior High School - STEM',
+  'IDS Senior High School - HUMSS',
+  'IDS Junior High School',
+] as const
+
+const STUDENT_YEAR_LEVELS = [
+  '1st Year',
+  '2nd Year',
+  '3rd Year',
+  '4th Year',
+  'Grade 7',
+  'Grade 8',
+  'Grade 9',
+  'Grade 10',
+  'Grade 11',
+  'Grade 12',
+] as const
 
 interface ParsedRow {
   idNumber: string
@@ -70,6 +96,8 @@ export function UserManagementPage() {
   const [uRole, setURole] = useState<Role>('student')
   const [uOrigin, setUOrigin] = useState<Origin>('CESS')
   const [uDept, setUDept] = useState('')
+  const [uProgram, setUProgram] = useState('BSEd English')
+  const [uYear, setUYear] = useState('1st Year')
   const [uPos, setUPos] = useState('')
   const [uNotifPref, setUNotifPref] = useState<NotificationPreference>('both')
   const [userBusy, setUserBusy] = useState(false)
@@ -86,6 +114,8 @@ export function UserManagementPage() {
 
   const [whitelistSearch, setWhitelistSearch] = useState('')
   const [whitelistRoleFilter, setWhitelistRoleFilter] = useState('all')
+  const [deleteWhitelistTarget, setDeleteWhitelistTarget] = useState<WhitelistEntry | null>(null)
+  const [deleteWhitelistBusy, setDeleteWhitelistBusy] = useState(false)
 
   // ---------------------------------------------------------------------------
   // TAB 3: Pending Approvals & Rejection Dialog State
@@ -165,10 +195,66 @@ export function UserManagementPage() {
     setURole(u.role)
     setUOrigin(u.origin ?? 'CESS')
     setUDept(u.department)
-    setUPos(u.position)
+
+    if (u.role === 'student') {
+      const parts = u.department.split(',').map((s) => s.trim())
+      if (parts.length >= 2) {
+        setUProgram(parts[0])
+        setUYear(parts[1])
+      } else {
+        const matchedYear = STUDENT_YEAR_LEVELS.find((y) => u.department.includes(y))
+        if (matchedYear) {
+          setUYear(matchedYear)
+          setUProgram(u.department.replace(matchedYear, '').replace(/[,-]/g, '').trim() || 'BSEd English')
+        } else {
+          setUProgram(u.department || 'BSEd English')
+          setUYear('1st Year')
+        }
+      }
+    } else {
+      setUProgram('BSEd English')
+      setUYear('1st Year')
+    }
+
+    setUPos(u.position || (u.role === 'student' ? 'Student' : ROLE_LABEL[u.role]))
     setUNotifPref(u.notificationPreference ?? 'both')
     setUserErrors({})
     setIsUserModalOpen(true)
+  }
+
+  const handleRoleChange = (newRole: Role) => {
+    setURole(newRole)
+    if (newRole === 'student') {
+      setUPos('Student')
+    } else if (newRole === 'faculty') {
+      if (uPos === 'Student' || ALL_ROLES.some((r) => ROLE_LABEL[r] === uPos)) {
+        setUPos('')
+      }
+    } else {
+      if (!uPos || uPos === 'Student' || ALL_ROLES.some((r) => ROLE_LABEL[r] === uPos)) {
+        setUPos(ROLE_LABEL[newRole])
+      }
+    }
+    if (userErrors.position) {
+      setUserErrors((prev) => {
+        const next = { ...prev }
+        delete next.position
+        return next
+      })
+    }
+  }
+
+  const handleOriginChange = (newOrigin: Origin) => {
+    setUOrigin(newOrigin)
+    if (uRole === 'student') {
+      if (newOrigin === 'IDS' && !uProgram.startsWith('IDS')) {
+        setUProgram('IDS Senior High School - STEM')
+        setUYear('Grade 11')
+      } else if (newOrigin === 'CESS' && uProgram.startsWith('IDS')) {
+        setUProgram('BSEd English')
+        setUYear('1st Year')
+      }
+    }
   }
 
   const handleSaveUser = async (e: FormEvent) => {
@@ -183,11 +269,33 @@ export function UserManagementPage() {
     } else if (!trimmedEmail.endsWith('@msunaawan.edu.ph')) {
       errors.email = 'Email must end with @msunaawan.edu.ph.'
     }
-    if (!uDept.trim()) {
-      errors.department = 'Department or academic program is required.'
+
+    let finalDepartment = uDept.trim()
+    if (uRole === 'student') {
+      if (!uProgram) {
+        errors.program = 'Academic program is required.'
+      }
+      if (!uYear) {
+        errors.year = 'Year level is required.'
+      }
+      finalDepartment = `${uProgram}, ${uYear}`
+    } else {
+      if (!uDept.trim()) {
+        errors.department = 'Department or academic unit is required.'
+      }
     }
-    if (!uPos.trim()) {
-      errors.position = 'Position or designation is required.'
+
+    let finalPosition = uPos.trim()
+    if (uRole === 'student') {
+      finalPosition = 'Student'
+    } else if (uRole === 'faculty') {
+      if (!finalPosition) {
+        errors.position = 'Academic rank or plantilla position is required for faculty.'
+      }
+    } else {
+      if (!finalPosition) {
+        finalPosition = ROLE_LABEL[uRole]
+      }
     }
 
     if (Object.keys(errors).length > 0) {
@@ -206,15 +314,16 @@ export function UserManagementPage() {
         email: trimmedEmail,
         role: uRole,
         origin: uRole === 'student' || uRole === 'faculty' ? uOrigin : undefined,
-        department: uDept.trim(),
-        position: uPos.trim(),
+        department: finalDepartment,
+        position: finalPosition,
         notificationPreference: uNotifPref,
       })
+
+      setIsUserModalOpen(false)
       toast.success(
         editingUserId ? 'Account Updated' : 'Account Created',
         `Successfully saved account for ${uName.trim()} (${ROLE_LABEL[uRole]}).`,
       )
-      setIsUserModalOpen(false)
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Unable to save user account.'
       toast.error('Save Failed', msg)
@@ -362,14 +471,22 @@ export function UserManagementPage() {
     toast.info('Template Downloaded', `Downloaded template: ${dlName}`)
   }
 
-  const handleDeleteWhitelist = async (entry: WhitelistEntry) => {
-    if (!window.confirm(`Remove ${entry.name} (${entry.email}) from the whitelist?`)) return
+  const handleOpenDeleteWhitelist = (entry: WhitelistEntry) => {
+    setDeleteWhitelistTarget(entry)
+  }
+
+  const handleConfirmDeleteWhitelist = async () => {
+    if (!deleteWhitelistTarget) return
+    setDeleteWhitelistBusy(true)
     try {
-      await api.deleteWhitelistEntry(currentUser, entry.id)
-      toast.info('Whitelist Entry Removed', `${entry.name} was removed from the whitelist.`)
+      await api.deleteWhitelistEntry(currentUser, deleteWhitelistTarget.id)
+      toast.info('Whitelist Entry Removed', `${deleteWhitelistTarget.name} was removed from the whitelist.`)
+      setDeleteWhitelistTarget(null)
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Unable to delete.'
+      const msg = err instanceof Error ? err.message : 'Unable to remove whitelist entry.'
       toast.error('Delete Failed', msg)
+    } finally {
+      setDeleteWhitelistBusy(false)
     }
   }
 
@@ -958,7 +1075,7 @@ export function UserManagementPage() {
                             size="sm"
                             variant="ghost"
                             icon={Trash2}
-                            onClick={() => handleDeleteWhitelist(w)}
+                            onClick={() => handleOpenDeleteWhitelist(w)}
                             aria-label={`Remove ${w.name}`}
                           />
                         </td>
@@ -1097,7 +1214,7 @@ export function UserManagementPage() {
 
           <div className="grid grid-cols-2 gap-5">
             <Field label="Official Role" required>
-              <Select value={uRole} onChange={(e) => setURole(e.target.value as Role)}>
+              <Select value={uRole} onChange={(e) => handleRoleChange(e.target.value as Role)}>
                 {ALL_ROLES.map((r) => (
                   <option key={r} value={r}>
                     {ROLE_LABEL[r]}
@@ -1106,39 +1223,132 @@ export function UserManagementPage() {
               </Select>
             </Field>
 
-            {(uRole === 'student' || uRole === 'faculty') && (
+            {uRole === 'student' || uRole === 'faculty' ? (
               <Field label="Unit / Origin" hint="Designate campus affiliation for document routing." required>
-                <Select value={uOrigin} onChange={(e) => setUOrigin(e.target.value as Origin)}>
+                <Select value={uOrigin} onChange={(e) => handleOriginChange(e.target.value as Origin)}>
                   <option value="CESS">CESS Main Campus</option>
                   <option value="IDS">Integrated Developmental School (IDS)</option>
                 </Select>
               </Field>
+            ) : (
+              <div className="flex flex-col justify-end">
+                <p className="text-xs text-ink-500 pb-2.5">
+                  Administrative officers review submissions across college units.
+                </p>
+              </div>
             )}
           </div>
 
-          <Field label="Department / Program" required error={userErrors.department}>
-            <Input
-              value={uDept}
-              onChange={(e) => {
-                setUDept(e.target.value)
-                if (userErrors.department) setUserErrors((prev) => ({ ...prev, department: '' }))
-              }}
-              placeholder="e.g. BSEd English, DSEE, or IDS Science"
-              required
-            />
-          </Field>
+          {/* Conditional Dropdowns: Program and Year appear ONLY when Student is selected */}
+          {uRole === 'student' ? (
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+              <Field label="Academic Program" required error={userErrors.program}>
+                <Select
+                  value={uProgram}
+                  onChange={(e) => {
+                    setUProgram(e.target.value)
+                    if (userErrors.program) setUserErrors((prev) => ({ ...prev, program: '' }))
+                  }}
+                >
+                  {!STUDENT_PROGRAMS.includes(uProgram as any) && uProgram && (
+                    <option value={uProgram}>{uProgram}</option>
+                  )}
+                  <optgroup label="CESS College Degree Programs">
+                    <option value="BSEd English">BSEd English</option>
+                    <option value="BSEd Filipino">BSEd Filipino</option>
+                    <option value="BSEd Mathematics">BSEd Mathematics</option>
+                    <option value="BSEd Science">BSEd Science</option>
+                    <option value="BSEd Social Studies">BSEd Social Studies</option>
+                    <option value="BEEd General Curriculum">BEEd General Curriculum</option>
+                    <option value="BA Social Sciences">BA Social Sciences</option>
+                  </optgroup>
+                  <optgroup label="Integrated Developmental School (IDS)">
+                    <option value="IDS Senior High School - STEM">IDS Senior High School - STEM</option>
+                    <option value="IDS Senior High School - HUMSS">IDS Senior High School - HUMSS</option>
+                    <option value="IDS Junior High School">IDS Junior High School</option>
+                  </optgroup>
+                </Select>
+              </Field>
 
-          <Field label="Position / Designation" required error={userErrors.position}>
-            <Input
-              value={uPos}
-              onChange={(e) => {
-                setUPos(e.target.value)
-                if (userErrors.position) setUserErrors((prev) => ({ ...prev, position: '' }))
-              }}
-              placeholder="e.g. Student, Assistant Professor, Instructor"
+              <Field label="Year Level" required error={userErrors.year}>
+                <Select
+                  value={uYear}
+                  onChange={(e) => {
+                    setUYear(e.target.value)
+                    if (userErrors.year) setUserErrors((prev) => ({ ...prev, year: '' }))
+                  }}
+                >
+                  {!STUDENT_YEAR_LEVELS.includes(uYear as any) && uYear && (
+                    <option value={uYear}>{uYear}</option>
+                  )}
+                  <optgroup label="College Year Levels">
+                    <option value="1st Year">1st Year</option>
+                    <option value="2nd Year">2nd Year</option>
+                    <option value="3rd Year">3rd Year</option>
+                    <option value="4th Year">4th Year</option>
+                  </optgroup>
+                  <optgroup label="Basic Education / High School (IDS)">
+                    <option value="Grade 7">Grade 7</option>
+                    <option value="Grade 8">Grade 8</option>
+                    <option value="Grade 9">Grade 9</option>
+                    <option value="Grade 10">Grade 10</option>
+                    <option value="Grade 11">Grade 11</option>
+                    <option value="Grade 12">Grade 12</option>
+                  </optgroup>
+                </Select>
+              </Field>
+            </div>
+          ) : (
+            <Field
+              label="Department / Academic Unit"
               required
-            />
-          </Field>
+              error={userErrors.department}
+            >
+              <Input
+                value={uDept}
+                onChange={(e) => {
+                  setUDept(e.target.value)
+                  if (userErrors.department) setUserErrors((prev) => ({ ...prev, department: '' }))
+                }}
+                placeholder="e.g. Department of Secondary and Elementary Education"
+                required
+              />
+            </Field>
+          )}
+
+          {/* Conditional Position / Designation: Hidden for Students */}
+          {uRole === 'faculty' && (
+            <Field
+              label="Academic Rank / Plantilla Position"
+              hint="Specify official academic rank (e.g. Assistant Professor, Instructor, Teacher III)."
+              required
+              error={userErrors.position}
+            >
+              <Input
+                value={uPos}
+                onChange={(e) => {
+                  setUPos(e.target.value)
+                  if (userErrors.position) setUserErrors((prev) => ({ ...prev, position: '' }))
+                }}
+                placeholder="e.g. Assistant Professor, Associate Professor, Instructor, Teacher III"
+                required
+              />
+            </Field>
+          )}
+
+          {uRole !== 'student' && uRole !== 'faculty' && (
+            <Field
+              label="Official Position / Designation"
+              hint={`Defaults to "${ROLE_LABEL[uRole]}". Customize if this officer holds a specific academic rank (e.g., Professor II / ${ROLE_LABEL[uRole]}).`}
+              optional
+            >
+              <Input
+                value={uPos}
+                onChange={(e) => setUPos(e.target.value)}
+                placeholder={ROLE_LABEL[uRole]}
+              />
+            </Field>
+          )}
 
           <Field label="Notification Delivery Preference" hint="User can also change this anytime from their Account Settings.">
             <Select
@@ -1262,6 +1472,56 @@ export function UserManagementPage() {
                 required
               />
             </Field>
+          </div>
+        )}
+      </Dialog>
+
+      {/* ========================================================================= */}
+      {/* DIALOG: CONFIRM REMOVE WHITELIST ENTRY                                    */}
+      {/* ========================================================================= */}
+      <Dialog
+        open={!!deleteWhitelistTarget}
+        onClose={() => setDeleteWhitelistTarget(null)}
+        size="md"
+        title="Remove Whitelist Record"
+        description="Are you sure you want to remove this individual from the official semester whitelist?"
+        busy={deleteWhitelistBusy}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setDeleteWhitelistTarget(null)} disabled={deleteWhitelistBusy}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={handleConfirmDeleteWhitelist}
+              loading={deleteWhitelistBusy}
+              icon={Trash2}
+            >
+              Remove Record
+            </Button>
+          </>
+        }
+      >
+        {deleteWhitelistTarget && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-ink-200 bg-ink-50/70 p-3.5 space-y-1 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-ink-900 text-sm">{deleteWhitelistTarget.name}</span>
+                <Badge tone="neutral">{ROLE_LABEL[deleteWhitelistTarget.role]}</Badge>
+              </div>
+              <div className="flex items-center gap-2 text-ink-600 font-mono">
+                <span>{deleteWhitelistTarget.idNumber}</span>
+                <span>•</span>
+                <span>{deleteWhitelistTarget.email}</span>
+              </div>
+              <div className="text-ink-500">
+                {deleteWhitelistTarget.department} ({deleteWhitelistTarget.origin ?? 'CESS'})
+              </div>
+            </div>
+
+            <p className="text-xs text-ink-600 leading-relaxed">
+              Removing this record will revoke pre-authorized verification for this individual. They will no longer activate automatically when signing in.
+            </p>
           </div>
         )}
       </Dialog>

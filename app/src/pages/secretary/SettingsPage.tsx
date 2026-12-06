@@ -2,11 +2,16 @@ import { saveUploadedFile } from '../../lib/storedFiles'
 import {
   Bell,
   Building2,
+  Check,
+  CheckCircle2,
   CheckSquare,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Edit3,
   FileText,
   Plus,
+  RotateCcw,
   Save,
   Settings2,
   Trash2,
@@ -18,16 +23,16 @@ import { useState, type ChangeEvent, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
-import { Checkbox, Field, Input, Select, Textarea } from '../../components/form'
+import { Field, Input, Select, Textarea } from '../../components/form'
 import { useToast } from '../../components/Toast'
 import { Badge, Button, Card, CardHeader, PageHeader, cn } from '../../components/ui'
-import { OFFICE_LABEL } from '../../content/language'
+import { OFFICE_LABEL, SHORT_OFFICE_LABEL } from '../../content/language'
 import { api, useDb } from '../../data/store'
 import { documentTypeUnit } from '../../data/documentTypeUnit'
 import type { DocumentType, ExternalOfficeItem, OfficeId, Requirement } from '../../data/types'
 
-const REVIEW_OFFICE_CHOICES: OfficeId[] = ['chairperson', 'ids_principal', 'dean', 'ovcaa', 'vcaf', 'chancellor']
-const HIGHER_OFFICE_CHOICES: OfficeId[] = ['ovcaa', 'vcaf', 'chancellor']
+const REVIEW_OFFICE_CHOICES: OfficeId[] = ['chairperson', 'ids_principal', 'dean', 'ovcaa', 'vcaf', 'ovcsas', 'chancellor']
+const HIGHER_OFFICE_CHOICES: OfficeId[] = ['ovcaa', 'vcaf', 'ovcsas', 'chancellor']
 
 
 export function SettingsPage() {
@@ -54,6 +59,11 @@ export function SettingsPage() {
   const [extShort, setExtShort] = useState('')
   const [editingExtId, setEditingExtId] = useState<string | null>(null)
   const [extBusy, setExtBusy] = useState(false)
+  const [extErrors, setExtErrors] = useState<{ label?: string; short?: string }>({})
+
+  // Confirmation Dialog States
+  const [deleteExtTarget, setDeleteExtTarget] = useState<ExternalOfficeItem | null>(null)
+  const [deleteExtBusy, setDeleteExtBusy] = useState(false)
 
 
 
@@ -159,6 +169,20 @@ export function SettingsPage() {
   // External Office Handlers
   const handleSaveExternalOffice = async (e: FormEvent) => {
     e.preventDefault()
+    const errs: { label?: string; short?: string } = {}
+    if (!extLabel.trim()) {
+      errs.label = 'Please enter the full office name.'
+    }
+    if (!extShort.trim()) {
+      errs.short = 'Please enter a short label or code.'
+    }
+    if (Object.keys(errs).length > 0) {
+      setExtErrors(errs)
+      toast.error('Validation Error', Object.values(errs)[0])
+      return
+    }
+
+    setExtErrors({})
     setExtBusy(true)
     try {
       await api.saveExternalOffice(user, {
@@ -173,6 +197,7 @@ export function SettingsPage() {
       setEditingExtId(null)
       setExtLabel('')
       setExtShort('')
+      setExtErrors({})
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Unable to save external office.'
       toast.error('Save Failed', msg)
@@ -185,19 +210,27 @@ export function SettingsPage() {
     setEditingExtId(item.id)
     setExtLabel(item.label)
     setExtShort(item.shortLabel)
+    setExtErrors({})
   }
 
-  const handleDeleteExternal = async (item: ExternalOfficeItem) => {
-    if (!window.confirm(`Remove ${item.label} from the external offices list?`)) return
+  const handleOpenDeleteExternal = (item: ExternalOfficeItem) => {
+    setDeleteExtTarget(item)
+  }
+
+  const handleConfirmDeleteExternal = async () => {
+    if (!deleteExtTarget) return
+    setDeleteExtBusy(true)
     try {
-      await api.deleteExternalOffice(user, item.id)
-      toast.info('External Office Removed', `${item.shortLabel} was removed.`)
+      await api.deleteExternalOffice(user, deleteExtTarget.id)
+      toast.info('External Office Removed', `${deleteExtTarget.shortLabel} was removed from external offices.`)
+      setDeleteExtTarget(null)
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Unable to remove external office.'
       toast.error('Remove Failed', msg)
+    } finally {
+      setDeleteExtBusy(false)
     }
   }
-
 
   return (
     <div className="space-y-8">
@@ -233,8 +266,15 @@ export function SettingsPage() {
             <tbody className="divide-y divide-ink-100">
               {db.documentTypes.map((t) => {
                 const days = editingTypeDays[t.id] || t.processingDays
-                const cessSteps = (t.cessRoute ?? ['chairperson', 'dean']).map((o) => OFFICE_LABEL[o]).join(' → ')
-                const idsSteps = (t.idsRoute ?? ['chairperson', 'ids_principal', 'dean']).map((o) => OFFICE_LABEL[o]).join(' → ')
+                const reqCount = t.requirements.filter((r) => r.required).length
+                const optCount = t.requirements.filter((r) => !r.required).length
+                const allReqsSummary = t.requirements
+                  .map((r) => `${r.label} (${r.required ? 'Required' : 'Optional'})`)
+                  .join('\n• ')
+                const cessFull = (t.cessRoute ?? ['chairperson', 'dean']).map((o) => OFFICE_LABEL[o]).join(' → ')
+                const idsFull = (t.idsRoute ?? ['chairperson', 'ids_principal', 'dean']).map((o) => OFFICE_LABEL[o]).join(' → ')
+                const cessShort = (t.cessRoute ?? ['chairperson', 'dean']).map((o) => SHORT_OFFICE_LABEL[o] ?? OFFICE_LABEL[o]).join(' → ')
+                const idsShort = (t.idsRoute ?? ['chairperson', 'ids_principal', 'dean']).map((o) => SHORT_OFFICE_LABEL[o] ?? OFFICE_LABEL[o]).join(' → ')
                 return (
                   <tr key={t.id} className="hover:bg-brand-50/50">
                     <td className="px-5 py-4">
@@ -246,27 +286,51 @@ export function SettingsPage() {
                     </td>
                     <td className="px-5 py-4 capitalize text-ink-600 font-medium">{t.audience}</td>
                     <td className="max-w-[340px] px-5 py-4 text-xs text-ink-600">
-                      <p className="mb-1 font-semibold text-ink-800">{t.documentNumberRequired ? 'Document number required' : 'Document number optional'}</p>
-                      <div className="flex items-center gap-1.5 font-bold text-ink-900">
-                        <CheckSquare className="size-3.5 text-brand-600 shrink-0" />
-                        <span>Checklist: {t.requirements.filter((r) => r.required).length} required, {t.requirements.filter((r) => !r.required).length} optional</span>
-                      </div>
-                      <ul className="mt-1 space-y-0.5 text-2xs text-ink-600">
-                        {t.requirements.map((r) => (
-                          <li key={r.id} className="flex items-center gap-1.5 truncate" title={`${r.label} (${r.required ? 'Required' : 'Optional'})`}>
-                            <span className={cn('size-1.5 rounded-full shrink-0', r.required ? 'bg-brand-600' : 'bg-ink-300')} />
-                            <span className="truncate font-medium">{r.label}</span>
-                            <span className={cn('text-[10px] font-semibold px-1 rounded', r.required ? 'bg-brand-50 text-brand-700' : 'bg-ink-100 text-ink-500')}>
-                              {r.required ? 'Required' : 'Optional'}
+                      <div className="space-y-2">
+                        {/* Summary Badges for Checklist & Document Number Requirement */}
+                        <div
+                          className="flex flex-wrap items-center gap-1.5"
+                          title={`Checklist Requirements (${t.requirements.length}):\n• ${allReqsSummary}`}
+                        >
+                          <span className="inline-flex items-center gap-1 rounded-md bg-brand-50 px-2 py-0.5 text-xs font-semibold text-brand-800 ring-1 ring-inset ring-brand-200/80">
+                            <CheckSquare className="size-3 text-brand-600 shrink-0" />
+                            <span>{reqCount} Required</span>
+                          </span>
+                          {optCount > 0 && (
+                            <span className="inline-flex items-center rounded-md bg-ink-100/70 px-1.5 py-0.5 text-xs font-medium text-ink-600">
+                              {optCount} Optional
                             </span>
-                          </li>
-                        ))}
-                      </ul>
-                      <div className="mt-2 pt-1.5 border-t border-ink-100 truncate" title={`CESS: ${cessSteps}`}>
-                        <span className="font-semibold text-brand-700">CESS:</span> {cessSteps}
-                      </div>
-                      <div className="mt-0.5 truncate" title={`IDS: ${idsSteps}`}>
-                        <span className="font-semibold text-brand-700">IDS:</span> {idsSteps}
+                          )}
+                          <span
+                            className={cn(
+                              'inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] font-semibold',
+                              t.documentNumberRequired
+                                ? 'bg-warning-50 text-warning-800 ring-1 ring-inset ring-warning-200/80'
+                                : 'bg-ink-100/70 text-ink-600',
+                            )}
+                          >
+                            {t.documentNumberRequired ? 'Doc # Required' : 'Doc # Optional'}
+                          </span>
+                          <span className="text-2xs text-ink-400 cursor-help" title={`Checklist Requirements (${t.requirements.length}):\n• ${allReqsSummary}`}>
+                            ({t.requirements.length} file{t.requirements.length === 1 ? '' : 's'})
+                          </span>
+                        </div>
+
+                        {/* Concise Route Flow */}
+                        <div className="space-y-1 pt-1.5 border-t border-ink-100 text-xs">
+                          <div className="flex items-center gap-1.5 text-ink-700" title={`CESS Route: ${cessFull}`}>
+                            <span className="font-bold text-[10px] tracking-wide uppercase text-brand-700 bg-brand-50 px-1 rounded ring-1 ring-inset ring-brand-200/60 shrink-0">
+                              CESS
+                            </span>
+                            <span className="font-medium text-ink-800">{cessShort}</span>
+                          </div>
+                          <div className="flex items-center gap-1.5 text-ink-700" title={`IDS Route: ${idsFull}`}>
+                            <span className="font-bold text-[10px] tracking-wide uppercase text-warning-800 bg-warning-50 px-1 rounded ring-1 ring-inset ring-warning-200/60 shrink-0">
+                              IDS
+                            </span>
+                            <span className="font-medium text-ink-800">{idsShort}</span>
+                          </div>
+                        </div>
                       </div>
                     </td>
                     <td className="px-5 py-4 whitespace-nowrap">
@@ -385,7 +449,7 @@ export function SettingsPage() {
                         size="sm"
                         variant="danger-soft"
                         icon={Trash2}
-                        onClick={() => handleDeleteExternal(ext)}
+                        onClick={() => handleOpenDeleteExternal(ext)}
                       >
                         Remove
                       </Button>
@@ -399,19 +463,25 @@ export function SettingsPage() {
               <p className="text-xs font-bold uppercase tracking-wider text-ink-600">
                 {editingExtId ? 'Edit External Office' : 'Add External Office'}
               </p>
-              <Field label="Full Office Name" required>
+              <Field label="Full Office Name" required error={extErrors.label}>
                 <Input
                   type="text"
                   value={extLabel}
-                  onChange={(e) => setExtLabel(e.target.value)}
+                  onChange={(e) => {
+                    setExtLabel(e.target.value)
+                    if (extErrors.label) setExtErrors((p) => ({ ...p, label: undefined }))
+                  }}
                   placeholder="e.g. Cashier's Office"
                 />
               </Field>
-              <Field label="Short Label" required>
+              <Field label="Short Label" required error={extErrors.short}>
                 <Input
                   type="text"
                   value={extShort}
-                  onChange={(e) => setExtShort(e.target.value)}
+                  onChange={(e) => {
+                    setExtShort(e.target.value)
+                    if (extErrors.short) setExtErrors((p) => ({ ...p, short: undefined }))
+                  }}
                   placeholder="e.g. Cashier"
                 />
               </Field>
@@ -428,6 +498,7 @@ export function SettingsPage() {
                       setEditingExtId(null)
                       setExtLabel('')
                       setExtShort('')
+                      setExtErrors({})
                     }}
                   >
                     Cancel
@@ -558,81 +629,136 @@ export function SettingsPage() {
             </div>
 
             {/* Origin-Based Routes Configuration */}
-            <div className="space-y-4 rounded-xl border border-ink-200 bg-ink-50/40 p-4">
-              <p className="text-xs font-bold uppercase tracking-wider text-ink-700">
-                Origin-Based Approval Routes
-              </p>
-
-              {/* CESS Route */}
+            <div className="space-y-3.5 rounded-xl border border-ink-200/90 bg-ink-50/40 p-4">
               <div>
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-ink-800">
-                    CESS Route (between Secretary Check & Release):
-                  </span>
+                <p className="text-xs font-bold uppercase tracking-wider text-ink-800">
+                  Origin-Based Approval Routes
+                </p>
+                <p className="mt-0.5 text-xs text-ink-500">
+                  Configure sequential review pipelines for CESS College Departments and the Integrated Developmental School (IDS).
+                </p>
+              </div>
+
+              {/* CESS Route Card */}
+              <div className="rounded-xl border border-brand-200/80 bg-white p-3.5 shadow-2xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-ink-100">
+                  <div className="flex items-center gap-2">
+                    <span className="rounded bg-brand-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-brand-800">
+                      CESS Route
+                    </span>
+                    <span className="text-xs font-semibold text-ink-800">
+                      College Academic Departments
+                    </span>
+                  </div>
                   <button
                     type="button"
                     onClick={() => setDtDraft({ ...dtDraft, cessRoute: ['chairperson', 'dean'] })}
-                    className="text-[11px] font-semibold text-brand-700 hover:underline"
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold text-ink-500 hover:bg-ink-100 hover:text-ink-800 transition cursor-pointer"
+                    title="Reset to default route (Chairperson → Dean)"
                   >
-                    Reset to default (Chairperson → Dean)
+                    <RotateCcw className="size-3 text-ink-400" />
+                    <span>Reset to Default</span>
                   </button>
                 </div>
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  <Badge tone="neutral" dot={false}>1. Secretary Check</Badge>
+
+                {/* Pipeline visual stepper */}
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  {/* Step 1: Secretary Check */}
+                  <div className="inline-flex items-center gap-1.5 rounded-lg border border-ink-200 bg-ink-50/80 px-2.5 py-1.5 text-xs font-medium text-ink-700 shadow-2xs">
+                    <span className="flex size-4 items-center justify-center rounded-full bg-ink-200 text-[10px] font-bold text-ink-700">1</span>
+                    <span>Secretary Check</span>
+                  </div>
+
+                  <ChevronRight className="size-3.5 text-ink-300 shrink-0" aria-hidden="true" />
+
+                  {/* Dynamic review steps */}
                   {(dtDraft.cessRoute ?? []).map((off, idx) => (
-                    <span key={`cess-${idx}`} className="inline-flex items-center gap-1 rounded-full bg-brand-100 px-2.5 py-0.5 text-xs font-semibold text-brand-800">
-                      {idx + 2}. {OFFICE_LABEL[off]}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setDtDraft({
-                            ...dtDraft,
-                            cessRoute: (dtDraft.cessRoute ?? []).filter((_, i) => i !== idx),
-                          })
-                        }
-                        className="ml-0.5 text-brand-600 hover:text-danger-600"
-                        aria-label="Remove step"
-                      >
-                        <X className="size-3" />
-                      </button>
-                    </span>
+                    <div key={`cess-${idx}`} className="flex items-center gap-2">
+                      <div className="group inline-flex items-center gap-1.5 rounded-lg border border-brand-200 bg-brand-50/70 px-2.5 py-1.5 text-xs font-semibold text-brand-900 shadow-2xs transition hover:bg-brand-100/70">
+                        <span className="flex size-4 items-center justify-center rounded-full bg-brand-200/80 text-[10px] font-bold text-brand-800">
+                          {idx + 2}
+                        </span>
+                        <span>{OFFICE_LABEL[off]}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDtDraft({
+                              ...dtDraft,
+                              cessRoute: (dtDraft.cessRoute ?? []).filter((_, i) => i !== idx),
+                            })
+                          }
+                          className="ml-0.5 rounded p-0.5 text-brand-500 hover:bg-danger-100 hover:text-danger-700 transition cursor-pointer"
+                          title={`Remove ${OFFICE_LABEL[off]}`}
+                          aria-label={`Remove step ${OFFICE_LABEL[off]}`}
+                        >
+                          <X className="size-3" />
+                        </button>
+                      </div>
+                      <ChevronRight className="size-3.5 text-ink-300 shrink-0" aria-hidden="true" />
+                    </div>
                   ))}
-                  <Select
-                    value=""
-                    onChange={(e) => {
-                      if (!e.target.value) return
-                      setDtDraft({
-                        ...dtDraft,
-                        cessRoute: [...(dtDraft.cessRoute ?? []), e.target.value as OfficeId],
-                      })
-                    }}
-                    className="h-7 w-40 text-xs"
-                  >
-                    <option value="">+ Add office step…</option>
-                    {REVIEW_OFFICE_CHOICES.map((o) => (
-                      <option key={o} value={o}>
-                        {OFFICE_LABEL[o]}
-                      </option>
-                    ))}
-                  </Select>
+
+                  {/* Add Step Dropdown Pill */}
+                  <div className="relative inline-flex items-center">
+                    <select
+                      value=""
+                      onChange={(e) => {
+                        if (!e.target.value) return
+                        setDtDraft({
+                          ...dtDraft,
+                          cessRoute: [...(dtDraft.cessRoute ?? []), e.target.value as OfficeId],
+                        })
+                      }}
+                      className="h-8 appearance-none rounded-lg border border-dashed border-brand-300 bg-white pl-2.5 pr-6 text-xs font-semibold text-brand-700 shadow-2xs hover:border-brand-500 hover:bg-brand-50/50 cursor-pointer focus:outline-none focus:ring-2 focus:ring-brand-500 transition"
+                      title="Add a reviewing office"
+                    >
+                      <option value="">+ Add Step…</option>
+                      {REVIEW_OFFICE_CHOICES.map((o) => (
+                        <option key={o} value={o}>
+                          {OFFICE_LABEL[o]}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="pointer-events-none absolute right-2 size-3 text-brand-600" />
+                  </div>
+
+                  <ChevronRight className="size-3.5 text-ink-300 shrink-0" aria-hidden="true" />
+
+                  {/* End: Release */}
+                  <div className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 shadow-2xs">
+                    <CheckCircle2 className="size-3.5 text-emerald-600 shrink-0" />
+                    <span>Signed & Released</span>
+                  </div>
                 </div>
               </div>
 
-              {/* IDS Route (Supports IDS Principal 1st and 2nd review) */}
-              <div className="border-t border-ink-200/70 pt-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-ink-800">
-                    IDS Route (Supports IDS Principal 1st & 2nd Review):
-                  </span>
-                  <div className="flex gap-3">
+              {/* IDS Route Card */}
+              <div className="rounded-xl border border-warning-200/80 bg-white p-3.5 shadow-2xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-ink-100">
+                  <div className="flex items-center gap-2">
+                    <span className="rounded bg-warning-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-warning-900">
+                      IDS Route
+                    </span>
+                    <span className="text-xs font-semibold text-ink-800">
+                      Integrated Developmental School
+                    </span>
+                  </div>
+
+                  {/* Preset Segmented Switcher */}
+                  <div className="flex items-center gap-1 rounded-lg bg-ink-100/70 p-0.5 text-xs">
                     <button
                       type="button"
                       onClick={() =>
                         setDtDraft({ ...dtDraft, idsRoute: ['chairperson', 'ids_principal', 'dean'] })
                       }
-                      className="text-[11px] font-semibold text-brand-700 hover:underline"
+                      className={cn(
+                        'rounded-md px-2 py-0.5 text-[11px] font-semibold transition cursor-pointer',
+                        JSON.stringify(dtDraft.idsRoute) === JSON.stringify(['chairperson', 'ids_principal', 'dean'])
+                          ? 'bg-white text-ink-900 shadow-2xs'
+                          : 'text-ink-600 hover:text-ink-900'
+                      )}
                     >
-                      Standard IDS Route
+                      Standard (1 Principal Review)
                     </button>
                     <button
                       type="button"
@@ -642,73 +768,129 @@ export function SettingsPage() {
                           idsRoute: ['ids_principal', 'chairperson', 'ids_principal', 'dean'],
                         })
                       }
-                      className="text-[11px] font-semibold text-brand-700 hover:underline"
+                      className={cn(
+                        'rounded-md px-2 py-0.5 text-[11px] font-semibold transition cursor-pointer',
+                        JSON.stringify(dtDraft.idsRoute) === JSON.stringify(['ids_principal', 'chairperson', 'ids_principal', 'dean'])
+                          ? 'bg-white text-ink-900 shadow-2xs'
+                          : 'text-ink-600 hover:text-ink-900'
+                      )}
                     >
-                      Use 1st & 2nd IDS Principal Review
+                      2-Stage Principal Review
                     </button>
                   </div>
                 </div>
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  <Badge tone="neutral" dot={false}>1. Secretary Check</Badge>
+
+                {/* Pipeline visual stepper */}
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  {/* Step 1: Secretary Check */}
+                  <div className="inline-flex items-center gap-1.5 rounded-lg border border-ink-200 bg-ink-50/80 px-2.5 py-1.5 text-xs font-medium text-ink-700 shadow-2xs">
+                    <span className="flex size-4 items-center justify-center rounded-full bg-ink-200 text-[10px] font-bold text-ink-700">1</span>
+                    <span>Secretary Check</span>
+                  </div>
+
+                  <ChevronRight className="size-3.5 text-ink-300 shrink-0" aria-hidden="true" />
+
+                  {/* Dynamic review steps */}
                   {(dtDraft.idsRoute ?? []).map((off, idx) => (
-                    <span key={`ids-${idx}`} className="inline-flex items-center gap-1 rounded-full bg-brand-100 px-2.5 py-0.5 text-xs font-semibold text-brand-800">
-                      {idx + 2}. {OFFICE_LABEL[off]}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setDtDraft({
-                            ...dtDraft,
-                            idsRoute: (dtDraft.idsRoute ?? []).filter((_, i) => i !== idx),
-                          })
-                        }
-                        className="ml-0.5 text-brand-600 hover:text-danger-600"
-                        aria-label="Remove step"
-                      >
-                        <X className="size-3" />
-                      </button>
-                    </span>
+                    <div key={`ids-${idx}`} className="flex items-center gap-2">
+                      <div className="group inline-flex items-center gap-1.5 rounded-lg border border-brand-200 bg-brand-50/70 px-2.5 py-1.5 text-xs font-semibold text-brand-900 shadow-2xs transition hover:bg-brand-100/70">
+                        <span className="flex size-4 items-center justify-center rounded-full bg-brand-200/80 text-[10px] font-bold text-brand-800">
+                          {idx + 2}
+                        </span>
+                        <span>{OFFICE_LABEL[off]}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDtDraft({
+                              ...dtDraft,
+                              idsRoute: (dtDraft.idsRoute ?? []).filter((_, i) => i !== idx),
+                            })
+                          }
+                          className="ml-0.5 rounded p-0.5 text-brand-500 hover:bg-danger-100 hover:text-danger-700 transition cursor-pointer"
+                          title={`Remove ${OFFICE_LABEL[off]}`}
+                          aria-label={`Remove step ${OFFICE_LABEL[off]}`}
+                        >
+                          <X className="size-3" />
+                        </button>
+                      </div>
+                      <ChevronRight className="size-3.5 text-ink-300 shrink-0" aria-hidden="true" />
+                    </div>
                   ))}
-                  <Select
-                    value=""
-                    onChange={(e) => {
-                      if (!e.target.value) return
-                      setDtDraft({
-                        ...dtDraft,
-                        idsRoute: [...(dtDraft.idsRoute ?? []), e.target.value as OfficeId],
-                      })
-                    }}
-                    className="h-7 w-40 text-xs"
-                  >
-                    <option value="">+ Add office step…</option>
-                    {REVIEW_OFFICE_CHOICES.map((o) => (
-                      <option key={o} value={o}>
-                        {OFFICE_LABEL[o]}
-                      </option>
-                    ))}
-                  </Select>
+
+                  {/* Add Step Dropdown Pill */}
+                  <div className="relative inline-flex items-center">
+                    <select
+                      value=""
+                      onChange={(e) => {
+                        if (!e.target.value) return
+                        setDtDraft({
+                          ...dtDraft,
+                          idsRoute: [...(dtDraft.idsRoute ?? []), e.target.value as OfficeId],
+                        })
+                      }}
+                      className="h-8 appearance-none rounded-lg border border-dashed border-warning-300 bg-white pl-2.5 pr-6 text-xs font-semibold text-warning-800 shadow-2xs hover:border-warning-500 hover:bg-warning-50/50 cursor-pointer focus:outline-none focus:ring-2 focus:ring-warning-500 transition"
+                      title="Add a reviewing office"
+                    >
+                      <option value="">+ Add Step…</option>
+                      {REVIEW_OFFICE_CHOICES.map((o) => (
+                        <option key={o} value={o}>
+                          {OFFICE_LABEL[o]}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="pointer-events-none absolute right-2 size-3 text-warning-700" />
+                  </div>
+
+                  <ChevronRight className="size-3.5 text-ink-300 shrink-0" aria-hidden="true" />
+
+                  {/* End: Release */}
+                  <div className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 shadow-2xs">
+                    <CheckCircle2 className="size-3.5 text-emerald-600 shrink-0" />
+                    <span>Signed & Released</span>
+                  </div>
                 </div>
               </div>
 
               {/* Higher Approval after Dean */}
-              <div className="border-t border-ink-200/70 pt-3">
-                <p className="text-xs font-semibold text-ink-800">
-                  Offices after College Dean when Higher Approval is marked:
-                </p>
-                <div className="mt-2 flex flex-wrap gap-4">
+              <div className="rounded-xl border border-ink-200/80 bg-white p-3.5 shadow-2xs">
+                <div>
+                  <p className="text-xs font-bold text-ink-900">
+                    Offices after College Dean (Higher University Approvals)
+                  </p>
+                  <p className="text-xs text-ink-500">
+                    Optional offices appended to the route when higher university endorsement is flagged.
+                  </p>
+                </div>
+                <div className="mt-2.5 flex flex-wrap gap-2">
                   {HIGHER_OFFICE_CHOICES.map((off) => {
                     const checked = dtDraft.higherApproval.includes(off)
                     return (
-                      <Checkbox
+                      <button
                         key={off}
-                        checked={checked}
-                        onChange={(e) => {
-                          const next = e.target.checked
-                            ? [...dtDraft.higherApproval, off]
-                            : dtDraft.higherApproval.filter((x) => x !== off)
+                        type="button"
+                        onClick={() => {
+                          const next = checked
+                            ? dtDraft.higherApproval.filter((x) => x !== off)
+                            : [...dtDraft.higherApproval, off]
                           setDtDraft({ ...dtDraft, higherApproval: next })
                         }}
-                        label={<span className="text-xs font-semibold">{OFFICE_LABEL[off]}</span>}
-                      />
+                        className={cn(
+                          'inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold transition cursor-pointer',
+                          checked
+                            ? 'border-brand-500 bg-brand-50 text-brand-900 ring-1 ring-brand-500/20 shadow-2xs'
+                            : 'border-ink-200 bg-white text-ink-600 hover:border-ink-300 hover:bg-ink-50'
+                        )}
+                      >
+                        <div
+                          className={cn(
+                            'flex size-4 items-center justify-center rounded transition',
+                            checked ? 'bg-brand-600 text-white' : 'border border-ink-300 bg-white'
+                          )}
+                        >
+                          {checked && <Check className="size-3 stroke-[2.5]" />}
+                        </div>
+                        <span>{OFFICE_LABEL[off]}</span>
+                      </button>
                     )
                   })}
                 </div>
@@ -810,6 +992,50 @@ export function SettingsPage() {
               ))}
             </div>
           </form>
+        )}
+      </Dialog>
+
+      {/* ========================================================================= */}
+      {/* DIALOG 2: CONFIRM REMOVE EXTERNAL UNIVERSITY OFFICE                       */}
+      {/* ========================================================================= */}
+      <Dialog
+        open={!!deleteExtTarget}
+        onClose={() => setDeleteExtTarget(null)}
+        size="md"
+        title="Remove External Office"
+        description="Are you sure you want to remove this office from the external routing list?"
+        busy={deleteExtBusy}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setDeleteExtTarget(null)} disabled={deleteExtBusy}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={handleConfirmDeleteExternal}
+              loading={deleteExtBusy}
+              icon={Trash2}
+            >
+              Remove Office
+            </Button>
+          </>
+        }
+      >
+        {deleteExtTarget && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-ink-200 bg-ink-50/70 p-3.5 space-y-1 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-ink-900 text-sm">{deleteExtTarget.label}</span>
+                <Badge tone="neutral">{deleteExtTarget.shortLabel}</Badge>
+              </div>
+              <p className="text-ink-500">
+                Offices listed here appear when the College Secretary dispatches documents to external university units.
+              </p>
+            </div>
+            <p className="text-xs text-ink-600 leading-relaxed">
+              Removing <strong className="text-ink-900">{deleteExtTarget.label}</strong> will prevent selecting it for future document dispatches. Existing records and history will remain intact.
+            </p>
+          </div>
         )}
       </Dialog>
 

@@ -1,4 +1,5 @@
 import { FriendlyError } from '../content/language'
+import { apiFetch } from '../lib/authApi'
 import { browserRequest, runBrowserTransaction } from '../lib/browserStorage'
 import { accountOrigin, canReviewAcademicUnit } from './academicScopes'
 import { getDb } from './store'
@@ -10,6 +11,15 @@ export const PROFILE_ENTRY_LIMIT = 20
 
 export type CredentialCategory = typeof CREDENTIAL_CATEGORIES[number]
 export interface ProfileEntry { id: string; title: string; institution: string; year: string }
+export interface ProfileSubject {
+  id: string
+  code: string
+  title: string
+  semester?: string
+  academicYear?: string
+  syllabusFile?: string
+  syllabusUrl?: string
+}
 export interface FacultyProfileFields {
   name: string
   title: string
@@ -18,6 +28,7 @@ export interface FacultyProfileFields {
   biography: string
   education: ProfileEntry[]
   accomplishments: ProfileEntry[]
+  subjects?: ProfileSubject[]
 }
 export interface Credential {
   id: string
@@ -45,7 +56,30 @@ type ProfileInput = FacultyProfileFields & { version: number; keep: string[]; up
 const profileStore = { database: 'docuflow.faculty-profiles', collection: 'profiles', keyPath: 'ownerId' }
 
 export function newProfile(user: User): FacultyProfile {
-  return { ownerId: user.id, name: user.name, title: user.position, email: user.email, specialties: '', biography: '', education: [], accomplishments: [], credentials: [], version: 0, updatedAt: '' }
+  const db = getDb()
+  const fac = db.faculty.find((f) => f.userId === user.id || f.name.toLowerCase() === user.name.toLowerCase())
+  const subjects: ProfileSubject[] = (fac?.subjects ?? []).map((s, idx) => ({
+    id: `sub-${idx}-${s.code}`,
+    code: s.code,
+    title: s.title,
+    semester: s.semester ?? '',
+    academicYear: s.academicYear ?? '',
+    syllabusFile: s.syllabusFile ?? '',
+  }))
+  return {
+    ownerId: user.id,
+    name: user.name,
+    title: user.position,
+    email: user.email,
+    specialties: '',
+    biography: '',
+    education: [],
+    accomplishments: [],
+    subjects,
+    credentials: [],
+    version: 0,
+    updatedAt: '',
+  }
 }
 
 export function facultyProfileErrors(fields: FacultyProfileFields): Record<string, string> {
@@ -63,6 +97,10 @@ export function facultyProfileErrors(fields: FacultyProfileFields): Record<strin
       if (entry.institution.trim().length > 140) errors[`${group}-${entry.id}-institution`] = 'Use up to 140 characters.'
       if (entry.year.trim() && !/^(19|20|21)\d{2}$/.test(entry.year.trim())) errors[`${group}-${entry.id}-year`] = 'Enter a four-digit year such as 2026.'
     }
+  }
+  for (const subj of fields.subjects ?? []) {
+    if (!subj.code.trim() || subj.code.trim().length > 30) errors[`subject-${subj.id}-code`] = 'Enter a course code (e.g. EDUC 101).'
+    if (!subj.title.trim() || subj.title.trim().length > 160) errors[`subject-${subj.id}-title`] = 'Enter a course title of up to 160 characters.'
   }
   return errors
 }
@@ -102,8 +140,30 @@ export async function loadFacultyDirectoryFields(viewer: User): Promise<Map<stri
   if (activeUser(viewer.id).role !== 'faculty') throw new FriendlyError('A faculty account is required.')
   const records = await browserRequest<StoredProfile[]>(profileStore, 'readonly', (store) => store.getAll())
   if (activeUser(viewer.id).role !== 'faculty') throw new FriendlyError('A faculty account is required.')
-  return new Map(records.map(({ ownerId, name, title, email, specialties, biography, education, accomplishments }) =>
-    [ownerId, { name, title, email, specialties, biography, education, accomplishments }]))
+  return new Map(records.map(({ ownerId, name, title, email, specialties, biography, education, accomplishments, subjects }) =>
+    [ownerId, { name, title, email, specialties, biography, education, accomplishments, subjects }]))
+}
+
+/** Load read-only faculty profile summaries (without file blobs) for the View Profile dialog in the directory. */
+export async function loadDirectoryProfilesForView(viewer: User): Promise<Map<string, FacultyProfile>> {
+  activeUser(viewer.id)
+  const map = new Map<string, FacultyProfile>()
+  const localRecords = await browserRequest<StoredProfile[]>(profileStore, 'readonly', (store) => store.getAll())
+  for (const record of localRecords) {
+    map.set(record.ownerId, stripFiles(record))
+  }
+  try {
+    const res = await apiFetch('/api/faculty-profiles')
+    if (res.ok) {
+      const payload = (await res.json()) as { profiles?: FacultyProfile[] }
+      for (const p of payload?.profiles ?? []) {
+        if (p?.ownerId) map.set(p.ownerId, p)
+      }
+    }
+  } catch {
+    // Fallback to local IndexedDB profiles when offline or endpoint not yet deployed
+  }
+  return map
 }
 
 export async function listFacultyProfiles(viewer: User): Promise<FacultyProfileSummary[]> {
@@ -146,15 +206,33 @@ export async function saveFacultyProfile(viewer: User, input: ProfileInput): Pro
         if (activeUser(viewer.id).role !== 'faculty') throw new FriendlyError('Only faculty can save a faculty profile.')
         const existing = request.result as StoredProfile | undefined
         if ((existing?.version ?? 0) !== input.version) throw new FriendlyError('This profile changed in another tab. Reload it before saving again.')
+        const cleanSubjects: ProfileSubject[] = (input.subjects ?? []).map((subj) => ({
+          id: subj.id,
+          code: subj.code.trim().toUpperCase(),
+          title: subj.title.trim(),
+          semester: subj.semester?.trim() || undefined,
+          academicYear: subj.academicYear?.trim() || undefined,
+          syllabusFile: subj.syllabusFile?.trim() || undefined,
+          syllabusUrl: subj.syllabusUrl || undefined,
+        }))
         const updated: StoredProfile = {
           ownerId: viewer.id, version: input.version + 1, updatedAt: new Date().toISOString(),
           name: input.name.trim(), title: input.title.trim(), email: input.email.trim(),
           specialties: input.specialties.trim(), biography: input.biography.trim(),
           education: cleanEntries(input.education), accomplishments: cleanEntries(input.accomplishments),
+          subjects: cleanSubjects,
           credentials: [...(existing?.credentials ?? []).filter((credential) => input.keep.includes(credential.id)), ...uploads],
         }
         store.put(updated)
-        setResult(stripFiles(updated))
+        const result = stripFiles(updated)
+        void apiFetch(`/api/faculty-profiles/${encodeURIComponent(viewer.id)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(result),
+        }).catch(() => {
+          // Optional server sync — IndexedDB remains updated locally
+        })
+        setResult(result)
       } catch (error) { fail(error) }
     }
   })

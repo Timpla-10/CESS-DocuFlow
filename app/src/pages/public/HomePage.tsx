@@ -2,13 +2,20 @@ import {
   ArrowRight,
   BellRing,
   BookOpen,
+  Building2,
+  ChevronDown,
+  ChevronUp,
   ClipboardCheck,
+  Compass,
   FileCheck2,
+  GraduationCap,
   Landmark,
   MapPin,
   Route,
   Send,
   ShieldCheck,
+  Sparkles,
+  Target,
   Users,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -31,10 +38,97 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { id: 'home', label: 'Home', href: '#' },
-  { id: 'how-it-works', label: 'How It Works', href: '#how-it-works' },
+  { id: 'how-it-works', label: 'How It Works', shortLabel: 'Steps', href: '#how-it-works' },
   { id: 'documents', label: 'Documents You Can Request', shortLabel: 'Documents', href: '#documents' },
   { id: 'faculty-syllabi', label: 'Faculty & Syllabi', shortLabel: 'Faculty', href: '#faculty-syllabi' },
+  { id: 'about-cess', label: 'About CESS', shortLabel: 'About', href: '#about-cess' },
 ]
+
+type AboutTab = 'vmgo' | 'programs' | 'units'
+type UnitCode = 'DSEE' | 'DSSH' | 'MSUN-IDS'
+
+interface CessUnit {
+  code: UnitCode
+  name: string
+  role: string
+  figureLabel: string
+  dotClass: string
+  badgeClass: string
+  pillIdleClass: string
+  pillActiveClass: string
+  cardHighlightClass: string
+  haloPrimaryClass: string
+  haloSecondaryClass: string
+  captionTextClass: string
+}
+
+const CESS_CORE_VALUES = [
+  'Integrity',
+  'Creativity',
+  'Responsibility',
+  'Godliness',
+  'Socio-Cultural Sensitivity',
+  'Environmental Sustainability',
+]
+
+const CESS_UNDERGRADUATE_PROGRAMS = [
+  'Bachelor of Elementary Education',
+  'Bachelor of Secondary Education major in English',
+  'Bachelor of Secondary Education major in Mathematics',
+  'Bachelor of Secondary Education major in Sciences',
+]
+
+const CESS_GRADUATE_PROGRAMS = [
+  'Master of Science Education in General Science',
+  'Master of Science Education in Secondary Mathematics',
+]
+
+const CESS_UNITS: CessUnit[] = [
+  {
+    code: 'DSEE',
+    name: 'Department of Secondary and Elementary Education',
+    role: 'Degree-granting department overseeing pre-service teacher education programs.',
+    figureLabel: 'Light purple figure in the CESS seal',
+    dotClass: 'bg-dsee-400',
+    badgeClass: 'bg-dsee-50 text-dsee-700 ring-dsee-200',
+    pillIdleClass: 'bg-white text-ink-700 ring-ink-200/80 hover:bg-dsee-50 hover:text-dsee-800 hover:ring-dsee-300',
+    pillActiveClass: 'bg-dsee-50 text-dsee-800 ring-dsee-400 shadow-xs',
+    cardHighlightClass: 'bg-dsee-50/75 ring-1 ring-inset ring-dsee-300/90',
+    haloPrimaryClass: 'bg-dsee-300/60',
+    haloSecondaryClass: 'bg-dsee-200/60',
+    captionTextClass: 'text-dsee-700',
+  },
+  {
+    code: 'DSSH',
+    name: 'Department of Social Sciences and Humanities',
+    role: 'Service course-providing department supporting general education across the campus.',
+    figureLabel: 'Dark purple figure in the CESS seal',
+    dotClass: 'bg-dssh-600',
+    badgeClass: 'bg-dssh-50 text-dssh-700 ring-dssh-200',
+    pillIdleClass: 'bg-white text-ink-700 ring-ink-200/80 hover:bg-dssh-50 hover:text-dssh-800 hover:ring-dssh-300',
+    pillActiveClass: 'bg-dssh-50 text-dssh-800 ring-dssh-500 shadow-xs',
+    cardHighlightClass: 'bg-dssh-50/75 ring-1 ring-inset ring-dssh-300/90',
+    haloPrimaryClass: 'bg-dssh-300/55',
+    haloSecondaryClass: 'bg-brand-200/65',
+    captionTextClass: 'text-dssh-700',
+  },
+  {
+    code: 'MSUN-IDS',
+    name: 'MSUN-Integrated Developmental School',
+    role: 'Laboratory High School serving Junior and Senior High School learners.',
+    figureLabel: 'Rose pink figure in the CESS seal',
+    dotClass: 'bg-ids-400',
+    badgeClass: 'bg-ids-50 text-ids-700 ring-ids-200',
+    pillIdleClass: 'bg-white text-ink-700 ring-ink-200/80 hover:bg-ids-50 hover:text-ids-800 hover:ring-ids-300',
+    pillActiveClass: 'bg-ids-50 text-ids-800 ring-ids-400 shadow-xs',
+    cardHighlightClass: 'bg-ids-50/75 ring-1 ring-inset ring-ids-300/90',
+    haloPrimaryClass: 'bg-ids-300/55',
+    haloSecondaryClass: 'bg-ids-200/60',
+    captionTextClass: 'text-ids-700',
+  },
+]
+
+const INITIAL_FACULTY_VISIBLE = 4
 
 export function HomePage() {
   const { user } = useSession()
@@ -46,10 +140,43 @@ export function HomePage() {
   const [activeNav, setActiveNav] = useState<string>(() => {
     if (typeof window !== 'undefined' && window.location.hash) {
       const h = window.location.hash.replace('#', '')
-      if (['how-it-works', 'documents', 'faculty-syllabi'].includes(h)) return h
+      if (['how-it-works', 'documents', 'faculty-syllabi', 'about-cess'].includes(h)) return h
     }
     return 'home'
   })
+  const [showAllFaculty, setShowAllFaculty] = useState(false)
+  const hasMoreFaculty = db.faculty.length > INITIAL_FACULTY_VISIBLE
+  const visibleFaculty = showAllFaculty ? db.faculty : db.faculty.slice(0, INITIAL_FACULTY_VISIBLE)
+
+  const toggleFacultyView = () => {
+    if (showAllFaculty) {
+      setShowAllFaculty(false)
+      const section = document.getElementById('faculty-syllabi')
+      if (section && section.getBoundingClientRect().top < 0) {
+        section.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
+    } else {
+      setShowAllFaculty(true)
+    }
+  }
+  const [showAboutDetails, setShowAboutDetails] = useState(false)
+  const [aboutTab, setAboutTab] = useState<AboutTab>('vmgo')
+  const [hoveredUnit, setHoveredUnit] = useState<UnitCode | null>(null)
+  const [selectedUnit, setSelectedUnit] = useState<UnitCode | null>(null)
+  const activeUnitCode = hoveredUnit ?? (showAboutDetails && aboutTab === 'units' ? selectedUnit : null)
+  const activeUnit = CESS_UNITS.find((u) => u.code === activeUnitCode) ?? null
+
+  const toggleAboutDetails = () => {
+    if (showAboutDetails) {
+      setShowAboutDetails(false)
+      const section = document.getElementById('about-cess')
+      if (section && section.getBoundingClientRect().top < 0) {
+        section.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
+    } else {
+      setShowAboutDetails(true)
+    }
+  }
 
   const itemRefs = useRef<Record<string, HTMLAnchorElement | null>>({})
   const [indicatorStyle, setIndicatorStyle] = useState<{ left: number; width: number; ready: boolean }>({
@@ -103,7 +230,7 @@ export function HomePage() {
         return
       }
 
-      const sections = ['faculty-syllabi', 'documents', 'how-it-works']
+      const sections = ['about-cess', 'faculty-syllabi', 'documents', 'how-it-works']
       for (const id of sections) {
         const el = document.getElementById(id)
         if (el) {
@@ -158,14 +285,14 @@ export function HomePage() {
                     }
                   }}
                   className={cn(
-                    'relative z-10 rounded-full px-3.5 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm font-semibold transition-colors duration-200 whitespace-nowrap',
+                    'relative z-10 rounded-full px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm font-semibold transition-colors duration-200 whitespace-nowrap',
                     isActive
                       ? 'text-white'
                       : 'text-slate-700 hover:text-slate-900 hover:bg-slate-100/60',
                   )}
                 >
-                  <span className={item.shortLabel ? 'hidden sm:inline' : ''}>{item.label}</span>
-                  {item.shortLabel && <span className="sm:hidden">{item.shortLabel}</span>}
+                  <span className={item.shortLabel ? 'hidden md:inline' : ''}>{item.label}</span>
+                  {item.shortLabel && <span className="md:hidden">{item.shortLabel}</span>}
                 </a>
               )
             })}
@@ -385,7 +512,7 @@ export function HomePage() {
         <div className="max-w-2xl">
           <p className="text-xs font-bold uppercase tracking-[0.1em] text-brand-600">College Directory &amp; Syllabi</p>
           <h2 className="mt-2 text-2xl font-extrabold text-brand-900 sm:text-3xl">
-            CESS &amp; IDS Faculty, Subjects, and Course Syllabi
+            CESS &amp; IDS Faculty
           </h2>
           <p className="mt-3 text-ink-600">
             Browse faculty members across CESS and MSUN-IDS, view their assigned subjects, and sign in to access available course syllabi.
@@ -393,7 +520,7 @@ export function HomePage() {
         </div>
         <div className="mt-10 grid gap-6 md:grid-cols-2">
           {db.faculty.length === 0 && <p className="text-sm text-ink-600">No faculty listings are available.</p>}
-          {db.faculty.map((fac) => (
+          {visibleFaculty.map((fac) => (
             <div key={fac.id} className="rounded-2xl bg-white p-6 shadow-card ring-1 ring-ink-100">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
@@ -401,24 +528,468 @@ export function HomePage() {
                   <p className="mt-0.5 text-xs text-ink-500">{fac.department}</p>
                 </div>
               </div>
-              <ul className="mt-4 divide-y divide-ink-100">
-                {fac.subjects.map((sub) => (
-                  <li key={sub.code} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm">
-                    <div className="flex items-center gap-2">
-                      <BookOpen className="size-4 shrink-0 text-brand-500" aria-hidden />
-                      <span className="font-mono text-xs font-bold text-brand-800">{sub.code}</span>
-                      <span className="text-ink-800">{sub.title}</span>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+              {fac.subjects.length > 0 && (
+                <ul className="mt-4 divide-y divide-ink-100">
+                  {fac.subjects.map((sub) => (
+                    <li key={sub.code} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm">
+                      <div className="flex items-center gap-2">
+                        <BookOpen className="size-4 shrink-0 text-brand-500" aria-hidden />
+                        <span className="font-mono text-xs font-bold text-brand-800">{sub.code}</span>
+                        <span className="text-ink-800">{sub.title}</span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           ))}
+        </div>
+        {hasMoreFaculty && (
+          <div className="mt-8 flex flex-col items-center gap-2.5">
+            <button
+              type="button"
+              aria-expanded={showAllFaculty}
+              onClick={toggleFacultyView}
+              className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-2.5 text-sm font-semibold text-brand-700 shadow-card ring-1 ring-brand-200/80 transition-all hover:bg-brand-50 hover:text-brand-900 hover:ring-brand-300 active:scale-[0.98] cursor-pointer"
+            >
+              <span>{showAllFaculty ? 'See less' : 'See more'}</span>
+              {showAllFaculty ? (
+                <ChevronUp className="size-4 shrink-0" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="size-4 shrink-0" aria-hidden="true" />
+              )}
+            </button>
+            <p className="text-xs text-ink-500">
+              Showing {visibleFaculty.length} of {db.faculty.length} faculty members
+            </p>
+          </div>
+        )}
+      </section>
+
+      {/* About CESS */}
+      <section
+        id="about-cess"
+        className="relative overflow-hidden scroll-mt-20 sm:scroll-mt-24 bg-brand-50/70 py-20 lg:py-24"
+      >
+        {/* Whisper-subtle cropped seal watermark unifying the section */}
+        <img
+          src={cessLogo}
+          alt=""
+          aria-hidden="true"
+          className="pointer-events-none select-none absolute -right-24 -bottom-24 size-[360px] sm:size-[440px] object-contain opacity-[0.035]"
+        />
+
+        <div className="relative z-10 mx-auto max-w-6xl px-5 sm:px-8">
+          {/* Part 1: 12-Column Asymmetric Hero Emblem Showcase */}
+          <div className="grid items-center gap-10 lg:grid-cols-12 lg:gap-12">
+            {/* Left Column: Dominant Sculptural CESS Seal Stage */}
+            <div className="flex flex-col items-center lg:col-span-5">
+              <div className="relative flex items-center justify-center p-7 sm:p-9 lg:p-10">
+                {/* Ambient luminous halo that shifts tint with the three unit figures */}
+                <div className="pointer-events-none absolute inset-0" aria-hidden="true">
+                  <div
+                    className={cn(
+                      'absolute -left-1 top-1 size-44 sm:size-52 lg:size-56 rounded-full blur-3xl transition-colors duration-500',
+                      activeUnit ? activeUnit.haloPrimaryClass : 'bg-dsee-200/70',
+                    )}
+                  />
+                  <div
+                    className={cn(
+                      'absolute -right-1 bottom-1 size-44 sm:size-52 lg:size-56 rounded-full blur-3xl transition-colors duration-500',
+                      activeUnit ? activeUnit.haloSecondaryClass : 'bg-amber-200/60',
+                    )}
+                  />
+                  <div
+                    className={cn(
+                      'absolute right-3 top-4 size-28 sm:size-32 rounded-full blur-2xl transition-colors duration-500',
+                      activeUnit ? activeUnit.haloPrimaryClass : 'bg-ids-200/50',
+                    )}
+                  />
+                </div>
+
+                {/* Outer slow-orbiting dashed crest ring with the three official unit-color dots */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-1 sm:inset-2 rounded-full border border-dashed border-brand-300/80 animate-slow-orbit"
+                >
+                  <span className="absolute left-1/2 top-0 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-dsee-400 ring-2 ring-white shadow-xs" />
+                  <span className="absolute left-[93.3%] top-[75%] size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-dssh-600 ring-2 ring-white shadow-xs" />
+                  <span className="absolute left-[6.7%] top-[75%] size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-ids-400 ring-2 ring-white shadow-xs" />
+                </div>
+
+                {/* Inner hairline concentric framing ring */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-4 sm:inset-5 lg:inset-6 rounded-full bg-white/45 ring-1 ring-brand-200/75 backdrop-blur-[2px]"
+                />
+
+                {/* Dominant CESS Official Seal Medallion */}
+                <div className="relative z-10 rounded-full bg-white p-2.5 sm:p-3 shadow-2xl ring-1 ring-brand-200/80 transition-transform duration-500 ease-out hover:scale-[1.03]">
+                  <img
+                    src={cessLogo}
+                    alt="College of Education and Social Sciences Official Seal"
+                    className="size-48 sm:size-56 lg:size-64 rounded-full object-contain select-none"
+                  />
+                </div>
+
+                {/* Overlapping Founding Year Ribbon */}
+                <div className="absolute bottom-2 sm:bottom-3 left-1/2 z-20 -translate-x-1/2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-600 px-4 py-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-white shadow-brand ring-4 ring-white whitespace-nowrap">
+                    <span className="size-1.5 rounded-full bg-amber-300" aria-hidden="true" />
+                    Est. 2008
+                  </span>
+                </div>
+              </div>
+
+              {/* Interactive Three-Figures Seal Legend Pills */}
+              <div className="mt-4 flex flex-col items-center">
+                <div className="flex flex-wrap items-center justify-center gap-2" role="group" aria-label="Three CESS academic units represented in the seal">
+                  {CESS_UNITS.map((unit) => {
+                    const isHighlighted = activeUnitCode === unit.code
+                    return (
+                      <button
+                        key={unit.code}
+                        type="button"
+                        aria-pressed={showAboutDetails && aboutTab === 'units' && selectedUnit === unit.code}
+                        title={`Explore ${unit.name}`}
+                        onMouseEnter={() => setHoveredUnit(unit.code)}
+                        onMouseLeave={() => setHoveredUnit(null)}
+                        onFocus={() => setHoveredUnit(unit.code)}
+                        onBlur={() => setHoveredUnit(null)}
+                        onClick={() => {
+                          setSelectedUnit(unit.code)
+                          setAboutTab('units')
+                          setShowAboutDetails(true)
+                        }}
+                        className={cn(
+                          'inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset transition-all duration-200 cursor-pointer',
+                          isHighlighted ? unit.pillActiveClass : unit.pillIdleClass,
+                        )}
+                      >
+                        <span className={cn('size-2 rounded-full shrink-0', unit.dotClass)} aria-hidden="true" />
+                        <span>{unit.code}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+                <p
+                  className={cn(
+                    'mt-2.5 min-h-[20px] max-w-xs text-center text-xs transition-colors duration-200',
+                    activeUnit ? cn('font-semibold', activeUnit.captionTextClass) : 'text-ink-500',
+                  )}
+                >
+                  {activeUnit ? activeUnit.name : 'Three figures in the seal · Select a unit to explore'}
+                </p>
+              </div>
+            </div>
+
+            {/* Right Column: Editorial Narrative & Institutional Signature */}
+            <div className="lg:col-span-7">
+              <p className="text-xs font-bold uppercase tracking-[0.12em] text-brand-600">
+                About CESS · MSU at Naawan
+              </p>
+              <h2 className="mt-2.5 text-balance text-3xl font-extrabold tracking-tight text-brand-900 sm:text-4xl">
+                College of Education and Social Sciences
+              </h2>
+
+              <div className="mt-5 border-l-4 border-brand-600 pl-4 py-0.5">
+                <p className="font-display text-lg sm:text-xl font-bold tracking-tight text-brand-800">
+                  “Teach. Inspire. Transcend”
+                </p>
+              </div>
+
+              <p className="mt-5 max-w-2xl text-sm sm:text-base leading-relaxed text-ink-600">
+                Established in 2008 as a bold expansion of MSU at Naawan beyond its founding fisheries mandate, CESS advances
+                instruction, research, and extension—grounded in strong academic leadership, high licensure passing rates,
+                and sustained community service.
+              </p>
+
+              {/* Clean 3-Metric Hairline Strip */}
+              <dl className="mt-8 grid grid-cols-3 divide-x divide-brand-200/80 border-t border-brand-200/80 pt-6">
+                <div className="pr-3 sm:pr-6">
+                  <dt className="text-xs font-semibold text-ink-500">Year Established</dt>
+                  <dd className="mt-1 font-display text-2xl sm:text-3xl font-extrabold text-brand-900">2008</dd>
+                  <dd className="mt-0.5 hidden sm:block text-[11px] text-ink-500">MSU at Naawan</dd>
+                </div>
+                <div className="px-3 sm:px-6">
+                  <dt className="text-xs font-semibold text-ink-500">Degree Programs</dt>
+                  <dd className="mt-1 font-display text-2xl sm:text-3xl font-extrabold text-brand-900">6</dd>
+                  <dd className="mt-0.5 hidden sm:block text-[11px] text-ink-500">4 Undergrad · 2 Grad</dd>
+                </div>
+                <div className="pl-3 sm:pl-6">
+                  <dt className="text-xs font-semibold text-ink-500">Academic Units</dt>
+                  <dd className="mt-1 font-display text-2xl sm:text-3xl font-extrabold text-brand-900">3</dd>
+                  <dd className="mt-0.5 hidden sm:block text-[11px] text-ink-500">DSEE · DSSH · IDS</dd>
+                </div>
+              </dl>
+
+              {/* Learn More / Show Less Toggle */}
+              <div className="mt-7 flex flex-wrap items-center gap-3.5">
+                <button
+                  type="button"
+                  aria-expanded={showAboutDetails}
+                  aria-controls="about-cess-details"
+                  onClick={toggleAboutDetails}
+                  className={cn(
+                    'inline-flex items-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold transition-all active:scale-[0.98] cursor-pointer',
+                    showAboutDetails
+                      ? 'bg-white text-brand-700 shadow-card ring-1 ring-brand-200/80 hover:bg-brand-50 hover:text-brand-900 hover:ring-brand-300'
+                      : 'bg-brand-600 text-white shadow-brand hover:bg-brand-700',
+                  )}
+                >
+                  <span>{showAboutDetails ? 'Show Less' : 'Learn More'}</span>
+                  {showAboutDetails ? (
+                    <ChevronUp className="size-4 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="size-4 shrink-0" aria-hidden="true" />
+                  )}
+                </button>
+                {!showAboutDetails && (
+                  <span className="text-xs text-ink-500">
+                    Vision &amp; mission, degree programs, and academic units
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Part 2: Expandable Segmented Tabs Explorer (revealed via Learn More) */}
+          {showAboutDetails && (
+            <div id="about-cess-details" className="mt-12 border-t border-brand-200/70 pt-8 animate-fade-up">
+            <div
+              role="tablist"
+              aria-label="About CESS sections"
+              className="inline-flex flex-wrap gap-1.5 rounded-2xl bg-white p-1.5 shadow-card ring-1 ring-ink-100"
+            >
+              {(
+                [
+                  { id: 'vmgo' as const, label: 'Vision & Mission', icon: Compass },
+                  { id: 'programs' as const, label: 'Academic Programs', icon: GraduationCap },
+                  { id: 'units' as const, label: 'Departments & Goals', icon: Building2 },
+                ]
+              ).map(({ id, label, icon: Icon }) => {
+                const active = aboutTab === id
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setAboutTab(id)}
+                    className={cn(
+                      'inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold transition-all cursor-pointer',
+                      active
+                        ? 'bg-brand-600 text-white shadow-sm'
+                        : 'text-ink-600 hover:bg-brand-50/70 hover:text-brand-900',
+                    )}
+                  >
+                    <Icon className="size-4 shrink-0" aria-hidden />
+                    <span>{label}</span>
+                  </button>
+                )
+              })}
+            </div>
+
+            {/* Tab Panel 1: Vision, Mission & Core Values */}
+            {aboutTab === 'vmgo' && (
+              <div role="tabpanel" className="mt-6 space-y-5">
+                <div className="grid gap-6 md:grid-cols-2">
+                  <div className="rounded-2xl bg-white p-6 shadow-card ring-1 ring-ink-100">
+                    <div className="flex items-center gap-3">
+                      <span className="grid size-10 place-items-center rounded-xl bg-brand-600 text-white shadow-brand">
+                        <Compass className="size-5" aria-hidden />
+                      </span>
+                      <h3 className="text-lg font-bold text-brand-900">Vision</h3>
+                    </div>
+                    <p className="mt-4 text-sm sm:text-base leading-relaxed text-ink-700">
+                      A premier college in Northern Mindanao committed to the holistic development of professionals.
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl bg-white p-6 shadow-card ring-1 ring-ink-100">
+                    <div className="flex items-center gap-3">
+                      <span className="grid size-10 place-items-center rounded-xl bg-brand-600 text-white shadow-brand">
+                        <Target className="size-5" aria-hidden />
+                      </span>
+                      <h3 className="text-lg font-bold text-brand-900">Mission</h3>
+                    </div>
+                    <p className="mt-4 text-sm sm:text-base leading-relaxed text-ink-700">
+                      To produce graduates who are equipped with knowledge, skills, and competencies in quality teacher
+                      education imbued with the core values of godliness, socio-cultural sensitivity, and environmental
+                      sustainability.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl bg-white px-6 py-5 shadow-card ring-1 ring-ink-100">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-center gap-2 text-sm font-bold text-brand-900 shrink-0">
+                      <Sparkles className="size-4 text-brand-600" aria-hidden />
+                      <span>Core Values</span>
+                    </div>
+                    <ul className="flex flex-wrap gap-2">
+                      {CESS_CORE_VALUES.map((value) => (
+                        <li
+                          key={value}
+                          className="rounded-full bg-brand-50 px-3.5 py-1 text-xs font-semibold text-brand-800 ring-1 ring-inset ring-brand-200/80"
+                        >
+                          {value}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Tab Panel 2: Academic Programs */}
+            {aboutTab === 'programs' && (
+              <div role="tabpanel" className="mt-6 grid gap-6 md:grid-cols-2">
+                <div className="rounded-2xl bg-white p-6 shadow-card ring-1 ring-ink-100">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-bold text-brand-800">Undergraduate Programs</h3>
+                    <span className="rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-semibold text-brand-700 ring-1 ring-inset ring-brand-200/80">
+                      {CESS_UNDERGRADUATE_PROGRAMS.length} Programs
+                    </span>
+                  </div>
+                  <ul className="mt-4 divide-y divide-ink-100">
+                    {CESS_UNDERGRADUATE_PROGRAMS.map((program) => (
+                      <li key={program} className="flex items-start gap-3 py-3 text-sm font-medium text-ink-900">
+                        <GraduationCap className="mt-0.5 size-4 shrink-0 text-brand-500" aria-hidden />
+                        <span>{program}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="flex flex-col justify-between rounded-2xl bg-white p-6 shadow-card ring-1 ring-ink-100">
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="font-bold text-brand-800">Graduate Programs</h3>
+                      <span className="rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-semibold text-brand-700 ring-1 ring-inset ring-brand-200/80">
+                        {CESS_GRADUATE_PROGRAMS.length} Programs
+                      </span>
+                    </div>
+                    <ul className="mt-4 divide-y divide-ink-100">
+                      {CESS_GRADUATE_PROGRAMS.map((program) => (
+                        <li key={program} className="flex items-start gap-3 py-3 text-sm font-medium text-ink-900">
+                          <GraduationCap className="mt-0.5 size-4 shrink-0 text-brand-500" aria-hidden />
+                          <span>{program}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="mt-6 rounded-xl bg-brand-50/70 p-4 ring-1 ring-inset ring-brand-100">
+                    <p className="text-xs font-bold uppercase tracking-wider text-brand-700">Three Core Functions</p>
+                    <p className="mt-1 text-sm text-ink-600">
+                      CESS upholds <strong className="text-ink-900">Instruction</strong>,{' '}
+                      <strong className="text-ink-900">Research</strong>, and{' '}
+                      <strong className="text-ink-900">Extension</strong>—providing equal opportunity and access to quality
+                      pre-service and graduate teacher education.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Tab Panel 3: Departments, Units & Goals */}
+            {aboutTab === 'units' && (
+              <div role="tabpanel" className="mt-6 grid gap-6 lg:grid-cols-2">
+                <div className="rounded-2xl bg-white p-6 shadow-card ring-1 ring-ink-100">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-bold text-brand-800">Departments &amp; Laboratory School</h3>
+                    <span className="text-xs text-ink-500">Color-coded to the CESS seal</span>
+                  </div>
+                  <ul className="mt-4 space-y-2.5">
+                    {CESS_UNITS.map((unit) => {
+                      const isSelected = selectedUnit === unit.code
+                      return (
+                        <li key={unit.code}>
+                          <button
+                            type="button"
+                            aria-pressed={isSelected}
+                            onClick={() => setSelectedUnit((prev) => (prev === unit.code ? null : unit.code))}
+                            onMouseEnter={() => setHoveredUnit(unit.code)}
+                            onMouseLeave={() => setHoveredUnit(null)}
+                            className={cn(
+                              'w-full rounded-xl p-3.5 text-left transition-all duration-200 cursor-pointer',
+                              isSelected
+                                ? unit.cardHighlightClass
+                                : 'bg-ink-50/50 ring-1 ring-inset ring-ink-100 hover:bg-white hover:ring-brand-200',
+                            )}
+                          >
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={cn(
+                                  'inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 font-mono text-xs font-bold ring-1 ring-inset',
+                                  unit.badgeClass,
+                                )}
+                              >
+                                <span className={cn('size-1.5 rounded-full', unit.dotClass)} aria-hidden="true" />
+                                {unit.code}
+                              </span>
+                              <p className="text-sm font-semibold text-ink-900">{unit.name}</p>
+                            </div>
+                            <p className="mt-1.5 text-sm text-ink-600">{unit.role}</p>
+                            <p className={cn('mt-1 text-[11px] font-medium', unit.captionTextClass)}>
+                              {unit.figureLabel}
+                            </p>
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </div>
+
+                <div className="rounded-2xl bg-white p-6 shadow-card ring-1 ring-ink-100 space-y-5">
+                  <div>
+                    <h3 className="font-bold text-brand-800">College Goals</h3>
+                    <ol className="mt-3 space-y-2.5 text-sm leading-relaxed text-ink-600 list-decimal pl-5 marker:font-semibold marker:text-brand-700">
+                      <li>
+                        Produce highly competent teachers who will provide leadership in various disciplines through quality
+                        instruction, research, and extension.
+                      </li>
+                      <li>
+                        Enable graduates to meet the demands of their social environment and diverse cultures as productive
+                        agents of change for global competitiveness.
+                      </li>
+                    </ol>
+                  </div>
+
+                  <div className="border-t border-ink-100 pt-5">
+                    <h3 className="font-bold text-brand-800">Objectives</h3>
+                    <ol className="mt-3 space-y-2.5 text-sm leading-relaxed text-ink-600 list-decimal pl-5 marker:font-semibold marker:text-brand-700">
+                      <li>
+                        Produce competent and globally responsive professionals committed to integrity, godliness,
+                        socio-cultural sensitivity, and environmental sustainability.
+                      </li>
+                      <li>
+                        Establish local, national, and international linkages relevant to the teaching profession.
+                      </li>
+                    </ol>
+                  </div>
+                </div>
+              </div>
+            )}
+
+              <div className="mt-8 flex justify-center">
+                <button
+                  type="button"
+                  onClick={toggleAboutDetails}
+                  className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-2 text-xs sm:text-sm font-semibold text-brand-700 shadow-card ring-1 ring-brand-200/80 transition-all hover:bg-brand-50 hover:text-brand-900 hover:ring-brand-300 active:scale-[0.98] cursor-pointer"
+                >
+                  <span>Show Less</span>
+                  <ChevronUp className="size-4 shrink-0" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </section>
 
       {/* CTA */}
-      <section className="mx-auto max-w-6xl px-5 pb-20 sm:px-8">
+      <section className="mx-auto max-w-6xl px-5 py-20 sm:px-8">
         <div className="surface-brand-gradient relative overflow-hidden rounded-3xl px-8 py-12 text-center sm:px-16 text-white shadow-xl">
           <div className="pointer-events-none absolute -left-20 -top-20 size-72 rounded-full bg-[#191970]/40 blur-2xl" aria-hidden />
           <div className="pointer-events-none absolute -bottom-20 -right-20 size-72 rounded-full bg-[#191970]/50 blur-2xl" aria-hidden />

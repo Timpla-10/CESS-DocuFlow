@@ -38,7 +38,7 @@ import { UserManagementPage } from './pages/secretary/UserManagementPage'
 import { SyllabusManagementPage } from './pages/syllabi/SyllabusManagementPage'
 import { TosManagementPage } from './pages/tos/TosManagementPage'
 
-const REVIEWER_ROLES: Role[] = ['chairperson', 'dean', 'ids_principal', 'ovcaa', 'vcaf', 'chancellor']
+const REVIEWER_ROLES: Role[] = ['chairperson', 'dean', 'ids_principal', 'ovcaa', 'vcaf', 'ovcsas', 'chancellor']
 
 function Protected({ allowedRoles, children }: { allowedRoles?: Role[]; children: ReactNode }) {
   const { user } = useSession()
@@ -91,7 +91,7 @@ export default function App() {
               <Route
                 path="dashboard"
                 element={
-                  <Protected allowedRoles={['student', 'faculty', 'chairperson', 'ids_principal', 'ovcaa', 'vcaf', 'chancellor', 'dean']}>
+                  <Protected allowedRoles={['student', 'faculty', 'chairperson', 'ids_principal', 'ovcaa', 'vcaf', 'ovcsas', 'chancellor', 'dean']}>
                     <DashboardPage />
                   </Protected>
                 }
@@ -99,7 +99,7 @@ export default function App() {
               <Route
                 path="my-documents"
                 element={
-                  <Protected allowedRoles={['student', 'faculty', 'chairperson', 'ids_principal', 'ovcaa', 'vcaf', 'chancellor', 'dean', 'secretary']}>
+                  <Protected allowedRoles={['student', 'faculty', 'chairperson', 'ids_principal', 'ovcaa', 'vcaf', 'ovcsas', 'chancellor', 'dean', 'secretary']}>
                     <MyDocumentsPage />
                   </Protected>
                 }
@@ -218,7 +218,7 @@ export default function App() {
               <Route
                 path="syllabi"
                 element={
-                  <Protected allowedRoles={['faculty', 'chairperson', 'ids_principal', 'dean', 'secretary', 'ovcaa', 'vcaf', 'chancellor']}>
+                  <Protected allowedRoles={['faculty', 'chairperson', 'ids_principal', 'dean', 'secretary', 'ovcaa', 'vcaf', 'ovcsas', 'chancellor']}>
                     <SyllabusManagementPage />
                   </Protected>
                 }
@@ -228,7 +228,7 @@ export default function App() {
               <Route
                 path="tos"
                 element={
-                  <Protected allowedRoles={['faculty', 'chairperson', 'ids_principal', 'dean', 'secretary', 'ovcaa', 'vcaf', 'chancellor']}>
+                  <Protected allowedRoles={['faculty', 'chairperson', 'ids_principal', 'dean', 'secretary', 'ovcaa', 'vcaf', 'ovcsas', 'chancellor']}>
                     <TosManagementPage />
                   </Protected>
                 }

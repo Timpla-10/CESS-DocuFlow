@@ -19,8 +19,21 @@ export const OFFICE_LABEL: Record<OfficeId, string> = {
   ids_principal: 'IDS Principal',
   dean: 'College Dean',
   ovcaa: 'OVCAA',
-  vcaf: 'VCAF',
-  chancellor: 'Office of the Chancellor',
+  vcaf: 'OVCAF',
+  ovcsas: 'OVCSAS',
+  chancellor: 'Office of the Chancellor (OC)',
+}
+
+/** Concise office titles for compact tables, badges, and route steppers. */
+export const SHORT_OFFICE_LABEL: Record<OfficeId, string> = {
+  secretary: 'Secretary',
+  chairperson: 'Chair',
+  ids_principal: 'Principal',
+  dean: 'Dean',
+  ovcaa: 'OVCAA',
+  vcaf: 'OVCAF',
+  ovcsas: 'OVCSAS',
+  chancellor: 'OC',
 }
 
 /** Short plain-language explanations shown where an office name may be unfamiliar. */
@@ -30,8 +43,9 @@ export const OFFICE_HELP: Record<OfficeId, string> = {
   ids_principal: 'Head of the Integrated Developmental School; reviews IDS documents.',
   dean: 'Head of the College of Education and Social Sciences.',
   ovcaa: 'Office of the Vice Chancellor for Academic Affairs — handles university-level academic approvals.',
-  vcaf: 'Office of the Vice Chancellor for Administration and Finance — handles administrative and financial reviews and approvals.',
-  chancellor: 'The highest approving office of MSU at Naawan.',
+  vcaf: 'Office of the Vice Chancellor for Administration and Finance (OVCAF) — handles administrative and financial reviews and approvals.',
+  ovcsas: 'Office of the Vice Chancellor for Student Affairs and Services (OVCSAS) — handles student affairs and services reviews and approvals.',
+  chancellor: 'Office of the Chancellor (OC) — the highest approving office of MSU at Naawan.',
 }
 
 export const EXTERNAL_LABEL: Record<string, string> = {
@@ -64,8 +78,9 @@ export const ROLE_LABEL: Record<Role, string> = {
   ids_principal: 'IDS Principal',
   dean: 'College Dean',
   ovcaa: 'OVCAA',
-  vcaf: 'VCAF',
-  chancellor: 'Office of the Chancellor',
+  vcaf: 'OVCAF',
+  ovcsas: 'OVCSAS',
+  chancellor: 'Office of the Chancellor (OC)',
 }
 
 export function formatRoleTitle(user: { role: Role; origin?: Origin }): string {
@@ -88,6 +103,7 @@ export const ROLE_OFFICE: Partial<Record<Role, OfficeId>> = {
   dean: 'dean',
   ovcaa: 'ovcaa',
   vcaf: 'vcaf',
+  ovcsas: 'ovcsas',
   chancellor: 'chancellor',
 }
 
@@ -96,7 +112,7 @@ export function isRequester(role: Role): boolean {
 }
 
 export function isReviewer(role: Role): boolean {
-  return ['chairperson', 'ids_principal', 'dean', 'ovcaa', 'vcaf', 'chancellor'].includes(role)
+  return ['chairperson', 'ids_principal', 'dean', 'ovcaa', 'vcaf', 'ovcsas', 'chancellor'].includes(role)
 }
 
 export function controlNumber(doc: Pick<DocRecord, 'controlBase' | 'revision'>): string {
@@ -107,16 +123,24 @@ export function revisionLabel(rev: number): string {
   return `Revision ${String(rev).padStart(2, '0')}`
 }
 
+/** Compute the fiscal/academic year (e.g. "2026-2027") for a given date (defaults to now). */
+export function fiscalYearForDate(dateInput?: string | Date): string {
+  const date = dateInput instanceof Date ? dateInput : dateInput ? new Date(dateInput) : new Date()
+  const valid = isNaN(date.getTime()) ? new Date() : date
+  const year = valid.getFullYear()
+  const month = valid.getMonth() + 1
+  return month >= 8 ? `${year}-${year + 1}` : `${year - 1}-${year}`
+}
+
+export function currentFiscalYear(): string {
+  return fiscalYearForDate(new Date())
+}
+
 export function docAcademicYear(doc: { academicYear?: string; submittedAt?: string }): string {
   if (doc.academicYear && doc.academicYear.trim()) {
     return doc.academicYear.trim().replace(/^AY\s*/i, '')
   }
-  if (!doc.submittedAt) return '2026-2027'
-  const date = new Date(doc.submittedAt)
-  if (isNaN(date.getTime())) return '2026-2027'
-  const year = date.getFullYear()
-  const month = date.getMonth() + 1
-  return month >= 8 ? `${year}-${year + 1}` : `${year - 1}-${year}`
+  return fiscalYearForDate(doc.submittedAt)
 }
 
 /* ---------------------------------------------------------------------------
