@@ -18,28 +18,68 @@ function createHttpError(message, status = 400, code = null) {
   return err;
 }
 
+const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function getTodayDateStrings(nowIso) {
+  const nowDate = new Date(nowIso);
+  const utcToday = nowDate.toISOString().slice(0, 10);
+  let manilaToday = utcToday;
+  try {
+    manilaToday = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Manila',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(nowDate);
+  } catch {
+    // Fallback to UTC date if ICU timezone data is unavailable
+  }
+  return { utcToday, manilaToday };
+}
+
 /**
  * Validates notice `publishDate` & `expiryDate` and enforces `expiryDate >= publishDate`
  * before hitting PostgreSQL's `chk_announcement_dates` check constraint.
+ * For date-only `YYYY-MM-DD` strings matching today (PH or UTC), preserves `nowIso`
+ * so freshly posted notices never drift backwards to midnight UTC ("1 hour ago").
  */
-function parseAndValidateNoticeDates(publishDateRaw, expiryDateRaw) {
+function parseAndValidateNoticeDates(publishDateRaw, expiryDateRaw, { nowIso = new Date().toISOString() } = {}) {
   let publishIso = null;
   let expiryIso = null;
+  const { utcToday, manilaToday } = getTodayDateStrings(nowIso);
 
   if (publishDateRaw !== undefined && publishDateRaw !== null && String(publishDateRaw).trim() !== '') {
-    const parsed = new Date(publishDateRaw);
-    if (Number.isNaN(parsed.getTime())) {
-      throw createHttpError('Invalid publishDate value. Please provide a valid ISO date/time.', 400, 'INVALID_DATE');
+    const str = String(publishDateRaw).trim();
+    if (DATE_ONLY_RE.test(str)) {
+      const parsed = new Date(`${str}T00:00:00.000Z`);
+      if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== str) {
+        throw createHttpError('Invalid publishDate value. Please provide a valid ISO date/time.', 400, 'INVALID_DATE');
+      }
+      publishIso = (str === manilaToday || str === utcToday) ? nowIso : parsed.toISOString();
+    } else {
+      const parsed = new Date(str);
+      if (Number.isNaN(parsed.getTime())) {
+        throw createHttpError('Invalid publishDate value. Please provide a valid ISO date/time.', 400, 'INVALID_DATE');
+      }
+      publishIso = parsed.toISOString();
     }
-    publishIso = parsed.toISOString();
   }
 
   if (expiryDateRaw !== undefined && expiryDateRaw !== null && String(expiryDateRaw).trim() !== '') {
-    const parsed = new Date(expiryDateRaw);
-    if (Number.isNaN(parsed.getTime())) {
-      throw createHttpError('Invalid expiryDate value. Please provide a valid ISO date/time.', 400, 'INVALID_DATE');
+    const str = String(expiryDateRaw).trim();
+    if (DATE_ONLY_RE.test(str)) {
+      const parsed = new Date(`${str}T23:59:59.999Z`);
+      if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== str) {
+        throw createHttpError('Invalid expiryDate value. Please provide a valid ISO date/time.', 400, 'INVALID_DATE');
+      }
+      expiryIso = parsed.toISOString();
+    } else {
+      const parsed = new Date(str);
+      if (Number.isNaN(parsed.getTime())) {
+        throw createHttpError('Invalid expiryDate value. Please provide a valid ISO date/time.', 400, 'INVALID_DATE');
+      }
+      expiryIso = parsed.toISOString();
     }
-    expiryIso = parsed.toISOString();
   }
 
   if (publishIso && expiryIso && new Date(expiryIso).getTime() < new Date(publishIso).getTime()) {
@@ -250,7 +290,7 @@ const NoticeModel = {
     const nowIso = new Date().toISOString();
     const rawPublishDate = payload.publishDate || payload.publish_date || (status === 'published' ? nowIso : null);
     const rawExpiryDate = payload.expiryDate || payload.expiry_date || null;
-    const { publishDate, expiryDate } = parseAndValidateNoticeDates(rawPublishDate, rawExpiryDate);
+    const { publishDate, expiryDate } = parseAndValidateNoticeDates(rawPublishDate, rawExpiryDate, { nowIso });
 
     const coreRow = {
       title,
@@ -374,7 +414,7 @@ const NoticeModel = {
       extPatch.publish_date !== undefined ? extPatch.publish_date : existing.publishDate;
     const effectiveExpiryRaw =
       extPatch.expiry_date !== undefined ? extPatch.expiry_date : existing.expiryDate;
-    const validatedDates = parseAndValidateNoticeDates(effectivePublishRaw, effectiveExpiryRaw);
+    const validatedDates = parseAndValidateNoticeDates(effectivePublishRaw, effectiveExpiryRaw, { nowIso });
     if (extPatch.publish_date !== undefined) {
       extPatch.publish_date = validatedDates.publishDate;
     }

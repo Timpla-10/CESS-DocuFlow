@@ -114,9 +114,17 @@ const EmailService = {
     const safeLogTitle = redactSensitiveText(logTitle || subject || 'System Notification', secretsToRedact);
     const safeLogMessage = redactSensitiveText(logMessage || text || '', secretsToRedact);
 
-    if (!mailer.isConfigured) {
-      const safeErr = 'SMTP credentials are not configured.';
-      console.warn(`⚠️ [Nodemailer skipped - no credentials] To: ${to} | Subject: ${safeLogTitle}`);
+    const isIsolatedMockEnv =
+      process.env.NODE_ENV === 'test' &&
+      String(process.env.SUPABASE_URL || '').includes('placeholder.invalid');
+
+    if (!mailer.isConfigured || isIsolatedMockEnv) {
+      const safeErr = isIsolatedMockEnv
+        ? 'SMTP delivery skipped in isolated mock test mode.'
+        : 'SMTP credentials are not configured.';
+      if (!isIsolatedMockEnv) {
+        console.warn(`⚠️ [Nodemailer skipped - no credentials] To: ${to} | Subject: ${safeLogTitle}`);
+      }
       if (resolvedRecipientId && !skipCreateLog) {
         const created = await NotificationModel.createLog({
           recipientId: resolvedRecipientId,
@@ -770,6 +778,98 @@ const EmailService = {
       html: wrapHtmlLayout('Student Consultation', contentHtml),
       text: `Hello ${name},\n\n${safeTitle}\nStatus: ${safeStatus}\n\n${message}\n\nSign in to CESS DocuFlow to view or respond.`,
       eventCategory: 'consultation',
+    });
+  },
+
+  /**
+   * Document Workflow Action Alert Email (Secretary new submission / resubmission / next reviewing office handoff)
+   */
+  async sendWorkflowActionAlertEmail({
+    to,
+    name = 'Reviewing Officer',
+    title = 'Document Action Required',
+    message = '',
+    controlNumber = '',
+    documentTitle = '',
+    officeName = 'College Secretary',
+    actionLabel = 'Review Document',
+    documentId = null,
+    recipientId = null,
+  }) {
+    const safeTitle = String(title || 'Document Action Required').replace(/[<>]/g, '');
+    const safeMsg = String(message || '').replace(/[<>]/g, '');
+    const safeCtrl = String(controlNumber || '').replace(/[<>]/g, '');
+    const safeDocTitle = String(documentTitle || '').replace(/[<>]/g, '');
+    const safeOffice = String(officeName || 'College Secretary').replace(/[<>]/g, '');
+    const safeAction = String(actionLabel || 'Review Document').replace(/[<>]/g, '');
+
+    const contentHtml = `
+      <h2 style="margin: 0 0 12px 0; font-size: 20px; font-weight: 700; color: #4C2882;">
+        ${safeTitle}
+      </h2>
+      <p style="margin: 0 0 16px 0; font-size: 14px; line-height: 1.6; color: #4B5563;">
+        Hello <strong>${name}</strong>,<br>
+        A document request requires attention in the <strong>${safeOffice}</strong> queue (${safeAction}).
+      </p>
+      <div style="background-color: #F5F3FF; border-left: 4px solid #6D28D9; padding: 16px; border-radius: 6px; margin: 20px 0;">
+        ${safeCtrl ? `<div style="font-size: 13px; color: #4B5563; margin-bottom: 4px;"><strong>Control Number:</strong> ${safeCtrl}</div>` : ''}
+        ${safeDocTitle ? `<div style="font-size: 13px; color: #4B5563; margin-bottom: 8px;"><strong>Document:</strong> ${safeDocTitle}</div>` : ''}
+        <div style="font-size: 13px; color: #1F2937; line-height: 1.6;">${safeMsg}</div>
+      </div>
+    `;
+
+    return this.sendMail({
+      to,
+      recipientId,
+      documentId,
+      notificationType: 'Status_Update',
+      subject: `[CESS DocuFlow] ${safeTitle}`,
+      html: wrapHtmlLayout('Workflow Action Required', contentHtml),
+      text: `Hello ${name},\n\n${safeTitle}\n${safeCtrl ? `Control Number: ${safeCtrl}\n` : ''}${safeDocTitle ? `Document: ${safeDocTitle}\n` : ''}\n${message}\n\nSign in to CESS DocuFlow to act on this document.`,
+      eventCategory: 'workflow_handoff',
+    });
+  },
+
+  /**
+   * Document Officially Released Confirmation Email (PB-33)
+   */
+  async sendDocumentReleasedEmail({
+    to,
+    name = 'Requester',
+    controlNumber = '',
+    title = '',
+    receivedBy = '',
+    documentId = null,
+    recipientId = null,
+  }) {
+    const safeCtrl = String(controlNumber || '').replace(/[<>]/g, '');
+    const safeDocTitle = String(title || 'Document Request').replace(/[<>]/g, '');
+    const safeReceiver = String(receivedBy || name).replace(/[<>]/g, '');
+
+    const contentHtml = `
+      <h2 style="margin: 0 0 12px 0; font-size: 20px; font-weight: 700; color: #059669;">
+        Document Officially Released
+      </h2>
+      <p style="margin: 0 0 16px 0; font-size: 14px; line-height: 1.6; color: #4B5563;">
+        Hello <strong>${name}</strong>,<br>
+        Your document request has been officially released by the Office of the College Secretary.
+      </p>
+      <div style="background-color: #ECFDF5; border-left: 4px solid #10B981; padding: 16px; border-radius: 6px; margin: 20px 0;">
+        <div style="font-size: 13px; color: #065F46; margin-bottom: 4px;"><strong>Control Number:</strong> ${safeCtrl}</div>
+        <div style="font-size: 13px; color: #065F46; margin-bottom: 4px;"><strong>Document:</strong> ${safeDocTitle}</div>
+        <div style="font-size: 13px; color: #065F46;"><strong>Received By:</strong> ${safeReceiver}</div>
+      </div>
+    `;
+
+    return this.sendMail({
+      to,
+      recipientId,
+      documentId,
+      notificationType: 'Release_Alert',
+      subject: `[CESS DocuFlow] Document Released: ${safeCtrl}`,
+      html: wrapHtmlLayout('Document Released', contentHtml),
+      text: `Hello ${name},\n\nYour document (${safeCtrl}: ${safeDocTitle}) was officially released to ${safeReceiver}. Thank you for using CESS DocuFlow.`,
+      eventCategory: 'document_released',
     });
   },
 };

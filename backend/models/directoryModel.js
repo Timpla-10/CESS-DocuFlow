@@ -27,15 +27,7 @@ const BASELINE_FACULTY = [
         description: 'Foundational developmental psychology for pre-service teachers.',
         department: 'Department of Secondary and Elementary Education',
         unit: 'CESS',
-        syllabus: {
-          id: 'syl-educ-101',
-          fileName: 'EDUC101_Syllabus_2026.pdf',
-          fileUrl: '/syllabi/EDUC101_Syllabus_2026.pdf',
-          academicYear: '2026-2027',
-          semester: '1st Semester',
-          uploadedAt: '2026-08-01T08:00:00.000Z',
-          uploadedBy: 'Prof. Ana Lim',
-        },
+        syllabus: null,
       },
       {
         subjectId: 'subj-educ-205',
@@ -44,15 +36,7 @@ const BASELINE_FACULTY = [
         description: 'Principles and construction of valid classroom assessments.',
         department: 'Department of Secondary and Elementary Education',
         unit: 'CESS',
-        syllabus: {
-          id: 'syl-educ-205',
-          fileName: 'EDUC205_Syllabus_2026.pdf',
-          fileUrl: '/syllabi/EDUC205_Syllabus_2026.pdf',
-          academicYear: '2026-2027',
-          semester: '1st Semester',
-          uploadedAt: '2026-08-01T08:00:00.000Z',
-          uploadedBy: 'Prof. Ana Lim',
-        },
+        syllabus: null,
       },
     ],
   },
@@ -77,15 +61,7 @@ const BASELINE_FACULTY = [
         description: 'Survey of Philippine history, historiography, and heritage.',
         department: 'Department of Social Sciences and Humanities',
         unit: 'CESS',
-        syllabus: {
-          id: 'syl-socsci-110',
-          fileName: 'SOCSCI110_Syllabus_2026.pdf',
-          fileUrl: '/syllabi/SOCSCI110_Syllabus_2026.pdf',
-          academicYear: '2026-2027',
-          semester: '1st Semester',
-          uploadedAt: '2026-08-01T08:00:00.000Z',
-          uploadedBy: 'Prof. Ben Aquino',
-        },
+        syllabus: null,
       },
       {
         subjectId: 'subj-socsci-220',
@@ -94,15 +70,7 @@ const BASELINE_FACULTY = [
         description: 'Quantitative and qualitative research design for social inquiry.',
         department: 'Department of Social Sciences and Humanities',
         unit: 'CESS',
-        syllabus: {
-          id: 'syl-socsci-220',
-          fileName: 'SOCSCI220_Syllabus_2026.pdf',
-          fileUrl: '/syllabi/SOCSCI220_Syllabus_2026.pdf',
-          academicYear: '2026-2027',
-          semester: '1st Semester',
-          uploadedAt: '2026-08-01T08:00:00.000Z',
-          uploadedBy: 'Prof. Ben Aquino',
-        },
+        syllabus: null,
       },
     ],
   },
@@ -127,15 +95,7 @@ const BASELINE_FACULTY = [
         description: 'Curriculum foundations, design models, and CHED alignment.',
         department: 'Department of Secondary and Elementary Education',
         unit: 'CESS',
-        syllabus: {
-          id: 'syl-educ-310',
-          fileName: 'EDUC310_Syllabus_2026.pdf',
-          fileUrl: '/syllabi/EDUC310_Syllabus_2026.pdf',
-          academicYear: '2026-2027',
-          semester: '1st Semester',
-          uploadedAt: '2026-08-01T08:00:00.000Z',
-          uploadedBy: 'Dr. Liza Fernandez',
-        },
+        syllabus: null,
       },
     ],
   },
@@ -160,15 +120,7 @@ const BASELINE_FACULTY = [
         description: 'Writing, speaking, and presenting to diverse audiences.',
         department: 'Department of Secondary and Elementary Education',
         unit: 'CESS',
-        syllabus: {
-          id: 'syl-eng-102',
-          fileName: 'ENG102_Syllabus_2026.pdf',
-          fileUrl: '/syllabi/ENG102_Syllabus_2026.pdf',
-          academicYear: '2026-2027',
-          semester: '1st Semester',
-          uploadedAt: '2026-08-01T08:00:00.000Z',
-          uploadedBy: 'Prof. Rhea Mendez',
-        },
+        syllabus: null,
       },
       {
         subjectId: 'subj-eng-215',
@@ -177,15 +129,7 @@ const BASELINE_FACULTY = [
         description: 'Approaches and strategies in secondary literature instruction.',
         department: 'Department of Secondary and Elementary Education',
         unit: 'CESS',
-        syllabus: {
-          id: 'syl-eng-215',
-          fileName: 'ENG215_Syllabus_2026.pdf',
-          fileUrl: '/syllabi/ENG215_Syllabus_2026.pdf',
-          academicYear: '2026-2027',
-          semester: '1st Semester',
-          uploadedAt: '2026-08-01T08:00:00.000Z',
-          uploadedBy: 'Prof. Rhea Mendez',
-        },
+        syllabus: null,
       },
     ],
   },
@@ -210,15 +154,7 @@ const BASELINE_FACULTY = [
         description: 'Secondary integrated science laboratory and ecological inquiry.',
         department: 'Integrated Developmental School',
         unit: 'IDS',
-        syllabus: {
-          id: 'syl-sci-10',
-          fileName: 'SCI10_Syllabus_2026.pdf',
-          fileUrl: '/syllabi/SCI10_Syllabus_2026.pdf',
-          academicYear: '2026-2027',
-          semester: '1st Semester',
-          uploadedAt: '2026-08-01T08:00:00.000Z',
-          uploadedBy: 'Mr. Jose Dela Cruz',
-        },
+        syllabus: null,
       },
       {
         subjectId: 'subj-math-10',
@@ -227,15 +163,7 @@ const BASELINE_FACULTY = [
         description: 'Senior high preparatory mathematics for IDS learners.',
         department: 'Integrated Developmental School',
         unit: 'IDS',
-        syllabus: {
-          id: 'syl-math-10',
-          fileName: 'MATH10_Syllabus_2026.pdf',
-          fileUrl: '/syllabi/MATH10_Syllabus_2026.pdf',
-          academicYear: '2026-2027',
-          semester: '1st Semester',
-          uploadedAt: '2026-08-01T08:00:00.000Z',
-          uploadedBy: 'Mr. Jose Dela Cruz',
-        },
+        syllabus: null,
       },
     ],
   },
@@ -604,6 +532,30 @@ const DirectoryModel = {
       fileName: fileName || null,
       mimeType: mimeType || null,
     });
+  },
+
+  /**
+   * Returns true only when a syllabus points to an actual uploaded/stored file
+   * (never dead `/syllabi/*.pdf` placeholder strings or browser-local `docuflow-file:` IDs).
+   */
+  hasStoredSyllabusFile(syllabus) {
+    if (!syllabus) return false;
+    if (syllabus.id && memoryState.syllabusStorageMeta.has(String(syllabus.id))) {
+      return true;
+    }
+    if (syllabus.storagePath && !String(syllabus.storagePath).startsWith('docuflow-file:')) {
+      return true;
+    }
+    const url = String(syllabus.fileUrl || '').trim();
+    if (!url || /^docuflow-file:/i.test(url) || /^\/syllabi\//i.test(url)) {
+      return false;
+    }
+    return (
+      url.startsWith('syllabi/') ||
+      /^\/api\/(?:document-types|documents\/types)\/files\/[a-f0-9-]{36}\/(?:download|preview)/i.test(url) ||
+      /^\/api\/directory\/syllabi\/.+\/(?:download|preview)/i.test(url) ||
+      /^https?:\/\//i.test(url)
+    );
   },
 
   async getSyllabusBinary(found) {

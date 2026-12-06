@@ -3,6 +3,50 @@ const UserModel = require('../models/userModel');
 const { isHeaderAuthAllowed } = require('../middleware/authMiddleware');
 const { getRoleLabel, getDefaultRouteForRole } = require('../utils/roles');
 
+function paginateArray(items = [], query = {}) {
+  const total = items.length;
+  const rawPage = query?.page;
+  const rawLimit = query?.limit ?? query?.pageSize;
+  const hasPagination =
+    (rawPage !== undefined && rawPage !== null && String(rawPage).trim() !== '') ||
+    (rawLimit !== undefined && rawLimit !== null && String(rawLimit).trim() !== '');
+
+  if (!hasPagination) {
+    return {
+      items,
+      count: total,
+      total,
+      pagination: null,
+    };
+  }
+
+  const parsedLimit = Number(rawLimit);
+  const limit = Number.isFinite(parsedLimit) && parsedLimit >= 1
+    ? Math.min(100, Math.floor(parsedLimit))
+    : 15;
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const parsedPage = Number(rawPage);
+  const page = Number.isFinite(parsedPage) && parsedPage >= 1
+    ? Math.min(totalPages, Math.floor(parsedPage))
+    : 1;
+  const start = (page - 1) * limit;
+  const sliced = items.slice(start, start + limit);
+
+  return {
+    items: sliced,
+    count: sliced.length,
+    total,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages,
+      hasNextPage: page < totalPages,
+      hasPrevPage: page > 1,
+    },
+  };
+}
+
 const AuthController = {
   /** GET /api/auth/password-policy — Public password & ID number limitation rules for Sign Up / Reset UI */
   async getPasswordPolicy(req, res) {
@@ -104,12 +148,13 @@ const AuthController = {
     try {
       const includeInactive = req.query?.includeInactive === 'true';
       let list = await AuthService.getMergedMasterlist({ includeInactive });
-      const { role, origin, status, search, registrationStatus } = req.query || {};
+      const { role, origin, unit, status, search, registrationStatus } = req.query || {};
+      const unitFilter = origin || unit;
       if (role && role !== 'all') {
         list = list.filter((u) => u.role === String(role).toLowerCase());
       }
-      if (origin && origin !== 'all') {
-        list = list.filter((u) => String(u.origin || 'CESS').toUpperCase() === String(origin).toUpperCase());
+      if (unitFilter && unitFilter !== 'all') {
+        list = list.filter((u) => String(u.origin || 'CESS').toUpperCase() === String(unitFilter).toUpperCase());
       }
       if (status && status !== 'all') {
         const s = String(status).toLowerCase();
@@ -131,7 +176,14 @@ const AuthController = {
             String(u.department || '').toLowerCase().includes(q)
         );
       }
-      res.json({ count: list.length, whitelist: list, masterlist: list });
+      const paged = paginateArray(list, req.query);
+      res.json({
+        count: paged.count,
+        total: paged.total,
+        pagination: paged.pagination,
+        whitelist: paged.items,
+        masterlist: paged.items,
+      });
     } catch (err) {
       next(err);
     }
@@ -182,8 +234,25 @@ const AuthController = {
   /** GET /api/auth/pending — List pending registration requests (Secretary only) */
   async getPendingRegistrations(req, res, next) {
     try {
-      const pending = await UserModel.getAllPendingRegistrations();
-      res.json({ count: pending.length, pendingRegistrations: pending });
+      let pending = await UserModel.getAllPendingRegistrations();
+      const { search } = req.query || {};
+      if (search && String(search).trim()) {
+        const q = String(search).trim().toLowerCase();
+        pending = pending.filter(
+          (u) =>
+            String(u.name || '').toLowerCase().includes(q) ||
+            String(u.email || '').toLowerCase().includes(q) ||
+            String(u.idNumber || '').toLowerCase().includes(q) ||
+            String(u.department || '').toLowerCase().includes(q)
+        );
+      }
+      const paged = paginateArray(pending, req.query);
+      res.json({
+        count: paged.count,
+        total: paged.total,
+        pagination: paged.pagination,
+        pendingRegistrations: paged.items,
+      });
     } catch (err) {
       next(err);
     }
@@ -226,7 +295,8 @@ const AuthController = {
         roleLabel: getRoleLabel(u.role, u.origin),
       }));
 
-      const { role, origin, status, search, includePending } = req.query || {};
+      const { role, origin, unit, status, search, includePending } = req.query || {};
+      const unitFilter = origin || unit;
       const statusNorm = status ? String(status).toLowerCase() : '';
       const explicitlyRequestedPending =
         statusNorm === 'pending' ||
@@ -242,9 +312,9 @@ const AuthController = {
       if (role && role !== 'all') {
         formatted = formatted.filter((u) => u.role === String(role).toLowerCase());
       }
-      if (origin && origin !== 'all') {
+      if (unitFilter && unitFilter !== 'all') {
         formatted = formatted.filter(
-          (u) => String(u.origin || 'CESS').toUpperCase() === String(origin).toUpperCase()
+          (u) => String(u.origin || 'CESS').toUpperCase() === String(unitFilter).toUpperCase()
         );
       }
       if (status && statusNorm !== 'all') {
@@ -269,7 +339,13 @@ const AuthController = {
         );
       }
 
-      res.json({ count: formatted.length, users: formatted });
+      const paged = paginateArray(formatted, req.query);
+      res.json({
+        count: paged.count,
+        total: paged.total,
+        pagination: paged.pagination,
+        users: paged.items,
+      });
     } catch (err) {
       next(err);
     }

@@ -14,10 +14,17 @@ const {
 function formatSyllabusWithLinks(syllabus) {
   if (!syllabus) return null;
   const id = syllabus.id;
+  const hasStoredFile = DirectoryModel.hasStoredSyllabusFile(syllabus);
+  const downloadUrl =
+    hasStoredFile && id ? `/api/directory/syllabi/${encodeURIComponent(id)}/download` : null;
+  const previewUrl =
+    hasStoredFile && id ? `/api/directory/syllabi/${encodeURIComponent(id)}/preview` : null;
   return {
     ...syllabus,
-    downloadUrl: id ? `/api/directory/syllabi/${encodeURIComponent(id)}/download` : syllabus.fileUrl || null,
-    previewUrl: id ? `/api/directory/syllabi/${encodeURIComponent(id)}/preview` : null,
+    hasStoredFile,
+    fileUrl: downloadUrl,
+    downloadUrl,
+    previewUrl,
   };
 }
 
@@ -27,7 +34,8 @@ function sanitizeFacultyForViewer(viewer, facultyEntry) {
 
   const sanitizedSubjects = (facultyEntry.subjects || []).map((subj) => {
     const viewPerm = canViewSyllabus(viewer, facultyEntry, subj);
-    const hasSyllabus = Boolean(subj.syllabus);
+    const hasStoredFile = Boolean(subj.syllabus && DirectoryModel.hasStoredSyllabusFile(subj.syllabus));
+    const hasSyllabus = hasStoredFile;
     return {
       subjectId: subj.subjectId,
       code: subj.code,
@@ -36,11 +44,12 @@ function sanitizeFacultyForViewer(viewer, facultyEntry) {
       department: subj.department || facultyEntry.department,
       unit: getFacultyUnit({ unit, department: subj.department || facultyEntry.department }),
       syllabusAvailable: hasSyllabus,
+      hasStoredFile,
       canViewSyllabus: viewPerm.allowed,
       canManageSyllabus: managePerm.allowed,
       syllabusHidden: hasSyllabus && !viewPerm.allowed,
       syllabusRestrictionReason: viewPerm.allowed ? null : viewPerm.reason,
-      syllabus: viewPerm.allowed && subj.syllabus ? formatSyllabusWithLinks(subj.syllabus) : null,
+      syllabus: viewPerm.allowed && hasSyllabus ? formatSyllabusWithLinks(subj.syllabus) : null,
     };
   });
 
@@ -234,17 +243,19 @@ const DirectoryController = {
             });
           }
 
+          const hasStoredSyl = Boolean(subj.syllabus && DirectoryModel.hasStoredSyllabusFile(subj.syllabus));
           subjectMap.get(codeKey).assignedFaculty.push({
             facultyId: fac.id,
             facultyUserId: fac.userId || null,
             name: fac.name,
             department: fac.department,
             unit: facUnit,
-            syllabusAvailable: Boolean(subj.syllabus),
+            syllabusAvailable: hasStoredSyl,
+            hasStoredFile: hasStoredSyl,
             canViewSyllabus: perm.allowed,
-            syllabusHidden: Boolean(subj.syllabus) && !perm.allowed,
+            syllabusHidden: hasStoredSyl && !perm.allowed,
             syllabusRestrictionReason: perm.allowed ? null : perm.reason,
-            syllabus: perm.allowed && subj.syllabus ? { ...subj.syllabus } : null,
+            syllabus: perm.allowed && hasStoredSyl ? formatSyllabusWithLinks(subj.syllabus) : null,
           });
         }
       }
@@ -371,17 +382,19 @@ const DirectoryController = {
 
       const assignedFaculty = permittedEntries.map(({ fac, subj, facUnit }) => {
         const perm = canViewSyllabus(req.user, fac, subj);
+        const hasStoredSyl = Boolean(subj.syllabus && DirectoryModel.hasStoredSyllabusFile(subj.syllabus));
         return {
           facultyId: fac.id,
           facultyUserId: fac.userId || null,
           name: fac.name,
           department: fac.department,
           unit: facUnit,
-          syllabusAvailable: Boolean(subj.syllabus),
+          syllabusAvailable: hasStoredSyl,
+          hasStoredFile: hasStoredSyl,
           canViewSyllabus: perm.allowed,
-          syllabusHidden: Boolean(subj.syllabus) && !perm.allowed,
+          syllabusHidden: hasStoredSyl && !perm.allowed,
           syllabusRestrictionReason: perm.allowed ? null : perm.reason,
-          syllabus: perm.allowed && subj.syllabus ? { ...subj.syllabus } : null,
+          syllabus: perm.allowed && hasStoredSyl ? formatSyllabusWithLinks(subj.syllabus) : null,
         };
       });
 
@@ -431,7 +444,7 @@ const DirectoryController = {
         if (!filterUnit && !allowedUnits.includes(facUnit)) continue;
 
         for (const subj of fac.subjects || []) {
-          if (!subj.syllabus) continue;
+          if (!subj.syllabus || !DirectoryModel.hasStoredSyllabusFile(subj.syllabus)) continue;
           const perm = canViewSyllabus(req.user, fac, subj);
           if (perm.allowed) {
             syllabi.push({
@@ -541,6 +554,12 @@ const DirectoryController = {
       if (!subjectCode || (!fileUrl && !effectiveFileName)) {
         return res.status(400).json({
           error: 'subjectCode and fileName (or fileUrl / uploaded file) are required to upload a syllabus.',
+        });
+      }
+      if (!incoming && typeof fileUrl === 'string' && /^docuflow-file:/i.test(fileUrl.trim())) {
+        return res.status(400).json({
+          error: 'Browser-local docuflow-file: URLs cannot be saved for syllabi. Upload the actual syllabus file instead.',
+          code: 'LOCAL_FILE_URL_NOT_ALLOWED',
         });
       }
 

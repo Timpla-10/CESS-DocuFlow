@@ -274,8 +274,11 @@ function getAudienceForType(typeName = '') {
     lower.includes('faculty') ||
     lower.includes('travel order') ||
     lower.includes('teaching load') ||
+    lower.includes('ftl') ||
     lower.includes('service record') ||
-    lower.includes('ipcr')
+    lower.includes('fsr') ||
+    lower.includes('ipcr') ||
+    lower.includes('endorsement letter')
   ) {
     return 'faculty';
   }

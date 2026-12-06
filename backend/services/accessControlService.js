@@ -98,6 +98,84 @@ function resolveSafeFileType(f) {
   return String(typeStr || 'application/pdf').slice(0, 50);
 }
 
+/**
+ * Notifies all active users assigned to a target workflow office (e.g. College Secretary,
+ * Department Chairperson, IDS Principal, College Dean, OVCAA, VCAF, OVCSAS, Chancellor)
+ * via in-system Notification_Log and awaited Nodemailer email, strictly honoring PB-05 preferences.
+ */
+async function notifyOfficeUsers({
+  officeName,
+  documentId,
+  controlNumber,
+  docTitle,
+  title,
+  message,
+  actionLabel = 'Action Needed',
+  excludeUserIds = [],
+}) {
+  if (!officeName || typeof UserModel.findAll !== 'function') return [];
+  const allUsers = await UserModel.findAll().catch(() => []);
+  if (!Array.isArray(allUsers) || allUsers.length === 0) return [];
+
+  const excluded = new Set((excludeUserIds || []).filter(Boolean).map(String));
+  const targetNorm = String(officeName).trim().toLowerCase();
+
+  const recipients = allUsers.filter((u) => {
+    if (!u || !u.active || !u.id || excluded.has(String(u.id))) return false;
+    const roleOffice = ROLE_TO_OFFICE_NAME[u.role];
+    if (roleOffice && roleOffice.toLowerCase() === targetNorm) return true;
+    if (Array.isArray(u.officeNames)) {
+      return u.officeNames.some((n) => String(n || '').trim().toLowerCase() === targetNorm);
+    }
+    return false;
+  });
+
+  const delivered = [];
+  for (const recipient of recipients) {
+    const pref = await NotificationModel.getPreference(recipient.id).catch(() => ({
+      receive_in_system: true,
+      receive_email: true,
+      deliveryMethod: 'Both',
+    }));
+
+    if (pref.receive_in_system) {
+      await NotificationModel.createLog({
+        recipientId: recipient.id,
+        documentId: documentId || null,
+        notificationType: 'Status_Update',
+        deliveryMethod: 'In_System',
+        title: String(title || `Action Needed: ${controlNumber}`).slice(0, 255),
+        message: message || '',
+        status: 'Sent',
+      }).catch(() => null);
+    }
+
+    if (pref.receive_email && recipient.email && typeof EmailService.sendWorkflowActionAlertEmail === 'function') {
+      await EmailService.sendWorkflowActionAlertEmail({
+        to: recipient.email,
+        name: recipient.name || officeName,
+        title,
+        message,
+        controlNumber,
+        documentTitle: docTitle,
+        officeName,
+        actionLabel,
+        documentId,
+        recipientId: recipient.id,
+      }).catch((mailErr) => {
+        console.warn(
+          `[Nodemailer] Warning: Could not deliver workflow alert email to ${recipient.email}:`,
+          mailErr?.message || mailErr
+        );
+      });
+    }
+
+    delivered.push({ recipientId: recipient.id, email: recipient.email || null, officeName });
+  }
+
+  return delivered;
+}
+
 const AccessControlService = {
   /**
    * PB-02 Acceptance Criteria:
@@ -900,6 +978,19 @@ const AccessControlService = {
       throw err;
     }
 
+    if (!input.title || !String(input.title).trim()) {
+      const err = new Error('Document title/subject is required.');
+      err.status = 400;
+      throw err;
+    }
+
+    const initialFiles = Array.isArray(input.attachments)
+      ? input.attachments
+      : Array.isArray(input.files)
+      ? input.files
+      : [];
+    validateAttachmentFiles(initialFiles);
+
     const targetOfficeName = input.targetOfficeName || 'College Secretary';
     const currentOfficeId = await UserModel.getOfficeIdByName(targetOfficeName);
 
@@ -911,7 +1002,7 @@ const AccessControlService = {
       current_revision_no: 1,
       requester_id: user.id,
       doc_type_id: docTypeId,
-      title: input.title,
+      title: String(input.title).trim(),
       description: input.description || '',
       origin,
       current_status: 'Submitted',
@@ -932,14 +1023,6 @@ const AccessControlService = {
     });
 
     // PB-19 / SRS 3.2: Persist initial Revision 1 attachments
-    if (!input.title || !String(input.title).trim()) { const err = new Error("Document title/subject is required."); err.status = 400; throw err; }
-    const initialFiles = Array.isArray(input.attachments)
-      ? input.attachments
-      : Array.isArray(input.files)
-      ? input.files
-      : [];
-
-    validateAttachmentFiles(initialFiles);
     if (initialFiles.length > 0) {
       for (const f of initialFiles) {
         const incomingBinary = FileStorageService.parseIncomingFile(f, {
@@ -996,7 +1079,7 @@ const AccessControlService = {
     }
 
     if (pref.receive_email && user.email) {
-      EmailService.sendSubmissionConfirmationEmail({
+      await EmailService.sendSubmissionConfirmationEmail({
         to: user.email,
         name: user.name || 'Requester',
         controlNumber: created.control_number,
@@ -1007,6 +1090,18 @@ const AccessControlService = {
         console.warn(`[Nodemailer] Warning: Could not deliver submission confirmation email to ${user.email}:`, mailErr.message);
       });
     }
+
+    // Notify College Secretary (and target intake office) via in-system log & awaited email
+    await notifyOfficeUsers({
+      officeName: targetOfficeName,
+      documentId: created.document_id,
+      controlNumber: created.control_number,
+      docTitle: created.title,
+      title: `New Request Awaiting Verification: ${created.control_number}`,
+      message: `${user.name || user.email || 'A requester'} submitted "${created.title}" (${created.control_number}) for completeness verification.`,
+      actionLabel: 'Verify Completeness & Route',
+      excludeUserIds: [user.id],
+    });
 
     return DocumentModel.findById(created.document_id);
   },
@@ -1146,10 +1241,10 @@ const AccessControlService = {
       };
 
       if (pref.receive_email) {
-        UserModel.findById(doc.requester_id).then((reqUser) => {
-          if (!reqUser?.email) return;
+        const reqUser = await UserModel.findById(doc.requester_id).catch(() => null);
+        if (reqUser?.email) {
           if (isReturn) {
-            EmailService.sendReturnForRevisionEmail({
+            await EmailService.sendReturnForRevisionEmail({
               to: reqUser.email,
               name: reqUser.name,
               controlNumber: doc.control_number,
@@ -1160,7 +1255,7 @@ const AccessControlService = {
               recipientId: doc.requester_id,
             }).catch(() => null);
           } else {
-            EmailService.sendDocumentRejectedEmail({
+            await EmailService.sendDocumentRejectedEmail({
               to: reqUser.email,
               name: reqUser.name,
               controlNumber: doc.control_number,
@@ -1171,8 +1266,19 @@ const AccessControlService = {
               recipientId: doc.requester_id,
             }).catch(() => null);
           }
-        }).catch(() => null);
+        }
       }
+    } else if (targetOffice) {
+      await notifyOfficeUsers({
+        officeName: targetOffice,
+        documentId: docId,
+        controlNumber: doc.control_number,
+        docTitle: doc.title,
+        title: `Document Routed for Review: ${doc.control_number}`,
+        message: `The College Secretary verified "${doc.title}" (${doc.control_number}) and routed it to ${targetOffice} for review.`,
+        actionLabel: 'Review & Endorse',
+        excludeUserIds: [user.id, doc.requester_id],
+      });
     }
 
     const updatedDoc = await DocumentModel.findById(docId);
@@ -1410,10 +1516,10 @@ const AccessControlService = {
       };
 
       if (pref.receive_email) {
-        UserModel.findById(doc.requester_id).then((reqUser) => {
-          if (!reqUser?.email) return;
+        const reqUser = await UserModel.findById(doc.requester_id).catch(() => null);
+        if (reqUser?.email) {
           if (isReturned) {
-            EmailService.sendReturnForRevisionEmail({
+            await EmailService.sendReturnForRevisionEmail({
               to: reqUser.email,
               name: reqUser.name,
               controlNumber: doc.control_number,
@@ -1424,7 +1530,7 @@ const AccessControlService = {
               recipientId: doc.requester_id,
             }).catch(() => null);
           } else {
-            EmailService.sendDocumentRejectedEmail({
+            await EmailService.sendDocumentRejectedEmail({
               to: reqUser.email,
               name: reqUser.name,
               controlNumber: doc.control_number,
@@ -1435,8 +1541,24 @@ const AccessControlService = {
               recipientId: doc.requester_id,
             }).catch(() => null);
           }
-        }).catch(() => null);
+        }
       }
+    } else if (targetOffice) {
+      const isFinalApproved = dbAction === 'Approved';
+      await notifyOfficeUsers({
+        officeName: targetOffice,
+        documentId: docId,
+        controlNumber: doc.control_number,
+        docTitle: doc.title,
+        title: isFinalApproved
+          ? `Approved & Ready to Process: ${doc.control_number}`
+          : `Document Endorsed to ${targetOffice}: ${doc.control_number}`,
+        message: isFinalApproved
+          ? `${actorOfficeName} approved "${doc.title}" (${doc.control_number}) and returned it to ${targetOffice} for release processing.`
+          : `${actorOfficeName} endorsed "${doc.title}" (${doc.control_number}) to ${targetOffice} for review.`,
+        actionLabel: isFinalApproved ? 'Prepare for Release' : 'Review & Endorse',
+        excludeUserIds: [user.id, doc.requester_id],
+      });
     }
 
     let recordedSignature = null;
@@ -1596,9 +1718,9 @@ const AccessControlService = {
     });
 
     if (pref.receive_email) {
-      UserModel.findById(doc.requester_id).then((reqUser) => {
-        if (!reqUser?.email) return;
-        EmailService.sendReadyForReleaseEmail({
+      const reqUser = await UserModel.findById(doc.requester_id).catch(() => null);
+      if (reqUser?.email) {
+        await EmailService.sendReadyForReleaseEmail({
           to: reqUser.email,
           name: reqUser.name,
           controlNumber: doc.control_number,
@@ -1606,7 +1728,7 @@ const AccessControlService = {
           documentId: docId,
           recipientId: doc.requester_id,
         }).catch(() => null);
-      }).catch(() => null);
+      }
     }
 
     let recordedSignature = null;
@@ -1724,11 +1846,26 @@ const AccessControlService = {
     const notification = await DocumentModel.createNotification({
       recipientId: doc.requester_id,
       documentId: docId,
-      notificationType: 'Status_Update',
+      notificationType: 'Release_Alert',
       deliveryMethod: pref.deliveryMethod,
       title: `Document Released: ${doc.title}`,
       message: `Your document (${doc.control_number}) was officially released to ${receivedBy}. Thank you!`,
     });
+
+    if (pref.receive_email && typeof EmailService.sendDocumentReleasedEmail === 'function') {
+      const reqUser = await UserModel.findById(doc.requester_id).catch(() => null);
+      if (reqUser?.email) {
+        await EmailService.sendDocumentReleasedEmail({
+          to: reqUser.email,
+          name: reqUser.name,
+          controlNumber: doc.control_number,
+          title: doc.title,
+          receivedBy,
+          documentId: docId,
+          recipientId: doc.requester_id,
+        }).catch(() => null);
+      }
+    }
 
     const updatedDoc = await DocumentModel.findById(docId);
     return {
@@ -1915,6 +2052,17 @@ const AccessControlService = {
       action_office_id: secOfficeId,
       action_type: 'Submitted',
       action_remarks: input.remarks || input.note || input.notes || `Resubmitted with corrections (Revision ${newRevisionNo}).`,
+    });
+
+    await notifyOfficeUsers({
+      officeName: 'College Secretary',
+      documentId: docId,
+      controlNumber: doc.control_number,
+      docTitle: updatePayload.title || doc.title,
+      title: `Resubmitted Request (Rev ${newRevisionNo}): ${doc.control_number}`,
+      message: `${user.name || user.email || 'A requester'} resubmitted "${updatePayload.title || doc.title}" (${doc.control_number}, Revision ${newRevisionNo}) for completeness re-verification.`,
+      actionLabel: 'Re-verify & Route',
+      excludeUserIds: [user.id],
     });
 
     return DocumentModel.findById(docId);

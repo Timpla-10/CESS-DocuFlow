@@ -1748,16 +1748,39 @@ Mindanao State University at Naawan
     },
     '/api/auth/whitelist': {
       get: {
-        summary: 'List approved institutional whitelist entries (PB-43)',
+        summary: 'List approved institutional whitelist entries with optional pagination (PB-43)',
         tags: ['User & Role Management'],
         security: [{ bearerAuth: [] }],
-        responses: { 200: { description: 'Approved whitelist list' }, 403: { description: 'Forbidden' } },
+        parameters: [
+          { name: 'role', in: 'query', schema: { type: 'string' } },
+          { name: 'unit', in: 'query', schema: { type: 'string', enum: ['all', 'CESS', 'IDS'] } },
+          { name: 'search', in: 'query', schema: { type: 'string' } },
+          { name: 'page', in: 'query', schema: { type: 'integer', minimum: 1 } },
+          { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100 } },
+        ],
+        responses: { 200: { description: 'Approved whitelist list with optional pagination metadata' }, 403: { description: 'Forbidden' } },
       },
       post: {
         summary: 'Add single entry to approved whitelist with duplicate check (PB-43)',
         tags: ['User & Role Management'],
         security: [{ bearerAuth: [] }],
         responses: { 201: { description: 'Whitelist entry created' }, 409: { description: 'Duplicate entry prevented' } },
+      },
+    },
+    '/api/auth/users': {
+      get: {
+        summary: 'List active user accounts with role/unit/status/search filters and optional pagination (PB-43)',
+        tags: ['User & Role Management'],
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'role', in: 'query', schema: { type: 'string' } },
+          { name: 'unit', in: 'query', schema: { type: 'string', enum: ['all', 'CESS', 'IDS'] } },
+          { name: 'status', in: 'query', schema: { type: 'string', enum: ['all', 'active', 'inactive'] } },
+          { name: 'search', in: 'query', schema: { type: 'string' } },
+          { name: 'page', in: 'query', schema: { type: 'integer', minimum: 1 } },
+          { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100 } },
+        ],
+        responses: { 200: { description: 'Filtered user list with total and optional pagination metadata' }, 403: { description: 'Forbidden' } },
       },
     },
     '/api/auth/audit-logs': {
