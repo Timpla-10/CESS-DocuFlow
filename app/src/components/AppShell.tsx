@@ -99,9 +99,14 @@ function Sidebar({
   onToggleLock?: () => void
 }) {
   const user = useUser()
-  const { pathname } = useLocation()
+  const location = useLocation()
   const sections = navFor(user.role)
-  const isNewRequestRoute = pathname === '/app/requests/new'
+  const isNewRequestRoute = location.pathname === '/app/requests/new'
+  const navFrom = (location.state as { from?: unknown } | null)?.from
+  const newRequestParentPath =
+    typeof navFrom === 'string' && navFrom.startsWith('/app/dashboard')
+      ? '/app/dashboard'
+      : '/app/my-documents'
 
   return (
     <nav aria-label="Main navigation" className="surface-brand-gradient relative flex h-full flex-col overflow-hidden text-white">
@@ -203,7 +208,7 @@ function Sidebar({
               )}
               <ul className="space-y-1">
                 {s.items.map((it) => {
-                  const isNewRequestParent = it.to === '/app/my-documents' && isNewRequestRoute
+                  const isNewRequestParent = isNewRequestRoute && it.to === newRequestParentPath
                   const tooltipLabel = isNewRequestParent ? `${it.label} — Submit Request` : it.label
 
                   return (
@@ -250,10 +255,15 @@ function Sidebar({
                       </Tooltip>
 
                       {isNewRequestParent && isExpanded && (
-                        <ul className="mt-1 ml-4 border-l border-white/20 pl-2.5">
-                          <li>
+                        <ul className="mt-1.5">
+                          <li className="relative pl-9">
+                            <span
+                              aria-hidden
+                              className="pointer-events-none absolute -top-1.5 bottom-1/2 left-[20px] w-3.5 rounded-bl-lg border-b-[1.5px] border-l-[1.5px] border-white/35"
+                            />
                             <NavLink
                               to="/app/requests/new"
+                              state={location.state}
                               aria-label="Submit Request"
                               className="group relative flex w-full items-center gap-2.5 rounded-xl bg-white px-3 py-2 text-[13px] font-bold text-brand-900 shadow-[0_4px_16px_-4px_rgba(0,0,0,0.25)] transition-all"
                             >
