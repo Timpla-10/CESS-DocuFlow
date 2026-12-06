@@ -31,11 +31,6 @@ import { useToast } from '../../components/Toast'
 import { Badge, Button, Tooltip, cn } from '../../components/ui'
 import { OFFICE_LABEL, SHORT_OFFICE_LABEL } from '../../content/language'
 import { MAX_FILE_MB } from '../../data/engine'
-import {
-  MOO_DOCUMENT_SERVICES,
-  type MooDocumentService,
-  type MooFormRule,
-} from '../../data/mooRequiredFormsCatalog'
 import { api } from '../../data/store'
 import type { DocumentType, OfficeId, Origin } from '../../data/types'
 import {
@@ -43,14 +38,13 @@ import {
   matchMooDocumentService,
 } from '../../lib/requiredFormExpertSystem'
 import { uploadDocumentTypeFile } from '../../lib/storedFiles'
-import { MooRequiredFormsReferenceDialog } from './MooRequiredFormsReferenceDialog'
 
 const ROUTABLE_OFFICES: OfficeId[] = ['dean', 'chairperson', 'ids_principal', 'ovcaa', 'vcaf', 'ovcsas', 'chancellor']
 const FULL_UNIVERSITY_ROUTE: OfficeId[] = ['dean', 'chairperson', 'vcaf', 'ovcsas', 'chancellor']
 const UPLOAD_CONCURRENCY = 4
 const INITIAL_VISIBLE_ROWS = 50
 
-type FormDraftOrigin = 'expert-matched' | 'expert-fallback' | 'moo-checklist' | 'manual'
+type FormDraftOrigin = 'auto-named' | 'filename-formatted' | 'manual'
 type FormFilterTab = 'all' | 'matched' | 'review' | 'duplicates'
 
 interface RequiredFormDraft {
@@ -59,13 +53,12 @@ interface RequiredFormDraft {
   file?: File
   whereToGet: string
   origin: FormDraftOrigin
-  inferenceReason?: string
   matchedRuleId?: string
-  /** Protects manual edits when re-scanning against a newly matched MOO document. */
+  /** Protects manual edits if the user later updates names after changing the title. */
   nameEdited?: boolean
 }
 
-interface BulkScanSummary {
+interface UploadSummary {
   total: number
   matched: number
   merged: number
@@ -118,14 +111,12 @@ export function CreateDocumentFolderDialog({
   const [routingSteps, setRoutingSteps] = useState<OfficeId[]>(() => [...FULL_UNIVERSITY_ROUTE])
   // 5. Document Template (.pdf / .doc / .docx)
   const [templateFile, setTemplateFile] = useState<File | undefined>(undefined)
-  // 6. Bulk & Expert-System Required Forms (starts empty for clean bulk upload)
+  // 6. Multi-select Required Forms (starts empty for quick multi-file upload)
   const [forms, setForms] = useState<RequiredFormDraft[]>([])
 
-  // Expert System & MOO Reference UI State
-  const [isMooRefOpen, setIsMooRefOpen] = useState(false)
-  const [pinnedMooServiceId, setPinnedMooServiceId] = useState<string | null>(null)
-  const [isDraggingBulk, setIsDraggingBulk] = useState(false)
-  const [scanSummary, setScanSummary] = useState<BulkScanSummary | null>(null)
+  // Multi-file Upload & Filter UI State
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false)
+  const [uploadSummary, setUploadSummary] = useState<UploadSummary | null>(null)
   const [filterTab, setFilterTab] = useState<FormFilterTab>('all')
   const [formSearch, setFormSearch] = useState('')
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_ROWS)
@@ -136,19 +127,11 @@ export function CreateDocumentFolderDialog({
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [formBannerError, setFormBannerError] = useState('')
 
-  // Auto-detect CESS MOO 2025 service from typed Document Title + Audience
-  const detectedMatch = useMemo(
-    () => matchMooDocumentService(title, audience),
+  // Silently match the typed Document Title + Audience for smarter automatic form naming
+  const detectedService = useMemo(
+    () => matchMooDocumentService(title, audience)?.service ?? null,
     [title, audience],
   )
-  const detectedService = detectedMatch?.service ?? null
-
-  const activeMooService = useMemo<MooDocumentService | null>(() => {
-    if (pinnedMooServiceId) {
-      return MOO_DOCUMENT_SERVICES.find((s) => s.id === pinnedMooServiceId) ?? detectedService
-    }
-    return detectedService
-  }, [pinnedMooServiceId, detectedService])
 
   // Track duplicate formal names so accidental double-uploads stand out
   const duplicateKeyCounts = useMemo(() => {
@@ -166,8 +149,8 @@ export function CreateDocumentFolderDialog({
     let review = 0
     let duplicates = 0
     for (const row of forms) {
-      if (row.origin === 'expert-matched' || row.origin === 'moo-checklist') matched += 1
-      if (row.origin === 'expert-fallback' || !row.name.trim()) review += 1
+      if (row.origin === 'auto-named') matched += 1
+      if (row.origin === 'filename-formatted' || !row.name.trim()) review += 1
       const key = normalizeNameKey(row.name)
       if (key && (duplicateKeyCounts.get(key) ?? 0) > 1) duplicates += 1
     }
@@ -177,10 +160,10 @@ export function CreateDocumentFolderDialog({
   const filteredForms = useMemo(() => {
     const q = formSearch.trim().toLowerCase()
     return forms.filter((row) => {
-      if (filterTab === 'matched' && row.origin !== 'expert-matched' && row.origin !== 'moo-checklist') {
+      if (filterTab === 'matched' && row.origin !== 'auto-named') {
         return false
       }
-      if (filterTab === 'review' && row.origin !== 'expert-fallback' && row.name.trim()) {
+      if (filterTab === 'review' && row.origin !== 'filename-formatted' && row.name.trim()) {
         return false
       }
       if (filterTab === 'duplicates') {
@@ -202,15 +185,15 @@ export function CreateDocumentFolderDialog({
     [filteredForms, visibleLimit],
   )
 
-  const hasRescannableFiles = useMemo(() => {
-    if (!activeMooService) return false
+  const hasUpdatableFileNames = useMemo(() => {
+    if (!detectedService) return false
     return forms.some(
       (row) =>
         !!row.file &&
         !row.nameEdited &&
-        (!row.matchedRuleId || !activeMooService.requiredForms.some((r) => r.id === row.matchedRuleId)),
+        (!row.matchedRuleId || !detectedService.requiredForms.some((r) => r.id === row.matchedRuleId)),
     )
-  }, [forms, activeMooService])
+  }, [forms, detectedService])
 
   const clearError = (key: string) => {
     setErrors((prev) => {
@@ -263,11 +246,11 @@ export function CreateDocumentFolderDialog({
   }
 
   /**
-   * Bulk-attachment Expert System ingestion:
-   * Scans every dropped/selected file, formally renames via CESS MOO 2025 rules,
-   * auto-fills "Where to Get", and attaches directly to matching empty checklist slots.
+   * Multi-file ingestion:
+   * Automatically formats each selected/dropped file into its standard formal form name
+   * and populates "Where to Get" behind the scenes.
    */
-  const ingestBulkFiles = (rawFiles: FileList | File[]) => {
+  const ingestSelectedFiles = (rawFiles: FileList | File[]) => {
     const list = Array.from(rawFiles)
     if (list.length === 0) return
 
@@ -287,7 +270,7 @@ export function CreateDocumentFolderDialog({
     }
 
     if (validFiles.length === 0) {
-      setScanSummary({
+      setUploadSummary({
         total: 0,
         matched: 0,
         merged: 0,
@@ -308,14 +291,14 @@ export function CreateDocumentFolderDialog({
       const next = [...prev]
 
       for (const file of validFiles) {
-        const result = classifyRequiredFormFile(file.name, activeMooService)
+        const result = classifyRequiredFormFile(file.name, detectedService)
         const isMatched = result.confidence !== 'unmatched'
         if (isMatched) matched += 1
         else review += 1
 
         const suggestedKey = normalizeNameKey(result.suggestedName)
 
-        // Merge into an existing unattached checklist/manual slot if it matches
+        // Attach into an existing empty manual row if the name matches
         const slotIndex = next.findIndex((existing) => {
           if (existing.file) return false
           if (result.matchedRuleId && existing.matchedRuleId === result.matchedRuleId) return true
@@ -330,8 +313,7 @@ export function CreateDocumentFolderDialog({
             file,
             name: target.name.trim() || result.suggestedName,
             whereToGet: target.whereToGet.trim() || result.suggestedWhereToGet,
-            origin: isMatched ? 'expert-matched' : 'expert-fallback',
-            inferenceReason: result.reason,
+            origin: isMatched ? 'auto-named' : 'filename-formatted',
             matchedRuleId: result.matchedRuleId ?? target.matchedRuleId,
           }
           merged += 1
@@ -341,8 +323,7 @@ export function CreateDocumentFolderDialog({
             name: result.suggestedName,
             file,
             whereToGet: result.suggestedWhereToGet,
-            origin: isMatched ? 'expert-matched' : 'expert-fallback',
-            inferenceReason: result.reason,
+            origin: isMatched ? 'auto-named' : 'filename-formatted',
             matchedRuleId: result.matchedRuleId,
           })
         }
@@ -351,7 +332,7 @@ export function CreateDocumentFolderDialog({
       return next
     })
 
-    setScanSummary({
+    setUploadSummary({
       total: validFiles.length,
       matched,
       merged,
@@ -361,29 +342,29 @@ export function CreateDocumentFolderDialog({
     setFilterTab('all')
   }
 
-  const handleBulkInputChange = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleMultiFileInputChange = (e: ChangeEvent<HTMLInputElement>) => {
     if (e.target.files) {
-      ingestBulkFiles(e.target.files)
+      ingestSelectedFiles(e.target.files)
     }
     e.target.value = ''
   }
 
-  const handleBulkDragOver = (e: DragEvent<HTMLLabelElement>) => {
+  const handleDropzoneDragOver = (e: DragEvent<HTMLLabelElement>) => {
     e.preventDefault()
-    if (!busy && !isDraggingBulk) setIsDraggingBulk(true)
+    if (!busy && !isDraggingFiles) setIsDraggingFiles(true)
   }
 
-  const handleBulkDragLeave = (e: DragEvent<HTMLLabelElement>) => {
+  const handleDropzoneDragLeave = (e: DragEvent<HTMLLabelElement>) => {
     e.preventDefault()
-    if (isDraggingBulk) setIsDraggingBulk(false)
+    if (isDraggingFiles) setIsDraggingFiles(false)
   }
 
-  const handleBulkDrop = (e: DragEvent<HTMLLabelElement>) => {
+  const handleDropzoneDrop = (e: DragEvent<HTMLLabelElement>) => {
     e.preventDefault()
-    setIsDraggingBulk(false)
+    setIsDraggingFiles(false)
     if (busy) return
     if (e.dataTransfer.files?.length) {
-      ingestBulkFiles(e.dataTransfer.files)
+      ingestSelectedFiles(e.dataTransfer.files)
     }
   }
 
@@ -415,15 +396,13 @@ export function CreateDocumentFolderDialog({
         if (row.name.trim()) {
           return { ...row, file }
         }
-        // Empty manual row: run Expert System to auto-name it!
-        const result = classifyRequiredFormFile(file.name, activeMooService)
+        const result = classifyRequiredFormFile(file.name, detectedService)
         return {
           ...row,
           file,
           name: result.suggestedName,
           whereToGet: row.whereToGet.trim() || result.suggestedWhereToGet,
-          origin: result.confidence !== 'unmatched' ? 'expert-matched' : 'expert-fallback',
-          inferenceReason: result.reason,
+          origin: result.confidence !== 'unmatched' ? 'auto-named' : 'filename-formatted',
           matchedRuleId: result.matchedRuleId,
         }
       }),
@@ -431,92 +410,32 @@ export function CreateDocumentFolderDialog({
     clearError(`form-name-${rowId}`)
   }
 
-  const handleRescanWithActiveMoo = () => {
-    if (!activeMooService) return
-    let upgraded = 0
+  const handleUpdateNamesForTitle = () => {
+    if (!detectedService) return
+    let updated = 0
     setForms((rows) =>
       rows.map((row) => {
         if (!row.file || row.nameEdited) return row
-        const result = classifyRequiredFormFile(row.file.name, activeMooService)
+        const result = classifyRequiredFormFile(row.file.name, detectedService)
         if (result.confidence === 'unmatched') return row
         if (result.suggestedName !== row.name || result.matchedRuleId !== row.matchedRuleId) {
-          upgraded += 1
+          updated += 1
         }
         return {
           ...row,
           name: result.suggestedName,
           whereToGet: row.whereToGet.trim() || result.suggestedWhereToGet,
-          origin: 'expert-matched',
-          inferenceReason: result.reason,
+          origin: 'auto-named',
           matchedRuleId: result.matchedRuleId,
         }
       }),
     )
     toast.info(
-      'Expert System Re-Scan Complete',
-      upgraded > 0
-        ? `Updated ${upgraded} ${upgraded === 1 ? 'form' : 'forms'} using ${activeMooService.title} (CESS MOO 2025) rules.`
-        : `All attached forms are already aligned with ${activeMooService.title} rules.`,
+      'Form Names Updated',
+      updated > 0
+        ? `Updated ${updated} ${updated === 1 ? 'form' : 'forms'} to match "${detectedService.title}".`
+        : `All attached form names are already up to date.`,
     )
-  }
-
-  const handleLoadMooChecklist = (service: MooDocumentService) => {
-    setPinnedMooServiceId(service.id)
-    clearError('forms')
-    if (formBannerError) setFormBannerError('')
-
-    let added = 0
-    setForms((prev) => {
-      const next = [...prev]
-      for (const rule of service.requiredForms) {
-        const ruleKey = normalizeNameKey(rule.name)
-        const alreadyExists = next.some(
-          (row) => row.matchedRuleId === rule.id || normalizeNameKey(row.name) === ruleKey,
-        )
-        if (alreadyExists) continue
-        next.push({
-          id: crypto.randomUUID(),
-          name: rule.name,
-          whereToGet: rule.whereToSecure,
-          origin: 'moo-checklist',
-          inferenceReason: `Loaded from CESS MOO 2025 — ${service.title} (p. ${service.mooPage})`,
-          matchedRuleId: rule.id,
-        })
-        added += 1
-      }
-      return next
-    })
-
-    if (added > 0) {
-      toast.success(
-        'MOO Checklist Loaded',
-        `Added ${added} official required ${added === 1 ? 'form' : 'forms'} for "${service.title}". Drop files anytime to auto-attach them to matching slots.`,
-      )
-      setFilterTab('all')
-    }
-  }
-
-  const handleAddSingleMooForm = (service: MooDocumentService, rule: MooFormRule) => {
-    setPinnedMooServiceId(service.id)
-    clearError('forms')
-    setForms((prev) => {
-      const ruleKey = normalizeNameKey(rule.name)
-      const exists = prev.some(
-        (row) => row.matchedRuleId === rule.id || normalizeNameKey(row.name) === ruleKey,
-      )
-      if (exists) return prev
-      return [
-        ...prev,
-        {
-          id: crypto.randomUUID(),
-          name: rule.name,
-          whereToGet: rule.whereToSecure,
-          origin: 'moo-checklist',
-          inferenceReason: `Loaded from CESS MOO 2025 — ${service.title} (p. ${service.mooPage})`,
-          matchedRuleId: rule.id,
-        },
-      ]
-    })
   }
 
   const handleSubmit = async (e: FormEvent) => {
@@ -547,7 +466,7 @@ export function CreateDocumentFolderDialog({
     }
 
     if (forms.length === 0) {
-      nextErrors.forms = 'Please bulk-attach files, load a CESS MOO checklist, or add at least one required form.'
+      nextErrors.forms = 'Please attach at least one file or add a required form.'
     } else {
       forms.forEach((row) => {
         if (!row.name.trim()) {
@@ -649,17 +568,13 @@ export function CreateDocumentFolderDialog({
   }
 
   return (
-    <>
-      <Dialog
-        open
-        onClose={() => {
-          if (isMooRefOpen) return
-          onClose()
-        }}
-        busy={busy}
-        size="xl"
-        title="Create Document Folder"
-        description="Configure a new document transaction folder, upload its official template, and bulk-attach required supporting forms for requesters."
+    <Dialog
+      open
+      onClose={onClose}
+      busy={busy}
+      size="xl"
+      title="Create Document Folder"
+      description="Configure a new document folder, upload its official template, and add the required supporting forms for requesters."
         footer={
           <div className="flex w-full flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 flex-1">
@@ -732,7 +647,6 @@ export function CreateDocumentFolderDialog({
                   value={title}
                   onChange={(e) => {
                     setTitle(e.target.value)
-                    setPinnedMooServiceId(null)
                     clearError('title')
                     if (formBannerError) setFormBannerError('')
                   }}
@@ -1196,66 +1110,31 @@ export function CreateDocumentFolderDialog({
             </section>
 
             {/* ================================================================= */}
-            {/* 6. REQUIRED FORMS (Bulk Attachment + Rule-Based Expert System)    */}
+            {/* 6. REQUIRED FORMS (Multi-Select Upload + Automatic Naming)        */}
             {/* ================================================================= */}
             <section className="rounded-xl border border-ink-200/80 bg-ink-50/40 p-4 shadow-2xs sm:p-5">
-              {/* Section Header with Right-Side CESS MOO Reference Document Icon */}
-              <div className="mb-4 flex items-start justify-between gap-3">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-sm font-bold text-ink-950">Required Forms</h3>
                     <Badge tone="brand" dot={false}>
                       {forms.length} {forms.length === 1 ? 'form' : 'forms'}
                     </Badge>
-                    {activeMooService && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-success-50 px-2 py-0.5 text-[11px] font-semibold text-success-700 ring-1 ring-inset ring-success-200">
-                        <Sparkles className="size-3" aria-hidden />
-                        <span className="truncate max-w-[240px]">MOO: {activeMooService.title}</span>
-                      </span>
-                    )}
                   </div>
                   <p className="mt-0.5 text-xs text-ink-500">
-                    Bulk-attach supporting files to automatically scan and rename them into official CESS MOO 2025 form titles, or click the document icon to view the required forms list.
+                    Select one or more supporting form files, or add forms manually. Form names and details are filled in automatically and can be edited anytime.
                   </p>
                 </div>
-
-                <Tooltip
-                  content={
-                    activeMooService
-                      ? `View official required forms for "${activeMooService.title}" (CESS MOO 2025)`
-                      : 'View CESS MOO 2025 required forms list by document type'
-                  }
-                  placement="left"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setIsMooRefOpen(true)}
-                    aria-label="View official CESS MOO required forms list"
-                    className={cn(
-                      'inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-bold shadow-2xs transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600',
-                      activeMooService
-                        ? 'border-brand-300 bg-brand-50 text-brand-800 hover:border-brand-500 hover:bg-brand-100/80'
-                        : 'border-ink-200 bg-white text-brand-800 hover:border-brand-400 hover:bg-brand-50',
-                    )}
-                  >
-                    <FileText className="size-4 shrink-0 text-brand-700" aria-hidden />
-                    {activeMooService && (
-                      <span className="rounded-md bg-brand-700 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
-                        {activeMooService.requiredForms.length}
-                      </span>
-                    )}
-                  </button>
-                </Tooltip>
               </div>
 
-              {/* Bulk Drag-and-Drop / Multi-File Dropzone */}
+              {/* Multi-File Drag-and-Drop / Picker */}
               <label
-                onDragOver={handleBulkDragOver}
-                onDragLeave={handleBulkDragLeave}
-                onDrop={handleBulkDrop}
+                onDragOver={handleDropzoneDragOver}
+                onDragLeave={handleDropzoneDragLeave}
+                onDrop={handleDropzoneDrop}
                 className={cn(
                   'group relative flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-6 text-center transition-all duration-150',
-                  isDraggingBulk
+                  isDraggingFiles
                     ? 'border-brand-600 bg-brand-50/80 ring-2 ring-brand-600/20'
                     : errors.forms
                       ? 'border-danger-300 bg-danger-50/30 hover:border-danger-400'
@@ -1266,21 +1145,21 @@ export function CreateDocumentFolderDialog({
                   <UploadCloud className="size-5" aria-hidden />
                 </span>
                 <span className="mt-2.5 text-sm font-bold text-brand-950">
-                  {isDraggingBulk
-                    ? 'Drop files here to scan & formally rename'
-                    : 'Drop or click to bulk-attach Required Forms'}
+                  {isDraggingFiles
+                    ? 'Drop files here to add them'
+                    : 'Drop files here or click to select one or more forms'}
                 </span>
                 <span className="mt-1 max-w-lg text-xs text-ink-500">
-                  Select multiple files at once (<strong className="font-semibold text-ink-700">.pdf</strong>,{' '}
-                  <strong className="font-semibold text-ink-700">.doc</strong>,{' '}
-                  <strong className="font-semibold text-ink-700">.docx</strong> · max {MAX_FILE_MB} MB each). The rule-based scanner matches filenames against the CESS MOO 2025 catalog and fills formal names &amp; sources automatically.
+                  You can select multiple files at once (<strong className="font-semibold text-ink-700">.pdf</strong>,{' '}
+                  <strong className="font-semibold text-ink-700">.doc</strong>, or{' '}
+                  <strong className="font-semibold text-ink-700">.docx</strong> · max {MAX_FILE_MB} MB each). Form names will be formatted automatically.
                 </span>
                 <input
                   type="file"
                   multiple
                   accept=".pdf,.doc,.docx"
                   className="sr-only"
-                  onChange={handleBulkInputChange}
+                  onChange={handleMultiFileInputChange}
                 />
               </label>
 
@@ -1291,24 +1170,31 @@ export function CreateDocumentFolderDialog({
                 </p>
               )}
 
-              {/* Expert System Scan Summary Banner */}
-              {scanSummary && (
+              {/* Upload Summary Banner */}
+              {uploadSummary && (
                 <div className="mt-3 rounded-xl border border-brand-200 bg-white px-3.5 py-2.5 text-xs shadow-2xs">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-start gap-2">
                       <Sparkles className="mt-0.5 size-4 shrink-0 text-brand-700" aria-hidden />
                       <div className="space-y-1">
                         <p className="font-semibold text-ink-900">
-                          {scanSummary.total > 0 ? (
+                          {uploadSummary.total > 0 ? (
                             <>
-                              Scanned {scanSummary.total} {scanSummary.total === 1 ? 'file' : 'files'}:{' '}
-                              <span className="text-success-700">{scanSummary.matched} matched CESS MOO rules</span>
-                              {scanSummary.merged > 0 && (
-                                <span className="text-brand-700"> ({scanSummary.merged} attached to checklist slots)</span>
+                              Added {uploadSummary.total} {uploadSummary.total === 1 ? 'file' : 'files'}
+                              {uploadSummary.matched > 0 && (
+                                <span className="text-success-700">
+                                  {' '}— {uploadSummary.matched} named automatically
+                                </span>
                               )}
-                              {scanSummary.review > 0 && (
+                              {uploadSummary.merged > 0 && (
+                                <span className="text-brand-700">
+                                  {' '}({uploadSummary.merged} matched existing {uploadSummary.merged === 1 ? 'entry' : 'entries'})
+                                </span>
+                              )}
+                              {uploadSummary.review > 0 && (
                                 <span className="text-warning-700">
-                                  {' '}· {scanSummary.review} auto-formatted for review
+                                  {uploadSummary.matched > 0 ? ' · ' : ' — '}
+                                  {uploadSummary.review} formatted from {uploadSummary.review === 1 ? 'filename' : 'filenames'} for quick review
                                 </span>
                               )}
                               .
@@ -1317,18 +1203,18 @@ export function CreateDocumentFolderDialog({
                             <span className="text-danger-700">No valid files were added from your selection.</span>
                           )}
                         </p>
-                        {scanSummary.skipped.length > 0 && (
+                        {uploadSummary.skipped.length > 0 && (
                           <p className="text-[11px] text-danger-700">
-                            Skipped {scanSummary.skipped.length}: {scanSummary.skipped.slice(0, 3).join(', ')}
-                            {scanSummary.skipped.length > 3 ? ` +${scanSummary.skipped.length - 3} more` : ''}
+                            Skipped {uploadSummary.skipped.length}: {uploadSummary.skipped.slice(0, 3).join(', ')}
+                            {uploadSummary.skipped.length > 3 ? ` +${uploadSummary.skipped.length - 3} more` : ''}
                           </p>
                         )}
                       </div>
                     </div>
                     <button
                       type="button"
-                      onClick={() => setScanSummary(null)}
-                      aria-label="Dismiss scan summary"
+                      onClick={() => setUploadSummary(null)}
+                      aria-label="Dismiss upload summary"
                       className="grid size-6 shrink-0 place-items-center rounded text-ink-400 hover:bg-ink-100 hover:text-ink-700"
                     >
                       <X className="size-3.5" aria-hidden />
@@ -1337,27 +1223,27 @@ export function CreateDocumentFolderDialog({
                 </div>
               )}
 
-              {/* Contextual Re-scan Hint (when Document Title matches a MOO service after files were dropped) */}
-              {hasRescannableFiles && activeMooService && (
+              {/* Friendly Name-Sync Prompt (if Document Title was entered after selecting files) */}
+              {hasUpdatableFileNames && detectedService && (
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-brand-200/80 bg-brand-50/70 px-3.5 py-2 text-xs text-brand-900">
                   <span className="flex items-center gap-1.5 font-medium">
                     <Sparkles className="size-3.5 shrink-0 text-brand-700" aria-hidden />
                     <span>
-                      Matched CESS MOO document <strong>{activeMooService.title}</strong> — re-scan attached files with its specific rules?
+                      Update attached form names to match <strong>{detectedService.title}</strong>?
                     </span>
                   </span>
                   <button
                     type="button"
-                    onClick={handleRescanWithActiveMoo}
+                    onClick={handleUpdateNamesForTitle}
                     className="inline-flex items-center gap-1 rounded-lg bg-brand-800 px-2.5 py-1 text-[11px] font-bold text-white shadow-2xs transition-colors hover:bg-brand-900"
                   >
                     <RefreshCw className="size-3" aria-hidden />
-                    <span>Re-scan Files</span>
+                    <span>Update Names</span>
                   </button>
                 </div>
               )}
 
-              {/* Filter & Search Toolbar (appears once forms exist; keeps 50–500 forms manageable) */}
+              {/* Filter & Search Toolbar (keeps large lists easy to manage) */}
               {forms.length > 0 && (
                 <div className="mt-4 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1365,7 +1251,7 @@ export function CreateDocumentFolderDialog({
                       {(
                         [
                           { id: 'all' as const, label: `All (${forms.length})`, show: true },
-                          { id: 'matched' as const, label: `MOO Matched (${counts.matched})`, show: counts.matched > 0 },
+                          { id: 'matched' as const, label: `Auto-named (${counts.matched})`, show: counts.matched > 0 },
                           { id: 'review' as const, label: `Needs Review (${counts.review})`, show: counts.review > 0 },
                           { id: 'duplicates' as const, label: `Duplicates (${counts.duplicates})`, show: counts.duplicates > 0 },
                         ]
@@ -1400,7 +1286,7 @@ export function CreateDocumentFolderDialog({
                         type="button"
                         onClick={() => {
                           setForms([])
-                          setScanSummary(null)
+                          setUploadSummary(null)
                           setFilterTab('all')
                           setFormSearch('')
                         }}
@@ -1421,7 +1307,7 @@ export function CreateDocumentFolderDialog({
                           setFormSearch(e.target.value)
                           setVisibleLimit(INITIAL_VISIBLE_ROWS)
                         }}
-                        placeholder="Search attached required forms by formal name, filename, or office…"
+                        placeholder="Search added forms by name, filename, or office…"
                         className="w-full rounded-lg border border-ink-200 bg-white py-1.5 pl-8 pr-3 text-xs text-ink-900 placeholder:text-ink-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
                       />
                     </div>
@@ -1453,7 +1339,7 @@ export function CreateDocumentFolderDialog({
                                   : 'border-ink-200/90 hover:border-brand-200',
                             )}
                           >
-                            {/* Top Line: Index + Inline Editable Formal Name + Status Badge + Remove */}
+                            {/* Top Line: Index + Inline Editable Form Name + Status Pill + Remove */}
                             <div className="flex items-center gap-2">
                               <span className="grid size-6 shrink-0 place-items-center rounded-md bg-brand-800 text-[11px] font-bold text-white">
                                 {rowNumber}
@@ -1470,7 +1356,7 @@ export function CreateDocumentFolderDialog({
                                   clearError(`form-name-${row.id}`)
                                   if (formBannerError) setFormBannerError('')
                                 }}
-                                placeholder="Formal Form Name (e.g. Certificate of Registration)"
+                                placeholder="Form Name (e.g. Certificate of Registration)"
                                 className={cn(
                                   'min-w-0 flex-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold text-ink-950 placeholder:font-normal placeholder:text-ink-400 focus:outline-none focus:ring-2',
                                   nameErr
@@ -1479,37 +1365,29 @@ export function CreateDocumentFolderDialog({
                                 )}
                               />
 
-                              {/* Expert System Status Pill with Explainability Tooltip */}
+                              {/* Subtle Status Pill */}
                               <div className="hidden shrink-0 items-center gap-1 sm:flex">
                                 {isDuplicate && (
-                                  <Tooltip content="Another row has the same formal name — verify this is not a duplicate upload." placement="top">
+                                  <Tooltip content="Another item has the same form name — make sure this isn't a duplicate." placement="top">
                                     <span className="inline-flex cursor-help items-center gap-1 rounded-full bg-danger-50 px-2 py-0.5 text-[10px] font-bold text-danger-700 ring-1 ring-inset ring-danger-200">
                                       <AlertTriangle className="size-3" aria-hidden />
                                       Duplicate
                                     </span>
                                   </Tooltip>
                                 )}
-                                {row.origin === 'expert-matched' && (
-                                  <Tooltip content={row.inferenceReason || 'Matched CESS MOO 2025 rule'} placement="top">
+                                {row.origin === 'auto-named' && (
+                                  <Tooltip content="Form name and office were filled in automatically. You can edit them anytime." placement="top">
                                     <span className="inline-flex cursor-help items-center gap-1 rounded-full bg-success-50 px-2 py-0.5 text-[10px] font-bold text-success-700 ring-1 ring-inset ring-success-200">
                                       <CheckCircle2 className="size-3" aria-hidden />
-                                      MOO Matched
+                                      Auto-named
                                     </span>
                                   </Tooltip>
                                 )}
-                                {row.origin === 'moo-checklist' && (
-                                  <Tooltip content={row.inferenceReason || 'Loaded from CESS MOO 2025 checklist'} placement="top">
-                                    <span className="inline-flex cursor-help items-center gap-1 rounded-full bg-brand-50 px-2 py-0.5 text-[10px] font-bold text-brand-700 ring-1 ring-inset ring-brand-200">
-                                      <FileText className="size-3" aria-hidden />
-                                      MOO Checklist
-                                    </span>
-                                  </Tooltip>
-                                )}
-                                {row.origin === 'expert-fallback' && (
-                                  <Tooltip content={row.inferenceReason || 'Auto-formatted from filename'} placement="top">
+                                {row.origin === 'filename-formatted' && (
+                                  <Tooltip content="Formatted from the filename — please double-check the form name." placement="top">
                                     <span className="inline-flex cursor-help items-center gap-1 rounded-full bg-warning-50 px-2 py-0.5 text-[10px] font-bold text-warning-700 ring-1 ring-inset ring-warning-200">
                                       <Sparkles className="size-3" aria-hidden />
-                                      Auto-formatted
+                                      Review Name
                                     </span>
                                   </Tooltip>
                                 )}
@@ -1606,7 +1484,7 @@ export function CreateDocumentFolderDialog({
                                   value={row.whereToGet}
                                   aria-label={`Where to get Required Form #${rowNumber}`}
                                   onChange={(e) => updateFormRow(row.id, { whereToGet: e.target.value })}
-                                  placeholder="Where to get (optional — auto-filled from MOO)"
+                                  placeholder="Where to get this form (optional)"
                                   className="w-full rounded-lg border border-ink-200 bg-white py-1 pl-7 pr-2.5 text-[11px] text-ink-800 placeholder:text-ink-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
                                 />
                               </div>
@@ -1617,7 +1495,7 @@ export function CreateDocumentFolderDialog({
                     )}
                   </div>
 
-                  {/* Pagination chunk loader for very large batches (50–500+ forms) */}
+                  {/* Pagination chunk loader for very large form lists */}
                   {filteredForms.length > visibleLimit && (
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-ink-200 bg-white px-3 py-2 text-xs text-ink-600">
                       <span>
@@ -1645,7 +1523,7 @@ export function CreateDocumentFolderDialog({
                 </div>
               )}
 
-              {/* Secondary Manual Add Fallback (for non-file requirements like Proof of Payment / Valid ID) */}
+              {/* Secondary Manual Add Option (for forms without downloadable files) */}
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                 <button
                   type="button"
@@ -1653,32 +1531,15 @@ export function CreateDocumentFolderDialog({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-brand-300 bg-white px-3 py-1.5 text-xs font-bold text-brand-800 transition-colors hover:border-brand-600 hover:bg-brand-50/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
                 >
                   <Plus className="size-3.5" aria-hidden />
-                  <span>Add Form Manually (No File)</span>
+                  <span>Add Form Manually</span>
                 </button>
                 <span className="text-[11px] text-ink-500">
-                  All names and sources remain editable before creating the folder.
+                  All form names and details can be edited before creating the folder.
                 </span>
               </div>
             </section>
           </fieldset>
         </form>
       </Dialog>
-
-      {/* CESS MOO 2025 Official Required Forms Reference Dialog */}
-      {isMooRefOpen && (
-        <MooRequiredFormsReferenceDialog
-          open={isMooRefOpen}
-          onClose={() => setIsMooRefOpen(false)}
-          documentTitle={title}
-          audience={audience}
-          detectedService={detectedService}
-          pinnedServiceId={pinnedMooServiceId}
-          drafts={forms}
-          onSelectService={(serviceId) => setPinnedMooServiceId(serviceId)}
-          onLoadChecklist={handleLoadMooChecklist}
-          onAddSingleForm={handleAddSingleMooForm}
-        />
-      )}
-    </>
   )
 }
