@@ -123,6 +123,7 @@ export function CreateDocumentFolderDialog({
 
   // Submission & Upload Queue State
   const [busy, setBusy] = useState(false)
+  const [processingStatus, setProcessingStatus] = useState('')
   const [uploadProgress, setUploadProgress] = useState<{ done: number; total: number } | null>(null)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [formBannerError, setFormBannerError] = useState('')
@@ -445,7 +446,7 @@ export function CreateDocumentFolderDialog({
     const nextErrors: Record<string, string> = {}
 
     if (!title.trim()) {
-      nextErrors.title = 'Please enter a Document Title for this folder.'
+      nextErrors.title = 'Please enter a Folder Title.'
     }
     if (!unit) {
       nextErrors.unit = 'Please select the owning Document Unit (CESS or IDS).'
@@ -497,6 +498,7 @@ export function CreateDocumentFolderDialog({
 
     try {
       // Upload optional document template (.pdf / .doc / .docx)
+      if (templateFile) setProcessingStatus('Uploading the official template…')
       const uploadedTemplate = templateFile
         ? await uploadDocumentTypeFile(templateFile, 'template')
         : undefined
@@ -506,6 +508,7 @@ export function CreateDocumentFolderDialog({
       const totalFilesToUpload = forms.filter((row) => !!row.file).length
       if (totalFilesToUpload > 0) {
         setUploadProgress({ done: 0, total: totalFilesToUpload })
+        setProcessingStatus('Uploading required forms…')
       }
 
       const requirements: DocumentType['requirements'] = new Array(forms.length)
@@ -538,6 +541,7 @@ export function CreateDocumentFolderDialog({
         }),
       )
 
+      setProcessingStatus('Creating the document folder…')
       const created = await api.saveDocumentType(user, {
         id: `dt-${crypto.randomUUID()}`,
         name: title.trim(),
@@ -563,6 +567,7 @@ export function CreateDocumentFolderDialog({
       setFormBannerError(msg)
       toast.error('Folder Creation Failed', msg)
       setUploadProgress(null)
+      setProcessingStatus('')
       setBusy(false)
     }
   }
@@ -578,10 +583,16 @@ export function CreateDocumentFolderDialog({
         footer={
           <div className="flex w-full flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 flex-1">
+              {busy && !uploadProgress && processingStatus && (
+                <div role="status" aria-live="polite" className="flex items-center gap-2 text-xs font-semibold text-brand-800">
+                  <RefreshCw className="size-3.5 animate-spin" aria-hidden />
+                  <span>{processingStatus}</span>
+                </div>
+              )}
               {uploadProgress && (
                 <div className="max-w-xs space-y-1">
                   <div className="flex items-center justify-between text-[11px] font-semibold text-brand-800">
-                    <span>Uploading form attachments…</span>
+                    <span>{processingStatus || 'Uploading form attachments…'}</span>
                     <span>
                       {uploadProgress.done} / {uploadProgress.total}
                     </span>
@@ -609,7 +620,7 @@ export function CreateDocumentFolderDialog({
                 loadingText={
                   uploadProgress
                     ? `Uploading ${uploadProgress.done}/${uploadProgress.total}…`
-                    : 'Creating folder…'
+                    : processingStatus || 'Creating folder…'
                 }
               >
                 Create Folder
@@ -631,14 +642,14 @@ export function CreateDocumentFolderDialog({
 
           <fieldset disabled={busy} className="min-w-0 space-y-6">
             {/* ================================================================= */}
-            {/* 1. DOCUMENT TITLE                                                 */}
+            {/* 1. FOLDER TITLE                                                  */}
             {/* ================================================================= */}
             <section className="rounded-xl border border-ink-200/80 bg-white p-4 shadow-2xs sm:p-5">
               <Field
-                label="Document Title"
+                label="Folder Title"
                 required
                 error={errors.title}
-                hint="This title is displayed as the folder name in both the repository and requester views."
+                hint="This title is displayed as the folder name in the repository and requester views."
               >
                 <Input
                   type="text"
