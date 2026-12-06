@@ -153,7 +153,7 @@ export function navFor(role: Role): NavSection[] {
           items: [
             { to: '/app/documents', label: 'All Documents', icon: Files },
             { to: '/app/archive', label: 'Archive', icon: Archive },
-            { to: '/app/email-log', label: 'Email Log', icon: Mail },
+            { to: '/app/email-log', label: 'Notifications Log', icon: Mail },
           ],
         },
         {
