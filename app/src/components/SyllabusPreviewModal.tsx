@@ -51,7 +51,7 @@ export function SyllabusPreviewModal({ open, onClose, faculty, subject, fileUrl,
       onClose={onClose}
       title={isTemplate ? 'Course Syllabus Template' : (subject?.title ?? 'Course Syllabus')}
       description={isTemplate ? name : [subject?.code, faculty?.name, name].filter(Boolean).join(' · ')}
-      size="lg"
+      size="xl"
       footer={source && (
         <Button icon={Download} onClick={() => downloadStoredFile(source, name).catch(() =>
           toast.error('Download unavailable', 'The original file is unavailable.'),

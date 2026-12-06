@@ -94,6 +94,8 @@ export function Dialog({
             ? 'sm:max-w-xl'
             : size === 'lg'
             ? 'sm:max-w-2xl'
+            : size === 'xl'
+            ? 'sm:max-w-6xl'
             : 'sm:max-w-3xl',
         )}
       >

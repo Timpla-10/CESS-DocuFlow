@@ -27,7 +27,7 @@ function ParagraphView({ p }: { p: DocxParagraph }) {
   const hasContent = p.runs.some((run) => run.text.length > 0)
   if (!hasContent) return <div className="h-3" aria-hidden />
   return (
-    <p className={cn('whitespace-pre-wrap wrap-anywhere', paragraphStyleClass(p.style), alignClass(p.align), p.isListItem && 'pl-5 relative')}>
+    <p className={cn('whitespace-pre-wrap break-words', paragraphStyleClass(p.style), alignClass(p.align), p.isListItem && 'pl-5 relative')}>
       {p.isListItem && (
         <span className="absolute left-1.5 text-ink-500" aria-hidden>
           •
@@ -108,11 +108,11 @@ export function DocxViewer({ url, className }: DocxViewerProps) {
   return (
     <div
       className={cn(
-        'max-h-[65vh] overflow-y-auto rounded-lg border border-ink-200 bg-ink-100/70 p-3 sm:p-5',
+        'max-h-[65vh] overflow-auto rounded-lg border border-ink-200 bg-ink-100/70 p-3 sm:p-5',
         className,
       )}
     >
-      <div className="mx-auto max-w-3xl space-y-2 rounded-md border border-ink-200 bg-white px-6 py-7 shadow-sm sm:px-10 sm:py-9">
+      <div className="mx-auto w-full min-w-[760px] max-w-5xl space-y-2 rounded-md border border-ink-200 bg-white px-6 py-7 shadow-sm sm:px-10 sm:py-9">
         {blocks.map((block, index) => {
           if (block.kind === 'paragraph') {
             return <ParagraphView key={index} p={block} />
