@@ -3,7 +3,7 @@
  */
 import { useSyncExternalStore } from 'react'
 import { FriendlyError, MESSAGES, docAcademicYear, fiscalYearForDate } from '../content/language'
-import { apiFetch, postJson, requestJson, storeAuthToken } from '../lib/authApi'
+import { apiFetch, assertApiConfigured, postJson, requestJson, storeAuthToken } from '../lib/authApi'
 import { syncFolderArchive, syncFolderCreate, syncFolderDelete, syncFolderUpdate, syncUserAvatar, syncUserSignature } from '../lib/supabase'
 import { respondToConsultation, submitConsultation } from './consultations'
 import { createCustomDocumentTypes, isCustomDocumentType } from './customDocumentTypes'
@@ -1164,6 +1164,7 @@ export const api = {
   updateSyllabusTemplate: async (actor: User, template: SyllabusTemplate, file?: File) => {
     if (actor.role !== 'secretary')
       throw new FriendlyError('Only the College Secretary can upload or update the official syllabus template.')
+    assertApiConfigured()
     if (!template.fileName.trim())
       throw new FriendlyError('Please provide a valid template file name.')
     const nextTemplate: SyllabusTemplate = {
@@ -1191,8 +1192,10 @@ export const api = {
       }),
     })
     const payload = await response.json().catch(() => null)
-    if (!response.ok) {
-      throw new FriendlyError(typeof payload?.error === 'string' ? payload.error : 'Could not update the official syllabus template.')
+    if (!response.ok || !payload?.template?.fileName) {
+      throw new FriendlyError(typeof payload?.error === 'string'
+        ? payload.error
+        : 'The server did not confirm the template upload. Check that the backend is deployed and connected, then try again.')
     }
     const saved = payload?.template ?? {}
     const savedTemplate: SyllabusTemplate = {

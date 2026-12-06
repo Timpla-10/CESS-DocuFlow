@@ -155,13 +155,14 @@ export function FacultyDirectory({ profiles }: {
     try {
       const member = allDirectoryFaculty.find((entry) => entry.id === facultyId || entry.userId === facultyId)
       const subject = member?.subjects.find((entry) => entry.code.toLowerCase() === subjectCode.toLowerCase())
-      const uploaded = await uploadDirectorySyllabus(file, {
+      await uploadDirectorySyllabus(file, {
         subjectCode,
         subjectName: subject?.title,
         academicYear: subject?.academicYear,
         semester: subject?.semester,
       })
-      await api.uploadFacultySyllabus(user, facultyId, subjectCode, uploaded.fileName, uploaded.fileUrl, Math.round(file.size / 1024))
+      // POST /api/directory/syllabi already persists the file and syllabus record.
+      // Refresh the server-backed directory instead of applying a second local-only write.
       await api.refreshFacultyDirectory()
       toast.success(
         'Syllabus Uploaded',

@@ -1,5 +1,5 @@
 import { FriendlyError } from '../content/language'
-import { API_BASE_URL, apiFetch, postJson } from './authApi'
+import { API_BASE_URL, apiFetch, assertApiConfigured } from './authApi'
 import { browserRequest } from './browserStorage'
 
 const files = { database: 'docuflow-uploads', collection: 'files', keyPath: 'id' }
@@ -11,44 +11,34 @@ export async function saveUploadedFile(file: File): Promise<string> {
   return localPrefix + id
 }
 
-function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => {
-      const result = typeof reader.result === 'string' ? reader.result : ''
-      const idx = result.indexOf(',')
-      resolve(idx >= 0 ? result.slice(idx + 1) : result)
-    }
-    reader.onerror = () => reject(new Error('Could not read the selected file.'))
-    reader.readAsDataURL(file)
-  })
-}
-
 /**
  * Uploads a document folder template (.doc/.docx) or required form attachment (.pdf/.doc/.docx)
  * to the backend server so authorized requesters across sessions can download it.
- * Falls back to local IndexedDB storage if the backend API is unreachable.
  */
 export async function uploadDocumentTypeFile(
   file: File,
   kind: 'template' | 'requirement',
 ): Promise<{ fileName: string; fileUrl: string }> {
+  assertApiConfigured()
+  const form = new FormData()
+  form.append('file', file)
+  form.append('fileName', file.name)
+  form.append('mimeType', file.type)
+  form.append('kind', kind)
+
+  let response: Response
   try {
-    const contentBase64 = await fileToBase64(file)
-    const uploaded = await postJson<{ fileName: string; fileUrl: string }>('/api/document-types/files', {
-      fileName: file.name,
-      mimeType: file.type,
-      contentBase64,
-      kind,
-    })
-    if (uploaded?.fileUrl) {
-      return { fileName: uploaded.fileName || file.name, fileUrl: uploaded.fileUrl }
-    }
+    response = await apiFetch('/api/document-types/files', { method: 'POST', body: form })
   } catch {
-    // Fallback to IndexedDB when running purely in offline/client mode
+    throw new FriendlyError('DocuFlow could not reach the file server. Check the backend connection and try again.')
   }
-  const localUrl = await saveUploadedFile(file)
-  return { fileName: file.name, fileUrl: localUrl }
+  const payload = await response.json().catch(() => null)
+  if (!response.ok || typeof payload?.fileUrl !== 'string' || !payload.fileUrl) {
+    throw new FriendlyError(typeof payload?.error === 'string'
+      ? payload.error
+      : 'The server could not save this file. Check the backend deployment and try again.')
+  }
+  return { fileName: payload.fileName || file.name, fileUrl: payload.fileUrl }
 }
 
 export async function uploadDirectorySyllabus(
@@ -62,6 +52,7 @@ export async function uploadDirectorySyllabus(
     description?: string
   },
 ): Promise<{ id: string; fileName: string; fileUrl: string; downloadUrl?: string; previewUrl?: string }> {
+  assertApiConfigured()
   const form = new FormData()
   form.append('file', file)
   form.append('subjectCode', details.subjectCode)
