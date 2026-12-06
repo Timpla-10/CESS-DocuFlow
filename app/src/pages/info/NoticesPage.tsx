@@ -542,7 +542,7 @@ export function NoticesPage() {
                       className="text-2xs text-ink-400 whitespace-nowrap"
                       title={formatDateTime(n.postedAt)}
                     >
-                      {timeAgo(n.publishDate || n.postedAt)}
+                      {timeAgo(n.postedAt)}
                     </span>
 
                     {/* Publisher action controls */}
