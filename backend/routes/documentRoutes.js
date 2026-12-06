@@ -1,8 +1,9 @@
 const express = require('express');
 const router = express.Router();
 const DocumentController = require('../controllers/documentController');
-const { verifyUser, requireAction } = require('../middleware/authMiddleware');
+const { verifyUser, requireAction, requireRole } = require('../middleware/authMiddleware');
 const { optionalSingleFile } = require('../middleware/uploadMiddleware');
+const { ROLES } = require('../utils/roles');
 
 // All document routes require role verification
 router.use(verifyUser);
@@ -38,6 +39,7 @@ router.get('/folders', DocumentController.listFolders);
 router.post('/folders', requireAction('manage_requirements'), optionalSingleFile(['templateFile', 'template', 'file']), DocumentController.createFolder);
 router.get('/folders/:id', DocumentController.getFolder);
 router.put('/folders/:id', requireAction('manage_requirements'), optionalSingleFile(['templateFile', 'template', 'file']), DocumentController.updateFolder);
+router.patch('/folders/:id', requireAction('manage_requirements'), optionalSingleFile(['templateFile', 'template', 'file']), DocumentController.updateFolder);
 router.delete('/folders/:id', requireAction('manage_requirements'), DocumentController.deleteFolder);
 router.get('/folders/:id/template', DocumentController.getDocumentTypeTemplate);
 router.get('/folders/:id/template/download', DocumentController.downloadDocumentTypeTemplate);
@@ -55,6 +57,7 @@ router.get('/overdue', DocumentController.getOverdueDocuments);
 // PB-35: Central repository (grouped by type/category, distinct active vs archived views)
 router.get('/repository', DocumentController.getRepository);
 router.get('/archive', DocumentController.getArchive);
+router.post('/archive-folder', requireRole(ROLES.SECRETARY, ROLES.DEAN), DocumentController.archiveFolderDocuments);
 
 // PB-28 / SRS 3.11: Secretary Workflow Map & Live Office Counts (Mutually exclusive stages & offices)
 router.get('/workflow-map', DocumentController.getWorkflowMap);

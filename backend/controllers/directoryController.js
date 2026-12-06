@@ -17,14 +17,17 @@ function formatSyllabusWithLinks(syllabus) {
   const hasStoredFile = DirectoryModel.hasStoredSyllabusFile(syllabus);
   const downloadUrl =
     hasStoredFile && id ? `/api/directory/syllabi/${encodeURIComponent(id)}/download` : null;
-  const previewUrl =
+  const basePreviewUrl =
     hasStoredFile && id ? `/api/directory/syllabi/${encodeURIComponent(id)}/preview` : null;
+  const isDocx = FileStorageService.isDocxFile(syllabus.fileName, syllabus.mimeType);
+  const previewUrl = basePreviewUrl ? (isDocx ? `${basePreviewUrl}?raw=true` : basePreviewUrl) : null;
   return {
     ...syllabus,
     hasStoredFile,
     fileUrl: downloadUrl,
     downloadUrl,
     previewUrl,
+    htmlPreviewUrl: basePreviewUrl,
   };
 }
 

@@ -171,6 +171,12 @@ const BASELINE_FACULTY = [
 
 const OFFICIAL_TEMPLATE_STORAGE_PREFIX = 'official-syllabus-template/current';
 
+function buildOfficialTemplatePreviewUrl(fileName, mimeType) {
+  return FileStorageService.isDocxFile(fileName, mimeType)
+    ? '/api/directory/template/preview?raw=true'
+    : '/api/directory/template/preview';
+}
+
 // Mutable overlay state for baseline items, official syllabus template, announcements & Secretary-managed listings
 const INITIAL_TEMPLATE_SNAPSHOT = {
   version: 1,
@@ -178,7 +184,8 @@ const INITIAL_TEMPLATE_SNAPSHOT = {
   fileName: 'CESS_Official_Course_Syllabus_Template_2026.docx',
   fileUrl: '/api/directory/template/download?download=true',
   downloadUrl: '/api/directory/template/download?download=true',
-  previewUrl: '/api/directory/template/preview',
+  previewUrl: '/api/directory/template/preview?raw=true',
+  htmlPreviewUrl: '/api/directory/template/preview',
   storagePath: null,
   mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   description: 'Standard MSU-Naawan CESS Outcomes-Based Education (OBE) course syllabus template.',
@@ -293,7 +300,8 @@ const DirectoryModel = {
       ...cur,
       fileUrl: cur.fileUrl || '/api/directory/template/download?download=true',
       downloadUrl: '/api/directory/template/download?download=true',
-      previewUrl: '/api/directory/template/preview',
+      previewUrl: buildOfficialTemplatePreviewUrl(cur.fileName, cur.mimeType),
+      htmlPreviewUrl: '/api/directory/template/preview',
       hasStoredFile: Boolean(cur.storagePath),
     };
   },
@@ -322,14 +330,17 @@ const DirectoryModel = {
             if (storedFiles.length > 0) {
               const latest = storedFiles[0];
               const sizeKb = latest.sizeBytes ? `${Math.max(1, Math.ceil(latest.sizeBytes / 1024))} KB` : memoryState.officialTemplate.fileSize;
+              const resolvedName = latest.fileName || memoryState.officialTemplate.fileName;
+              const resolvedMime = latest.mimeType || memoryState.officialTemplate.mimeType;
               memoryState.officialTemplate = {
                 ...memoryState.officialTemplate,
-                fileName: latest.fileName || memoryState.officialTemplate.fileName,
+                fileName: resolvedName,
                 storagePath: latest.storagePath,
-                mimeType: latest.mimeType || memoryState.officialTemplate.mimeType,
+                mimeType: resolvedMime,
                 fileUrl: '/api/directory/template/download?download=true',
                 downloadUrl: '/api/directory/template/download?download=true',
-                previewUrl: '/api/directory/template/preview',
+                previewUrl: buildOfficialTemplatePreviewUrl(resolvedName, resolvedMime),
+                htmlPreviewUrl: '/api/directory/template/preview',
                 fileSize: sizeKb,
                 updatedAt: latest.updatedAt || memoryState.officialTemplate.updatedAt,
               };
@@ -382,7 +393,8 @@ const DirectoryModel = {
       fileName: cleanName,
       fileUrl: safeFileUrl,
       downloadUrl: '/api/directory/template/download?download=true',
-      previewUrl: '/api/directory/template/preview',
+      previewUrl: buildOfficialTemplatePreviewUrl(cleanName, resolvedMime),
+      htmlPreviewUrl: '/api/directory/template/preview',
       storagePath: storagePath || prev.storagePath || null,
       mimeType: resolvedMime,
       description: description !== undefined ? String(description).trim() : prev.description,

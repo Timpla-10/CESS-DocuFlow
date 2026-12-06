@@ -2709,20 +2709,106 @@ const AuthService = {
       isWhitelisted: nextWhitelisted,
     });
 
-    if (nextStatus !== 'Active' || existing.role !== updated.role) {
+    const hasAvatarUpdate =
+      Object.prototype.hasOwnProperty.call(input, 'avatar_url') ||
+      Object.prototype.hasOwnProperty.call(input, 'avatarUrl');
+    const hasSignatureUpdate =
+      Object.prototype.hasOwnProperty.call(input, 'signature_url') ||
+      Object.prototype.hasOwnProperty.call(input, 'signatureUrl');
+
+    let finalUser = updated;
+    if (hasAvatarUpdate || hasSignatureUpdate) {
+      const mediaPatch = {};
+      if (hasAvatarUpdate) {
+        mediaPatch.avatar_url = this.validateProfileMediaUrl(
+          input.avatar_url !== undefined ? input.avatar_url : input.avatarUrl,
+          'avatar URL'
+        );
+      }
+      if (hasSignatureUpdate) {
+        mediaPatch.signature_url = this.validateProfileMediaUrl(
+          input.signature_url !== undefined ? input.signature_url : input.signatureUrl,
+          'signature URL'
+        );
+      }
+      const mediaUpdated = await UserModel.updateProfileMedia(existing.id, mediaPatch);
+      if (mediaUpdated) finalUser = mediaUpdated;
+    }
+
+    if (nextStatus !== 'Active' || existing.role !== finalUser.role) {
       await SessionModel.revokeAllUserSessions(userId);
     }
 
     recordUserManagementEvent({
-      action: existing.role !== updated.role ? 'user_role_changed' : 'user_updated',
+      action: existing.role !== finalUser.role ? 'user_role_changed' : 'user_updated',
       actor,
-      targetUser: updated,
+      targetUser: finalUser,
       before: summarizeUserSnapshot(existing),
-      after: summarizeUserSnapshot(updated),
+      after: summarizeUserSnapshot(finalUser),
       reason: input.reason || 'Account updated by College Secretary.',
     });
 
-    return updated;
+    return finalUser;
+  },
+
+  validateProfileMediaUrl(value, fieldLabel = 'media URL') {
+    if (value === null || value === undefined || String(value).trim() === '') {
+      return null;
+    }
+    if (typeof value !== 'string') {
+      const err = new Error(`Invalid ${fieldLabel}: expected a string or null.`);
+      err.status = 400;
+      throw err;
+    }
+    const trimmed = value.trim();
+    if (trimmed.length > 2_500_000) {
+      const err = new Error(`Invalid ${fieldLabel}: image payload exceeds 2.5 MB limit.`);
+      err.status = 400;
+      throw err;
+    }
+    const isSafeDataImage = /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed);
+    const isSafeHttpUrl = /^https?:\/\/[^\s<>"]+$/i.test(trimmed);
+    const isSafeApiPath = /^\/api\/[^\s<>"]+$/i.test(trimmed);
+    if (!isSafeDataImage && !isSafeHttpUrl && !isSafeApiPath) {
+      const err = new Error(
+        `Invalid ${fieldLabel}: only PNG/JPEG/WEBP/GIF data URLs, HTTP(S) URLs, or /api/ paths are permitted.`
+      );
+      err.status = 400;
+      throw err;
+    }
+    return trimmed;
+  },
+
+  async updateOwnProfileMedia(actor, { avatarUrl, signatureUrl } = {}) {
+    if (!actor || !actor.id || !actor.active) {
+      const err = new Error('Unauthorized: Active account required.');
+      err.status = 401;
+      throw err;
+    }
+    const mediaPatch = {};
+    if (avatarUrl !== undefined) {
+      mediaPatch.avatar_url = this.validateProfileMediaUrl(avatarUrl, 'avatar URL');
+    }
+    if (signatureUrl !== undefined) {
+      mediaPatch.signature_url = this.validateProfileMediaUrl(signatureUrl, 'signature URL');
+    }
+    if (Object.keys(mediaPatch).length === 0) {
+      const err = new Error('Provide avatar_url or signature_url to update.');
+      err.status = 400;
+      throw err;
+    }
+    const updated = await UserModel.updateProfileMedia(actor.id, mediaPatch);
+    return (
+      updated || {
+        ...actor,
+        ...(Object.prototype.hasOwnProperty.call(mediaPatch, 'avatar_url')
+          ? { avatarUrl: mediaPatch.avatar_url, avatar_url: mediaPatch.avatar_url }
+          : {}),
+        ...(Object.prototype.hasOwnProperty.call(mediaPatch, 'signature_url')
+          ? { signatureUrl: mediaPatch.signature_url, signature_url: mediaPatch.signature_url }
+          : {}),
+      }
+    );
   },
 
   /**

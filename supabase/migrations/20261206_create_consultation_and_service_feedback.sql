@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS public.service_feedback (
             service <> 'Other college services'
             OR (
                 other_service_specification IS NOT NULL
-                AND CHAR_LENGTH(BTRIM(other_service_specification)) BETWEEN 3 AND 150
+                AND CHAR_LENGTH(BTRIM(other_service_specification)) BETWEEN 1 AND 150
             )
         )
 );

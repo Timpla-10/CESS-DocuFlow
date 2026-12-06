@@ -120,15 +120,60 @@ const AuthController = {
     });
   },
 
+  /** PATCH/PUT /api/auth/me/avatar — Authenticated user updates or clears own profile photo */
+  async updateMyAvatar(req, res, next) {
+    try {
+      const body = req.body || {};
+      const avatarUrl =
+        Object.prototype.hasOwnProperty.call(body, 'avatar_url')
+          ? body.avatar_url
+          : Object.prototype.hasOwnProperty.call(body, 'avatarUrl')
+          ? body.avatarUrl
+          : undefined;
+      const updated = await AuthService.updateOwnProfileMedia(req.user, { avatarUrl });
+      res.json({
+        message: updated.avatarUrl ? 'Profile photo updated.' : 'Profile photo removed.',
+        avatarUrl: updated.avatarUrl,
+        avatar_url: updated.avatar_url,
+        user: updated,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /** PATCH/PUT /api/auth/me/signature — Authenticated user updates or clears own e-signature */
+  async updateMySignature(req, res, next) {
+    try {
+      const body = req.body || {};
+      const signatureUrl =
+        Object.prototype.hasOwnProperty.call(body, 'signature_url')
+          ? body.signature_url
+          : Object.prototype.hasOwnProperty.call(body, 'signatureUrl')
+          ? body.signatureUrl
+          : undefined;
+      const updated = await AuthService.updateOwnProfileMedia(req.user, { signatureUrl });
+      res.json({
+        message: updated.signatureUrl ? 'E-signature updated.' : 'E-signature removed.',
+        signatureUrl: updated.signatureUrl,
+        signature_url: updated.signature_url,
+        user: updated,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
   /** GET /api/auth/directory — Active institutional directory for authenticated users */
   async getDirectory(req, res, next) {
     try {
       const people = await UserModel.findAll({ lite: true });
+      const includeIdNumber = req.user.role === 'secretary';
       const users = people
-        .filter((person) => person.active && (req.user.role === 'secretary' || person.role !== 'student'))
+        .filter((person) => person.active && (includeIdNumber || person.role !== 'student'))
         .map(({ id, idNumber, name, email, role, origin, department, position, active }) => ({
           id,
-          idNumber: idNumber || '',
+          ...(includeIdNumber && { idNumber: idNumber || '' }),
           name,
           email,
           role,

@@ -14,9 +14,13 @@ router.post('/password-reset/request', AuthController.requestPasswordReset);
 router.post('/reset-password', AuthController.confirmPasswordReset);
 router.post('/password-reset/confirm', AuthController.confirmPasswordReset);
 
-// Authenticated endpoints: Verify current role & profile, and Change Password (PB-03)
+// Authenticated endpoints: Verify current role & profile, self-service avatar/signature, and Change Password (PB-03)
 router.post('/logout', verifyUser, AuthController.logout);
 router.get('/me', verifyUser, AuthController.me);
+router.patch('/me/avatar', verifyUser, AuthController.updateMyAvatar);
+router.put('/me/avatar', verifyUser, AuthController.updateMyAvatar);
+router.patch('/me/signature', verifyUser, AuthController.updateMySignature);
+router.put('/me/signature', verifyUser, AuthController.updateMySignature);
 router.get('/directory', verifyUser, AuthController.getDirectory);
 router.post('/change-password', verifyUser, AuthController.changePassword);
 router.put('/password', verifyUser, AuthController.changePassword);
