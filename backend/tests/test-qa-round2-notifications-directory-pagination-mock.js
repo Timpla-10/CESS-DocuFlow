@@ -577,7 +577,13 @@ async function runTests() {
 
     const prevRes = await req('GET', educ310After.syllabus.previewUrl, { headers: hdr('secretary') });
     assert.strictEqual(prevRes.status, 200);
-    assert(prevRes.text.includes('Curriculum foundations, CHED alignment'));
+    assert(
+      String(prevRes.headers['content-type']).includes('wordprocessingml.document'),
+      'DOCX syllabus previewUrl must stream raw DOCX bytes for client-side DocxViewer'
+    );
+    const htmlPrevRes = await req('GET', educ310After.syllabus.htmlPreviewUrl, { headers: hdr('secretary') });
+    assert.strictEqual(htmlPrevRes.status, 200);
+    assert(htmlPrevRes.text.includes('Curriculum foundations, CHED alignment'));
     console.log('✅ Test 2 passed: Dead placeholder syllabi removed (subjects preserved) and real uploaded syllabus preview/download verified.');
 
     // =========================================================================

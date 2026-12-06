@@ -956,6 +956,25 @@ const DocumentController = {
   },
 
   /**
+   * POST /api/documents/archive-folder
+   * Bulk-archive all non-archived documents inside selected document-type folder(s) (Secretary or Dean)
+   */
+  async archiveFolderDocuments(req, res, next) {
+    try {
+      const result = await AccessControlService.archiveFolderDocuments(req.user, req.body || {});
+      res.json({
+        message:
+          result.archivedCount > 0
+            ? `Archived ${result.archivedCount} document(s) into the central archive vault.`
+            : 'No unarchived documents matched the selected folder(s).',
+        ...result,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
    * POST /api/documents/:id/archive
    * PB-35: Archive a document record into the central archive vault (Secretary only)
    */

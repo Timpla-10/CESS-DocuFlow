@@ -823,7 +823,8 @@ async function runTests() {
       !String(defaultTplMeta.body.template.fileUrl).startsWith('/templates/'),
       'Template fileUrl must NEVER use dead /templates/ SPA path that downloads index.html'
     );
-    assert.strictEqual(defaultTplMeta.body.template.previewUrl, '/api/directory/template/preview');
+    assert.strictEqual(defaultTplMeta.body.template.previewUrl, '/api/directory/template/preview?raw=true');
+    assert.strictEqual(defaultTplMeta.body.template.htmlPreviewUrl, '/api/directory/template/preview');
 
     // Default download streams a real valid OOXML DOCX (not fake text/plain!)
     const defaultTplBin = await request(port, 'GET', '/api/directory/template/download?download=true', {
@@ -884,8 +885,17 @@ async function runTests() {
 
     const sylPrevOk = await request(port, 'GET', sylUploadRes.body.syllabus.previewUrl, { token: TOKENS.stu });
     assert.strictEqual(sylPrevOk.status, 200);
-    assert(sylPrevOk.headers['content-type'].includes('text/html'));
-    assert(sylPrevOk.text.includes('Outcomes-Based Education Learning Plan'));
+    assert.strictEqual(
+      sylPrevOk.headers['content-type'],
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    );
+    assert.strictEqual(sylPrevOk.buffer[0], 0x50);
+    assert.strictEqual(sylPrevOk.buffer[1], 0x4b);
+
+    const sylHtmlPrevOk = await request(port, 'GET', sylUploadRes.body.syllabus.htmlPreviewUrl, { token: TOKENS.stu });
+    assert.strictEqual(sylHtmlPrevOk.status, 200);
+    assert(sylHtmlPrevOk.headers['content-type'].includes('text/html'));
+    assert(sylHtmlPrevOk.text.includes('Outcomes-Based Education Learning Plan'));
 
     const sylPrevCrossUnit = await request(port, 'GET', sylUploadRes.body.syllabus.previewUrl, {
       token: TOKENS.idsStu,

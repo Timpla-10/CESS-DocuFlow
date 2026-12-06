@@ -2356,7 +2356,8 @@ Mindanao State University at Naawan
                 required: ['service', 'rating'],
                 properties: {
                   service: { type: 'string', enum: ['Document requests', 'Student consultations', 'Other college services'] },
-                  otherServiceSpecification: { type: 'string', minLength: 3, maxLength: 150, description: 'Required when service is "Other college services".' },
+                  otherService: { type: 'string', minLength: 1, maxLength: 150, description: 'Alias for otherServiceSpecification — required when service is "Other college services".' },
+                  otherServiceSpecification: { type: 'string', minLength: 1, maxLength: 150, description: 'Required when service is "Other college services" (1 to 150 characters).' },
                   rating: { type: 'integer', minimum: 1, maximum: 5 },
                   comments: { type: 'string', maxLength: 1500 },
                   documentId: { type: 'string', format: 'uuid', description: 'Optional released/archived document ID owned by the requester (only for Document requests).' },
@@ -2366,7 +2367,7 @@ Mindanao State University at Naawan
           },
         },
         responses: {
-          201: { description: 'Service feedback persisted with serviceDisplay and ratingLabel' },
+          201: { description: 'Service feedback persisted with otherService, serviceDisplay, and ratingLabel' },
           400: { description: 'Validation error (e.g., OTHER_SERVICE_SPECIFICATION_REQUIRED)' },
           403: { description: 'Forbidden: Only active students and faculty may submit evaluations' },
           409: { description: 'Conflict: DUPLICATE_DOCUMENT_FEEDBACK — document already evaluated by requester' },
@@ -2387,6 +2388,140 @@ Mindanao State University at Naawan
         tags: ['Service Feedback'],
         security: [{ bearerAuth: [] }],
         responses: { 200: { description: 'Requester’s own submitted feedback entries' } },
+      },
+    },
+    '/api/faculty-profiles': {
+      get: {
+        summary: 'List unit-scoped faculty profiles (biography, specialties, education, accomplishments, subjects)',
+        description: 'Returns saved faculty profiles visible within the authenticated user’s permitted academic unit(s). Credential metadata is included only for the profile owner, College Secretary, or unit reviewers.',
+        tags: ['Directory'],
+        security: [{ bearerAuth: [] }],
+        responses: { 200: { description: 'List of faculty profiles' } },
+      },
+    },
+    '/api/faculty-profiles/{ownerId}': {
+      get: {
+        summary: 'Retrieve a single faculty profile by owner user ID',
+        tags: ['Directory'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'ownerId', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: {
+          200: { description: 'Faculty profile record' },
+          403: { description: 'Forbidden: Academic unit access denied' },
+          404: { description: 'Faculty profile not found' },
+        },
+      },
+      put: {
+        summary: 'Save or update a faculty profile (own profile for Faculty, or any faculty profile for College Secretary)',
+        tags: ['Directory'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'ownerId', in: 'path', required: true, schema: { type: 'string' } }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['name', 'title'],
+                properties: {
+                  name: { type: 'string', maxLength: 100 },
+                  title: { type: 'string', maxLength: 120 },
+                  email: { type: 'string', maxLength: 160 },
+                  specialties: { type: 'string', maxLength: 240 },
+                  biography: { type: 'string', maxLength: 1500 },
+                  education: { type: 'array', items: { type: 'object' } },
+                  accomplishments: { type: 'array', items: { type: 'object' } },
+                  subjects: { type: 'array', items: { type: 'object' } },
+                  credentials: { type: 'array', items: { type: 'object' } },
+                  version: { type: 'integer', minimum: 1 },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'Faculty profile persisted' },
+          400: { description: 'Validation error (INVALID_FACULTY_PROFILE)' },
+          403: { description: 'Forbidden: Only faculty (own profile) or College Secretary may save' },
+        },
+      },
+    },
+    '/api/auth/me/avatar': {
+      patch: {
+        summary: 'Update or clear the authenticated user’s own profile photo (avatar_url)',
+        tags: ['Auth'],
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  avatar_url: { type: 'string', nullable: true, description: 'Data image URL (PNG/JPEG/WEBP/GIF), HTTP(S) URL, /api/ path, or null to clear.' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'Updated profile photo and user snapshot' },
+          400: { description: 'Invalid media URL or payload exceeds size limit' },
+        },
+      },
+    },
+    '/api/auth/me/signature': {
+      patch: {
+        summary: 'Update or clear the authenticated user’s own e-signature (signature_url)',
+        tags: ['Auth'],
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  signature_url: { type: 'string', nullable: true, description: 'Data image URL (PNG/JPEG/WEBP/GIF), HTTP(S) URL, /api/ path, or null to clear.' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'Updated e-signature and user snapshot' },
+          400: { description: 'Invalid media URL or payload exceeds size limit' },
+        },
+      },
+    },
+    '/api/documents/archive-folder': {
+      post: {
+        summary: 'Bulk-archive all non-archived documents inside selected document-type folder(s) (Secretary or Dean)',
+        tags: ['Documents'],
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  typeIds: { type: 'array', items: { type: 'string' } },
+                  folderIds: { type: 'array', items: { type: 'string' } },
+                  origin: { type: 'string', enum: ['CESS', 'IDS'] },
+                  fiscalYears: { type: 'array', items: { type: 'string' } },
+                  fiscalYearMode: { type: 'string', enum: ['auto', 'current'] },
+                  archivedAt: { type: 'string', format: 'date-time' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'Matching documents archived with immutable history entries' },
+          400: { description: 'Missing typeIds/folderIds or invalid origin' },
+          403: { description: 'Forbidden: Only College Secretary or College Dean may archive folders' },
+        },
       },
     },
   },

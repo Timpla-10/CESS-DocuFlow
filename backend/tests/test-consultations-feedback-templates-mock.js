@@ -628,11 +628,11 @@ async function runTests() {
     assert.strictEqual(missingSpec.status, 400);
     assert.strictEqual(missingSpec.body.code, 'OTHER_SERVICE_SPECIFICATION_REQUIRED');
 
-    // "Other college services" with too-short specification (< 3 chars) -> 400 OTHER_SERVICE_SPECIFICATION_REQUIRED
+    // "Other college services" with blank/whitespace specification -> 400 OTHER_SERVICE_SPECIFICATION_REQUIRED
     const shortSpec = await req('POST', '/api/service-feedback', {
       json: {
         service: 'Other college services',
-        otherServiceSpecification: 'ab',
+        otherServiceSpecification: '   ',
         rating: 4,
       },
       headers: hdr('student'),

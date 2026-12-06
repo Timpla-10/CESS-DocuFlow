@@ -7,6 +7,11 @@ const { fromDbRoleName } = require('../utils/roles');
  */
 const USER_ID_NUMBERS = new Map();
 /**
+ * In-memory fallback store for profile media (`avatar_url` / `signature_url`)
+ * when those optional columns have not yet been migrated on "User".
+ */
+const USER_MEDIA_FALLBACK = new Map();
+/**
  * Bounded negative-lookup cache (`userId -> checkedAtMs`) so users whose
  * `id_number` is legitimately NULL do not trigger repeated Supabase Auth
  * Admin HTTP calls (`getUserById` / `listUsers`) on every request.
@@ -164,6 +169,16 @@ function normalizeUserRow(row) {
     row.id_number ?? row.idNumber ?? USER_ID_NUMBERS.get(row.user_id) ?? ''
   ).trim();
 
+  const mediaFallback = USER_MEDIA_FALLBACK.get(row.user_id);
+  const resolvedAvatarUrl =
+    mediaFallback && Object.prototype.hasOwnProperty.call(mediaFallback, 'avatar_url')
+      ? mediaFallback.avatar_url
+      : row.avatar_url || null;
+  const resolvedSignatureUrl =
+    mediaFallback && Object.prototype.hasOwnProperty.call(mediaFallback, 'signature_url')
+      ? mediaFallback.signature_url
+      : row.signature_url || null;
+
   return {
     id: row.user_id,
     user_id: row.user_id,
@@ -184,10 +199,10 @@ function normalizeUserRow(row) {
     active: row.account_status === 'Active' && row.is_whitelisted === true,
     officeIds,
     officeNames,
-    avatarUrl: row.avatar_url || null,
-    avatar_url: row.avatar_url || null,
-    signatureUrl: row.signature_url || null,
-    signature_url: row.signature_url || null,
+    avatarUrl: resolvedAvatarUrl,
+    avatar_url: resolvedAvatarUrl,
+    signatureUrl: resolvedSignatureUrl,
+    signature_url: resolvedSignatureUrl,
     created_at: row.created_at,
   };
 }
@@ -266,12 +281,56 @@ const UserModel = {
 
   _resetIdNumberCache() {
     USER_ID_NUMBERS.clear();
+    USER_MEDIA_FALLBACK.clear();
     AUTH_ID_NEGATIVE_CACHE.clear();
     inflightSingleAuthLookups.clear();
     inflightBulkAuthLookup = null;
     inflightFindAllFull = null;
     inflightFindAllLite = null;
     liteSelectMissingIdColumn = false;
+  },
+
+  async updateProfileMedia(userId, media = {}) {
+    if (!userId) {
+      const err = new Error('userId is required.');
+      err.status = 400;
+      throw err;
+    }
+
+    const patch = { updated_at: new Date().toISOString() };
+    const hasAvatar = Object.prototype.hasOwnProperty.call(media, 'avatar_url');
+    const hasSignature = Object.prototype.hasOwnProperty.call(media, 'signature_url');
+    if (hasAvatar) patch.avatar_url = media.avatar_url;
+    if (hasSignature) patch.signature_url = media.signature_url;
+
+    const { error } = await supabase
+      .from('User')
+      .update(patch)
+      .eq('user_id', userId);
+
+    if (error) {
+      if (isMissingColumnError(error)) {
+        const existingFallback = USER_MEDIA_FALLBACK.get(userId) || {};
+        if (hasAvatar) existingFallback.avatar_url = media.avatar_url;
+        if (hasSignature) existingFallback.signature_url = media.signature_url;
+        USER_MEDIA_FALLBACK.set(userId, existingFallback);
+      } else {
+        throw error;
+      }
+    } else {
+      const existingFallback = USER_MEDIA_FALLBACK.get(userId);
+      if (existingFallback) {
+        if (hasAvatar) delete existingFallback.avatar_url;
+        if (hasSignature) delete existingFallback.signature_url;
+        if (Object.keys(existingFallback).length === 0) {
+          USER_MEDIA_FALLBACK.delete(userId);
+        }
+      }
+    }
+
+    inflightFindAllFull = null;
+    inflightFindAllLite = null;
+    return this.findById(userId);
   },
 
   async findById(id) {

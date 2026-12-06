@@ -15,12 +15,13 @@ function userMatchesAudience(user, audience = 'all') {
   if (!user || !user.active) return false;
   const role = String(user.role || '').toLowerCase();
   const aud = String(audience || 'all').toLowerCase();
-  if (aud === 'all') return true;
+  // Community announcements ('all') target faculty, reviewers, and administrative staff (excluding students).
+  if (aud === 'all') return role !== ROLES.STUDENT;
   if (aud === 'students') return role === ROLES.STUDENT;
   if (aud === 'faculty') return role === ROLES.FACULTY;
   if (aud === 'reviewers') return REVIEWER_ROLES.includes(role);
   if (aud === 'staff') return role === ROLES.SECRETARY || REVIEWER_ROLES.includes(role);
-  return true;
+  return role !== ROLES.STUDENT;
 }
 
 function isNoticeActiveNow(notice, nowMs = Date.now()) {

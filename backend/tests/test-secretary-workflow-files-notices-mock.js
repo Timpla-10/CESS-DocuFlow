@@ -895,7 +895,11 @@ async function runTests() {
       headers: hdr('secretary'),
     });
     assert.strictEqual(pubAllFallback.status, 201, `Fallback notice failed: ${JSON.stringify(pubAllFallback.body)}`);
-    assert.strictEqual(pubAllFallback.body.delivery.targetCount, ALL_USERS.length);
+    assert.strictEqual(
+      pubAllFallback.body.delivery.targetCount,
+      ALL_USERS.filter((u) => u.role !== 'student').length,
+      "Community announcements ('all') must exclude students"
+    );
     simulatePreMigrationNotices = false;
     console.log('✅ Test 5 & 6 passed: Notices & Announcements draft/publish/delivery (PB-05), attachment download/preview, read tracking & PGRST204 fallback verified.');
 

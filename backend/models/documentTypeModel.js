@@ -970,7 +970,7 @@ const DocumentTypeModel = {
     // Check active-name uniqueness if name, origin, or active state is changing
     if (
       nextActive &&
-      (nextName.toLowerCase() !== existing.name.trim().toLowerCase() ||
+      (nextName.toLowerCase() !== String(existing.name || '').trim().toLowerCase() ||
         nextOrigin !== (existing.origin || 'CESS').toUpperCase() ||
         !existing.is_active)
     ) {
@@ -978,7 +978,7 @@ const DocumentTypeModel = {
       const duplicate = existingActive.find(
         (row) =>
           Number(row.id) !== Number(numericId) &&
-          row.name.trim().toLowerCase() === nextName.toLowerCase() &&
+          String(row.name || '').trim().toLowerCase() === nextName.toLowerCase() &&
           (row.origin || 'CESS').toUpperCase() === nextOrigin
       );
       if (duplicate) {

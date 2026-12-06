@@ -17,7 +17,7 @@ const FEEDBACK_RATING_LABELS = {
   5: 'Very satisfied',
 };
 const FEEDBACK_COMMENT_LIMIT = 1500;
-const OTHER_SPEC_MIN = 3;
+const OTHER_SPEC_MIN = 1;
 const OTHER_SPEC_MAX = 150;
 
 // In-memory fallback store used seamlessly when `public.service_feedback` is not yet migrated
@@ -87,6 +87,8 @@ function normalizeFeedback(row) {
       ? String(row.other_service_specification).trim()
       : service === OTHER_COLLEGE_SERVICES && row.otherServiceSpecification
       ? String(row.otherServiceSpecification).trim()
+      : service === OTHER_COLLEGE_SERVICES && row.otherService
+      ? String(row.otherService).trim()
       : null;
   const ratingNum = Number(row.rating);
   const rating = FEEDBACK_RATINGS.includes(ratingNum) ? ratingNum : 3;
@@ -102,6 +104,7 @@ function normalizeFeedback(row) {
     documentId: row.document_id || row.documentId || null,
     origin: normalizeOrigin(row.origin),
     service,
+    otherService: otherSpec,
     otherServiceSpecification: otherSpec,
     other_service_specification: otherSpec,
     serviceDisplay,

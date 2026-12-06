@@ -1945,6 +1945,125 @@ const AccessControlService = {
   },
 
   /**
+   * Bulk-archive all non-archived documents belonging to one or more document-type folders.
+   * Permitted for College Secretary and College Dean (synced with app/src/lib/supabase.ts `syncFolderArchive`).
+   */
+  async archiveFolderDocuments(user, payload = {}) {
+    const allowed = canPerformAction(user, 'archive_document') || user?.role === ROLES.DEAN;
+    if (!allowed) {
+      const err = new Error('Forbidden: Only the College Secretary or College Dean may archive folder documents.');
+      err.status = 403;
+      throw err;
+    }
+
+    const rawTypeIds = Array.isArray(payload.typeIds) ? payload.typeIds : [];
+    const rawFolderIds = Array.isArray(payload.folderIds) ? payload.folderIds : [];
+    const rawTargets = [...rawTypeIds, ...rawFolderIds]
+      .map((v) => String(v ?? '').trim())
+      .filter(Boolean);
+
+    if (rawTargets.length === 0) {
+      const err = new Error('At least one typeId or folderId is required to archive folder documents.');
+      err.status = 400;
+      throw err;
+    }
+
+    const originFilter = payload.origin
+      ? String(payload.origin).trim().toUpperCase()
+      : null;
+    if (originFilter && originFilter !== 'CESS' && originFilter !== 'IDS') {
+      const err = new Error("Invalid origin filter. Use 'CESS' or 'IDS'.");
+      err.status = 400;
+      throw err;
+    }
+
+    const fiscalYears = Array.isArray(payload.fiscalYears)
+      ? payload.fiscalYears.map((fy) => String(fy || '').trim()).filter(Boolean)
+      : [];
+    const fiscalYearMode = payload.fiscalYearMode === 'current' ? 'current' : 'auto';
+    const parsedArchivedAt = payload.archivedAt ? new Date(payload.archivedAt) : null;
+    const archivedAt =
+      parsedArchivedAt && !Number.isNaN(parsedArchivedAt.getTime())
+        ? parsedArchivedAt.toISOString()
+        : new Date().toISOString();
+
+    const matchedDocTypeIds = new Set();
+    const rawTargetSet = new Set(rawTargets.map((t) => t.toLowerCase()));
+
+    for (const target of rawTargets) {
+      if (/^\d+$/.test(target)) {
+        matchedDocTypeIds.add(Number(target));
+      } else {
+        const prefixed = target.match(/^(?:dt-|folder-)(\d+)$/i);
+        if (prefixed) matchedDocTypeIds.add(Number(prefixed[1]));
+      }
+    }
+
+    const allTypes = await DocumentTypeModel.findAll({ includeInactive: true }).catch(() => []);
+    for (const dt of allTypes) {
+      const idStr = String(dt.doc_type_id);
+      const folderKey = String(dt.folder_id || dt.folderId || '').toLowerCase();
+      const nameKey = String(dt.name || '').trim().toLowerCase();
+      if (
+        rawTargetSet.has(idStr) ||
+        rawTargetSet.has(`dt-${idStr}`) ||
+        rawTargetSet.has(`folder-${idStr}`) ||
+        (folderKey && rawTargetSet.has(folderKey)) ||
+        (nameKey && rawTargetSet.has(nameKey))
+      ) {
+        matchedDocTypeIds.add(Number(dt.doc_type_id));
+      }
+    }
+
+    const allDocs = await DocumentModel.findAll();
+    const toArchive = allDocs.filter((doc) => {
+      if (!doc || doc.current_status === 'Archived') return false;
+      const docTypeNum = Number(doc.doc_type_id);
+      const docFolderKey = String(doc.folder_id || doc.folderId || '').toLowerCase();
+      const matchesTarget =
+        (Number.isFinite(docTypeNum) && matchedDocTypeIds.has(docTypeNum)) ||
+        (docFolderKey && rawTargetSet.has(docFolderKey));
+      if (!matchesTarget) return false;
+      if (originFilter && String(doc.origin || 'CESS').toUpperCase() !== originFilter) {
+        return false;
+      }
+      return true;
+    });
+
+    const actorOfficeName = user.role === ROLES.DEAN ? 'College Dean' : 'College Secretary';
+    const actorOfficeId = await UserModel.getOfficeIdByName(actorOfficeName).catch(() => null);
+    const fySummary = fiscalYears.length > 0 ? ` (Fiscal Year: ${fiscalYears.join(', ')})` : '';
+    const archiveRemarks = `Archived via folder archive by ${user.name}${fySummary}.`;
+
+    const archivedIds = [];
+    for (const doc of toArchive) {
+      const docId = doc.document_id || doc.id;
+      await DocumentModel.update(docId, {
+        current_status: 'Archived',
+        current_office_id: null,
+        last_updated_at: archivedAt,
+      });
+      await DocumentModel.addHistory({
+        document_id: docId,
+        revision_no: doc.current_revision_no || 1,
+        action_by_user_id: user.id,
+        action_office_id: actorOfficeId,
+        action_type: 'Archived',
+        action_remarks: archiveRemarks,
+      });
+      archivedIds.push(docId);
+    }
+
+    return {
+      archivedCount: archivedIds.length,
+      archivedIds,
+      fiscalYears,
+      fiscalYearMode,
+      archivedAt,
+    };
+  },
+
+  /**
    * PB-18 / REQ-SUB-7 & PB-23: Prevent editing while request is in process or rejected.
    * Only documents in 'Returned' status can be modified by the requester.
    */
