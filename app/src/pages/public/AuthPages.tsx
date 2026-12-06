@@ -1136,7 +1136,7 @@ export function SignInPage() {
                       className="h-10 w-full appearance-none rounded-full bg-[#F1ECF9] pl-3.5 pr-8 text-xs text-[#1E1035] ring-1 ring-inset ring-purple-300/85 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-700 cursor-pointer"
                     >
                       <option value="CESS">CESS Main Campus</option>
-                      <option value="IDS">IDS Developmental School</option>
+                      <option value="IDS">Integrated Developmental School</option>
                     </select>
                     <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-3">
                       <ChevronDown
