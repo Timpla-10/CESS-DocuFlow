@@ -38,7 +38,7 @@ import {
   Tooltip,
   cn,
 } from '../../components/ui'
-import { downloadStoredFile, uploadSyllabusFile } from '../../lib/storedFiles'
+import { downloadStoredFile, uploadDirectorySyllabus } from '../../lib/storedFiles'
 import { api, useDb } from '../../data/store'
 import type { FacultyEntry, Subject, SyllabusVersion } from '../../data/types'
 import { fetchSupabaseSyllabi } from '../../lib/supabase'
@@ -310,13 +310,21 @@ export function SyllabusManagementPage() {
     setUploadBusy(true)
     try {
       const targetFac = db.faculty.find((f) => f.id === uploadFacultyId)
+      const uploaded = await uploadDirectorySyllabus(uploadFile, {
+        subjectCode: uploadSubjectCode,
+        subjectName: uploadSubjectTitle,
+        facultyId: isSecretary ? uploadFacultyId || undefined : undefined,
+        academicYear: uploadAy,
+        semester: uploadSem,
+        description: uploadDescription,
+      })
       await api.uploadSyllabusRecord(user, {
         subjectCode: uploadSubjectCode,
         subjectTitle: uploadSubjectTitle,
         academicYear: uploadAy,
         semester: uploadSem,
         fileName: uploadFileName,
-        fileUrl: (await uploadSyllabusFile(uploadFile)).fileUrl,
+        fileUrl: uploaded.fileUrl,
         fileSizeKb: uploadFileSizeKb,
         description: uploadDescription,
         department: uploadDept,
@@ -382,14 +390,12 @@ export function SyllabusManagementPage() {
     if (!newTemplateFile) return
     setTemplateBusy(true)
     try {
-      const uploaded = await uploadSyllabusFile(newTemplateFile)
       await api.updateSyllabusTemplate(user, {
-        fileName: uploaded.fileName,
-        fileUrl: uploaded.fileUrl,
+        fileName: newTemplateFile.name,
         updatedAt: new Date().toISOString(),
         uploadedBy: `${user.name} (College Secretary)`,
         fileSize: `${Math.max(1, Math.round(newTemplateFile.size / 1024))} KB`,
-      })
+      }, newTemplateFile)
       toast.success(
         'Template Updated',
         `Uploaded ${newTemplateFileName} as the official college syllabus template.`,

@@ -7,7 +7,7 @@ import { Input } from '../../components/form'
 import { SyllabusPreviewModal } from '../../components/SyllabusPreviewModal'
 import { useToast } from '../../components/Toast'
 import { Avatar, Badge, Button, Card, EmptyState, PageHeader, Segmented } from '../../components/ui'
-import { downloadStoredFile, uploadSyllabusFile } from '../../lib/storedFiles'
+import { downloadStoredFile, uploadDirectorySyllabus } from '../../lib/storedFiles'
 import { api, useDb } from '../../data/store'
 import type { FacultyEntry, Subject } from '../../data/types'
 import { directorySyllabus, facultyDirectoryEntries, teachingAssignment } from '../../data/facultyDirectory'
@@ -129,14 +129,12 @@ export function FacultyDirectory({ profiles }: {
     if (!file) return
     setIsUploadingTemplate(true)
     try {
-      const uploaded = await uploadSyllabusFile(file)
       await api.updateSyllabusTemplate(user, {
-        fileName: uploaded.fileName,
-        fileUrl: uploaded.fileUrl,
+        fileName: file.name,
         updatedAt: new Date().toISOString(),
         uploadedBy: `${user.name} (${user.position || 'College Secretary'})`,
         fileSize: `${Math.max(1, Math.round(file.size / 1024))} KB`,
-      })
+      }, file)
       toast.success(
         'Template Updated',
         `Successfully uploaded ${file.name} as the official syllabus template for all faculty members.`,
@@ -155,8 +153,16 @@ export function FacultyDirectory({ profiles }: {
     const file = e.target.files?.[0]
     if (!file) return
     try {
-      const uploaded = await uploadSyllabusFile(file)
+      const member = allDirectoryFaculty.find((entry) => entry.id === facultyId || entry.userId === facultyId)
+      const subject = member?.subjects.find((entry) => entry.code.toLowerCase() === subjectCode.toLowerCase())
+      const uploaded = await uploadDirectorySyllabus(file, {
+        subjectCode,
+        subjectName: subject?.title,
+        academicYear: subject?.academicYear,
+        semester: subject?.semester,
+      })
       await api.uploadFacultySyllabus(user, facultyId, subjectCode, uploaded.fileName, uploaded.fileUrl, Math.round(file.size / 1024))
+      await api.refreshFacultyDirectory()
       toast.success(
         'Syllabus Uploaded',
         `Uploaded ${file.name} for ${subjectCode}. `,
@@ -190,7 +196,7 @@ export function FacultyDirectory({ profiles }: {
 
   const handleDownloadSyllabus = (fac: FacultyEntry, sub: Subject) => {
     const record = directorySyllabus(db, fac, sub)
-    downloadStoredFile(record?.fileUrl, record?.fileName).catch(() =>
+    downloadStoredFile(sub.syllabusDownloadUrl || record?.fileUrl, sub.syllabusFile || record?.fileName).catch(() =>
       toast.error('Download unavailable', 'The original syllabus file is unavailable.'),
     )
   }
@@ -443,7 +449,7 @@ export function FacultyDirectory({ profiles }: {
 
                           <div className="flex shrink-0 items-center gap-2">
                             {/* Faculty, staff, and students can read syllabi in the directory. Only the owner can change a file. */}
-                            {sub.syllabusFile ? (
+                            {sub.syllabusAvailable === true && sub.syllabusFile ? (
                                 <div className="flex items-center gap-1.5">
                                   <button
                                     type="button"
@@ -526,7 +532,8 @@ export function FacultyDirectory({ profiles }: {
           onClose={() => setPreviewSyllabus(null)}
           faculty={previewSyllabus.faculty}
           subject={previewSyllabus.subject}
-          fileUrl={directorySyllabus(db, previewSyllabus.faculty, previewSyllabus.subject)?.fileUrl}
+          fileUrl={previewSyllabus.subject.syllabusUrl || directorySyllabus(db, previewSyllabus.faculty, previewSyllabus.subject)?.fileUrl}
+          previewUrl={previewSyllabus.subject.syllabusPreviewUrl}
         />
       )}
 

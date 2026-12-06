@@ -1161,7 +1161,7 @@ export const api = {
     }),
 
   /** College Secretary: Upload or replace official institutional course syllabus template and sync to server. */
-  updateSyllabusTemplate: async (actor: User, template: SyllabusTemplate) => {
+  updateSyllabusTemplate: async (actor: User, template: SyllabusTemplate, file?: File) => {
     if (actor.role !== 'secretary')
       throw new FriendlyError('Only the College Secretary can upload or update the official syllabus template.')
     if (!template.fileName.trim())
@@ -1173,20 +1173,35 @@ export const api = {
       uploadedBy: template.uploadedBy || actor.name,
       fileSize: template.fileSize,
     }
+    const form = file ? new FormData() : undefined
+    if (file) {
+      form!.append('templateFile', file)
+      form!.append('fileName', nextTemplate.fileName)
+      if (nextTemplate.fileSize) form!.append('fileSize', nextTemplate.fileSize)
+    }
     const response = await apiFetch('/api/directory/template', {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fileName: nextTemplate.fileName,
-        fileUrl: nextTemplate.fileUrl,
-        fileSize: nextTemplate.fileSize,
+      ...(form ? { body: form } : {
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fileName: nextTemplate.fileName,
+          fileUrl: nextTemplate.fileUrl,
+          fileSize: nextTemplate.fileSize,
+        }),
       }),
     })
     const payload = await response.json().catch(() => null)
     if (!response.ok) {
       throw new FriendlyError(typeof payload?.error === 'string' ? payload.error : 'Could not update the official syllabus template.')
     }
-    const savedTemplate = payload?.template ?? nextTemplate
+    const saved = payload?.template ?? {}
+    const savedTemplate: SyllabusTemplate = {
+      ...nextTemplate,
+      ...saved,
+      fileUrl: saved.fileUrl || saved.downloadUrl || nextTemplate.fileUrl,
+      downloadUrl: saved.downloadUrl || saved.fileUrl || nextTemplate.downloadUrl,
+      previewUrl: saved.previewUrl || nextTemplate.previewUrl,
+    }
     mutate((d) => {
       d.syllabusTemplate = savedTemplate
     }, true)
@@ -1202,6 +1217,8 @@ export const api = {
           ? {
               fileName: res.template.fileName,
               fileUrl: res.template.fileUrl,
+              downloadUrl: res.template.downloadUrl,
+              previewUrl: res.template.previewUrl,
               updatedAt: res.template.updatedAt || new Date().toISOString(),
               uploadedBy: res.template.uploadedBy,
               fileSize: res.template.fileSize,
@@ -1224,7 +1241,12 @@ export const api = {
             userId?: string
             name: string
             department: string
-            subjects?: Array<{ code: string; title: string; syllabus?: { fileName?: string; fileUrl?: string } | null }>
+            subjects?: Array<{
+              code: string
+              title: string
+              syllabusAvailable?: boolean
+              syllabus?: { fileName?: string; fileUrl?: string; downloadUrl?: string; previewUrl?: string } | null
+            }>
           }>
         }>('/api/directory/faculty')
         if (!Array.isArray(res?.faculty)) return
@@ -1234,6 +1256,10 @@ export const api = {
               code: s.code,
               title: s.title,
               syllabusFile: s.syllabus?.fileName,
+              syllabusAvailable: s.syllabusAvailable === true,
+              syllabusUrl: s.syllabus?.fileUrl,
+              syllabusDownloadUrl: s.syllabus?.downloadUrl || s.syllabus?.fileUrl,
+              syllabusPreviewUrl: s.syllabus?.previewUrl,
             }))
             const idx = d.faculty.findIndex(
               (f) => f.id === entry.id || (entry.userId && f.userId === entry.userId) || f.name.toLowerCase() === entry.name.toLowerCase(),
@@ -1242,7 +1268,9 @@ export const api = {
               const existing = d.faculty[idx]
               const merged = [...existing.subjects]
               for (const sub of incomingSubjects) {
-                if (!merged.some((m) => m.code === sub.code)) merged.push(sub)
+                const subjectIndex = merged.findIndex((m) => m.code.toLowerCase() === sub.code.toLowerCase())
+                if (subjectIndex < 0) merged.push(sub)
+                else merged[subjectIndex] = { ...merged[subjectIndex], ...sub }
               }
               d.faculty[idx] = { ...existing, department: entry.department || existing.department, subjects: merged }
             } else {
@@ -1345,6 +1373,9 @@ export const api = {
       const subject = fac.subjects.find((s) => s.code.trim().toLowerCase() === subjectCode.trim().toLowerCase())
       if (!subject) throw new FriendlyError(`Subject ${subjectCode} not found for this instructor.`)
       subject.syllabusFile = fileName.trim()
+      subject.syllabusAvailable = true
+      subject.syllabusUrl = fileUrl
+      subject.syllabusDownloadUrl = fileUrl
 
       if (!d.syllabi) d.syllabi = []
       const existingSyl = d.syllabi.find(
@@ -1390,6 +1421,10 @@ export const api = {
       const subject = fac.subjects.find((s) => s.code.trim().toLowerCase() === subjectCode.trim().toLowerCase())
       if (!subject) throw new FriendlyError(`Subject ${subjectCode} not found for this instructor.`)
       delete subject.syllabusFile
+      subject.syllabusAvailable = false
+      delete subject.syllabusUrl
+      delete subject.syllabusDownloadUrl
+      delete subject.syllabusPreviewUrl
 
       if (d.syllabi) {
         d.syllabi = d.syllabi.filter(

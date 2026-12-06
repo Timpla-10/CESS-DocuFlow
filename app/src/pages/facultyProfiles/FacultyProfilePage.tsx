@@ -15,7 +15,7 @@ import {
 } from '../../data/facultyProfiles'
 import { api } from '../../data/store'
 import type { User } from '../../data/types'
-import { uploadSyllabusFile } from '../../lib/storedFiles'
+import { uploadDirectorySyllabus } from '../../lib/storedFiles'
 import { CredentialPreview } from './CredentialPreview'
 import { FacultyDirectory } from '../info/FacultyDirectoryPage'
 
@@ -358,7 +358,12 @@ function SubjectsHandledEditor({
                             e.target.value = ''
                             if (!file) return
                             try {
-                              const uploaded = await uploadSyllabusFile(file)
+                              const uploaded = await uploadDirectorySyllabus(file, {
+                                subjectCode: subj.code,
+                                subjectName: subj.title,
+                                academicYear: subj.academicYear,
+                                semester: subj.semester,
+                              })
                               updateSubject(subj.id, { syllabusFile: uploaded.fileName, syllabusUrl: uploaded.fileUrl })
                             } catch (error) {
                               toast.error('Syllabus Upload Failed', error instanceof Error ? error.message : 'Could not upload the syllabus.')

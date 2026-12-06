@@ -300,11 +300,17 @@ export interface Subject {
   semester?: string
   academicYear?: string
   syllabusFile?: string
+  syllabusAvailable?: boolean
+  syllabusUrl?: string
+  syllabusDownloadUrl?: string
+  syllabusPreviewUrl?: string
 }
 
 export interface SyllabusTemplate {
   fileName: string
   fileUrl?: string
+  downloadUrl?: string
+  previewUrl?: string
   updatedAt: string
   uploadedBy: string
   fileSize?: string

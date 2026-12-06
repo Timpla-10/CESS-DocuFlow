@@ -51,16 +51,39 @@ export async function uploadDocumentTypeFile(
   return { fileName: file.name, fileUrl: localUrl }
 }
 
-/** Uploads a syllabus to shared backend storage so all authorized accounts can preview and download it. */
-export async function uploadSyllabusFile(file: File): Promise<{ fileName: string; fileUrl: string }> {
-  const contentBase64 = await fileToBase64(file)
-  const uploaded = await postJson<{ fileName: string; fileUrl: string }>('/api/syllabi/files', {
-    fileName: file.name,
-    mimeType: file.type,
-    contentBase64,
-  })
-  if (!uploaded?.fileUrl) throw new FriendlyError('The syllabus file could not be saved to shared storage.')
-  return { fileName: uploaded.fileName || file.name, fileUrl: uploaded.fileUrl }
+export async function uploadDirectorySyllabus(
+  file: File,
+  details: {
+    subjectCode: string
+    subjectName?: string
+    facultyId?: string
+    academicYear?: string
+    semester?: string
+    description?: string
+  },
+): Promise<{ id: string; fileName: string; fileUrl: string; downloadUrl?: string; previewUrl?: string }> {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('subjectCode', details.subjectCode)
+  if (details.subjectName) form.append('subjectName', details.subjectName)
+  if (details.facultyId) form.append('facultyId', details.facultyId)
+  if (details.academicYear) form.append('academicYear', details.academicYear)
+  if (details.semester) form.append('semester', details.semester)
+  if (details.description) form.append('description', details.description)
+
+  let response: Response
+  try {
+    response = await apiFetch('/api/directory/syllabi', { method: 'POST', body: form })
+  } catch {
+    throw new FriendlyError('DocuFlow could not reach the server. Try again later.')
+  }
+  const payload = await response.json().catch(() => null)
+  if (!response.ok || !payload?.syllabus) {
+    throw new FriendlyError(typeof payload?.error === 'string'
+      ? payload.error
+      : 'DocuFlow could not save the syllabus. Check that the API server is up to date.')
+  }
+  return payload.syllabus as { id: string; fileName: string; fileUrl: string; downloadUrl?: string; previewUrl?: string }
 }
 
 function isProtectedApiPath(source: string): string | null {
