@@ -465,6 +465,12 @@
     letter-spacing: -0.015em;
   }
 
+  /* Hide browser-native password reveal/clear icons so custom eye toggles do not duplicate */
+  input[type="password"]::-ms-reveal,
+  input[type="password"]::-ms-clear {
+    display: none !important;
+  }
+
   /* Universal sleek modern scrollbars: remove clunky Windows arrows & style thumbs */
   ::-webkit-scrollbar {
     width: 6px;
