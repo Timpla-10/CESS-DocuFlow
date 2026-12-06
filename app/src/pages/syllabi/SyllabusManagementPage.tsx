@@ -67,7 +67,8 @@ export function SyllabusManagementPage() {
   // Synchronize with Supabase PostgreSQL if live connected
   useEffect(() => {
     fetchSupabaseSyllabi(user).catch(() => null)
-  }, [user])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by user.id/role so unrelated store updates never re-fetch
+  }, [user.id, user.role])
 
   const [activeTab, setActiveTab] = useState<'all' | 'myCourses' | 'template'>(
     isFacultyUser ? 'myCourses' : 'all',
@@ -318,6 +319,7 @@ export function SyllabusManagementPage() {
         semester: uploadSem,
         description: uploadDescription,
       })
+      api.invalidateFacultySyllabusCaches()
       await api.uploadSyllabusRecord(user, {
         subjectCode: uploadSubjectCode,
         subjectTitle: uploadSubjectTitle,

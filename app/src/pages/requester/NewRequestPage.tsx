@@ -50,6 +50,18 @@ interface NewRequestLocationState {
   fromLabel?: string
 }
 
+/** Isolated clock so the timestamp preview updates without re-rendering the entire request form every second. */
+function LiveTimestampPreview() {
+  const [nowIso, setNowIso] = useState<string>(() => new Date().toISOString())
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNowIso(new Date().toISOString())
+    }, 15_000)
+    return () => clearInterval(timer)
+  }, [])
+  return <span className="font-semibold text-brand-800">{formatDateTime(nowIso)}</span>
+}
+
 export function NewRequestPage() {
   const [searchParams] = useSearchParams()
   const initialType = searchParams.get('type')
@@ -79,16 +91,6 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
 
   useEffect(() => {
     void api.refreshDocumentCatalog()
-  }, [])
-
-  // Automatic timestamp preview per acceptance criteria
-  const [submissionTimePreview, setSubmissionTimePreview] = useState<string>(() => new Date().toISOString())
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setSubmissionTimePreview(new Date().toISOString())
-    }, 1000)
-    return () => clearInterval(timer)
   }, [])
 
   const [chosenTypeId, setChosenTypeId] = useState<string | null>(null)
@@ -618,7 +620,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
                 </div>
                 <div className="flex items-center gap-1.5">
                   <span className="font-bold text-ink-900">Automatic Timestamp:</span>
-                  <span className="font-semibold text-brand-800">{formatDateTime(submissionTimePreview)}</span>
+                  <LiveTimestampPreview />
                   <InfoTooltip content="System records and seals this timestamp automatically upon submission." />
                 </div>
               </div>

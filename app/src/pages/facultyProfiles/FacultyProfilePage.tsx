@@ -364,6 +364,7 @@ function SubjectsHandledEditor({
                                 academicYear: subj.academicYear,
                                 semester: subj.semester,
                               })
+                              api.invalidateFacultySyllabusCaches()
                               updateSubject(subj.id, { syllabusFile: uploaded.fileName, syllabusUrl: uploaded.fileUrl })
                             } catch (error) {
                               toast.error('Syllabus Upload Failed', error instanceof Error ? error.message : 'Could not upload the syllabus.')

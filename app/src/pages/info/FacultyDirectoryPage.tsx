@@ -70,7 +70,8 @@ export function FacultyDirectory({ profiles }: {
     return () => {
       mounted = false
     }
-  }, [user, profiles])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by user.id so unrelated store updates never re-trigger fetches
+  }, [user.id, profiles])
 
   // Determine scoped faculty list by role using merged directory entries (users + subjects + syllabi)
   const allDirectoryFaculty = facultyDirectoryEntries(db)
@@ -162,8 +163,9 @@ export function FacultyDirectory({ profiles }: {
         semester: subject?.semester,
       })
       // POST /api/directory/syllabi already persists the file and syllabus record.
-      // Refresh the server-backed directory instead of applying a second local-only write.
-      await api.refreshFacultyDirectory()
+      // Invalidate faculty directory and syllabus caches, then force-refresh from server.
+      api.invalidateFacultySyllabusCaches()
+      await api.refreshFacultyDirectory(true)
       toast.success(
         'Syllabus Uploaded',
         `Uploaded ${file.name} for ${subjectCode}. `,

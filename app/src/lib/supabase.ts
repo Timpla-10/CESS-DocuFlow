@@ -1,4 +1,4 @@
-import { apiFetch } from './authApi'
+import { apiFetch, getAuthToken } from './authApi'
 /**
  * Supabase PostgreSQL client and Document_Request repository (PB-08 / SRS 3.7 / REQ-MON-1..4).
  *
@@ -211,6 +211,42 @@ export function mapSupabaseToDocRecord(
  * Fetches all documents owned by the specified requester from Supabase PostgreSQL `Document_Request`.
  * Strictly enforces that requesters can ONLY view their own records (REQ-AUTH-4 / SRS 3.7 / PB-08).
  */
+const QUERY_CACHE_TTL_MS = 15_000
+const requesterDocsCache = new Map<string, { fetchedAt: number; data: DocRecord[] }>()
+const requesterDocsInflight = new Map<string, Promise<DocRecord[]>>()
+const syllabiCache = new Map<string, { fetchedAt: number; data: SyllabusRecord[] }>()
+const syllabiInflight = new Map<string, Promise<SyllabusRecord[]>>()
+let lastQueryCacheToken: string | null = null
+let docsCacheEpoch = 0
+let syllabiCacheEpoch = 0
+
+export function invalidateSupabaseDocumentsCache() {
+  docsCacheEpoch += 1
+  requesterDocsCache.clear()
+  requesterDocsInflight.clear()
+}
+
+export function invalidateSupabaseSyllabiCache() {
+  syllabiCacheEpoch += 1
+  syllabiCache.clear()
+  syllabiInflight.clear()
+}
+
+export function clearSupabaseQueryCache() {
+  invalidateSupabaseDocumentsCache()
+  invalidateSupabaseSyllabiCache()
+  lastQueryCacheToken = getAuthToken()
+}
+
+function ensureQueryCacheTokenSync() {
+  const token = getAuthToken()
+  if (token !== lastQueryCacheToken) {
+    invalidateSupabaseDocumentsCache()
+    invalidateSupabaseSyllabiCache()
+    lastQueryCacheToken = token
+  }
+}
+
 export async function fetchRequesterDocumentRequests(
   user: User,
   filters?: {
@@ -226,73 +262,97 @@ export async function fetchRequesterDocumentRequests(
     throw new FriendlyError('Authentication required to access document requests.')
   }
 
+  ensureQueryCacheTokenSync()
   const isRequesterUser = user.role === 'student' || user.role === 'faculty'
+  const cacheKey = `${user.id}:${user.role}:${JSON.stringify(filters ?? {})}`
+  const cached = requesterDocsCache.get(cacheKey)
+  if (cached && Date.now() - cached.fetchedAt < QUERY_CACHE_TTL_MS) {
+    return cached.data
+  }
+  const inflight = requesterDocsInflight.get(cacheKey)
+  if (inflight) return inflight
 
-  // Attempt live API query if backend or Supabase is connected
-  try {
-    const params = new URLSearchParams()
-    if (filters?.status) params.set('status', filters.status)
-    if (filters?.typeId) params.set('type', filters.typeId)
-    if (filters?.q) params.set('q', filters.q)
-    if (filters?.dateFrom) params.set('dateFrom', filters.dateFrom)
-    if (filters?.dateTo) params.set('dateTo', filters.dateTo)
+  const epoch = docsCacheEpoch
+  let task: Promise<DocRecord[]> | undefined
+  task = (async (): Promise<DocRecord[]> => {
+    // Attempt live API query if backend or Supabase is connected
+    try {
+      const params = new URLSearchParams()
+      if (filters?.status) params.set('status', filters.status)
+      if (filters?.typeId) params.set('type', filters.typeId)
+      if (filters?.q) params.set('q', filters.q)
+      if (filters?.dateFrom) params.set('dateFrom', filters.dateFrom)
+      if (filters?.dateTo) params.set('dateTo', filters.dateTo)
 
-    const res = await apiFetch(`/api/documents?${params.toString()}`)
+      const qs = params.toString()
+      const res = await apiFetch(qs ? `/api/documents?${qs}` : '/api/documents')
 
-    if (res.ok) {
-      const json = await res.json()
-      if (Array.isArray(json?.documents)) {
-        // Enforce requester isolation: filter strictly by requester ID
-        const rawDocs = isRequesterUser
-          ? json.documents.filter((d: any) => (d.requester_id || d.requesterId) === user.id)
-          : json.documents
+      if (res.ok) {
+        const json = await res.json()
+        if (Array.isArray(json?.documents)) {
+          // Enforce requester isolation: filter strictly by requester ID
+          const rawDocs = isRequesterUser
+            ? json.documents.filter((d: any) => (d.requester_id || d.requesterId) === user.id)
+            : json.documents
 
-        return rawDocs.map((d: any) =>
-          d.control_number ? mapSupabaseToDocRecord(d) : d,
-        )
+          const mapped = rawDocs.map((d: any) =>
+            d.control_number ? mapSupabaseToDocRecord(d) : d,
+          )
+          if (epoch === docsCacheEpoch && getAuthToken() === lastQueryCacheToken) {
+            requesterDocsCache.set(cacheKey, { fetchedAt: Date.now(), data: mapped })
+          }
+          return mapped
+        }
       }
+    } catch {
+      // Graceful fallback to client state store
     }
-  } catch {
-    // Graceful fallback to client state store
-  }
 
-  // Local state store (mirrors PostgreSQL Supabase Document_Request records)
-  const db = getDb()
-  let docs = db.documents.filter((d) => !d.archived)
+    // Local state store (mirrors PostgreSQL Supabase Document_Request records)
+    const db = getDb()
+    let docs = db.documents.filter((d) => !d.archived)
 
-  // Enforce access control: student and faculty requesters ONLY see their own requests
-  if (isRequesterUser) {
-    docs = docs.filter((d) => d.requesterId === user.id)
-  }
+    // Enforce access control: student and faculty requesters ONLY see their own requests
+    if (isRequesterUser) {
+      docs = docs.filter((d) => d.requesterId === user.id)
+    }
 
-  // Apply filters
-  if (filters?.status) {
-    docs = docs.filter((d) => d.status === filters.status)
-  }
-  if (filters?.typeId) {
-    docs = docs.filter((d) => d.typeId === filters.typeId)
-  }
-  if (filters?.dateFrom) {
-    const fromMs = new Date(`${filters.dateFrom}T00:00:00`).getTime()
-    docs = docs.filter((d) => new Date(d.submittedAt).getTime() >= fromMs)
-  }
-  if (filters?.dateTo) {
-    const toMs = new Date(`${filters.dateTo}T23:59:59.999`).getTime()
-    docs = docs.filter((d) => new Date(d.submittedAt).getTime() <= toMs)
-  }
-  if (filters?.q) {
-    const q = filters.q.trim().toLowerCase()
-    docs = docs.filter((d) => {
-      const ctrl = getControlNumber(d).toLowerCase()
-      const title = d.title.toLowerCase()
-      const desc = d.description.toLowerCase()
-      const type = db.documentTypes.find((t) => t.id === d.typeId)
-      const typeName = (type?.name ?? '').toLowerCase()
-      return ctrl.includes(q) || title.includes(q) || desc.includes(q) || typeName.includes(q)
-    })
-  }
+    // Apply filters
+    if (filters?.status) {
+      docs = docs.filter((d) => d.status === filters.status)
+    }
+    if (filters?.typeId) {
+      docs = docs.filter((d) => d.typeId === filters.typeId)
+    }
+    if (filters?.dateFrom) {
+      const fromMs = new Date(`${filters.dateFrom}T00:00:00`).getTime()
+      docs = docs.filter((d) => new Date(d.submittedAt).getTime() >= fromMs)
+    }
+    if (filters?.dateTo) {
+      const toMs = new Date(`${filters.dateTo}T23:59:59.999`).getTime()
+      docs = docs.filter((d) => new Date(d.submittedAt).getTime() <= toMs)
+    }
+    if (filters?.q) {
+      const q = filters.q.trim().toLowerCase()
+      docs = docs.filter((d) => {
+        const ctrl = getControlNumber(d).toLowerCase()
+        const title = d.title.toLowerCase()
+        const desc = d.description.toLowerCase()
+        const type = db.documentTypes.find((t) => t.id === d.typeId)
+        const typeName = (type?.name ?? '').toLowerCase()
+        return ctrl.includes(q) || title.includes(q) || desc.includes(q) || typeName.includes(q)
+      })
+    }
 
-  return docs
+    return docs
+  })().finally(() => {
+    if (requesterDocsInflight.get(cacheKey) === task) {
+      requesterDocsInflight.delete(cacheKey)
+    }
+  })
+
+  requesterDocsInflight.set(cacheKey, task)
+  return task
 }
 
 /**
@@ -347,63 +407,88 @@ export async function fetchSupabaseSyllabi(
   if (!user || user.role === 'student') {
     return []
   }
-  // Attempt live API query to /api/syllabi
-  try {
-    const params = new URLSearchParams()
-    if (filters?.academicYear) params.set('academicYear', filters.academicYear)
-    if (filters?.semester) params.set('semester', filters.semester)
-    if (filters?.department) params.set('department', filters.department)
-    if (filters?.subjectCode) params.set('subjectCode', filters.subjectCode)
-    if (filters?.facultyId) params.set('facultyId', filters.facultyId)
-    if (filters?.q) params.set('q', filters.q)
 
-    const res = await apiFetch(`/api/syllabi?${params.toString()}`)
+  ensureQueryCacheTokenSync()
+  const cacheKey = `${user.id}:${user.role}:${JSON.stringify(filters ?? {})}`
+  const cached = syllabiCache.get(cacheKey)
+  if (cached && Date.now() - cached.fetchedAt < QUERY_CACHE_TTL_MS) {
+    return cached.data
+  }
+  const inflight = syllabiInflight.get(cacheKey)
+  if (inflight) return inflight
 
-    if (res.ok) {
-      const json = await res.json()
-      if (Array.isArray(json?.syllabi)) {
-        return json.syllabi
+  const epoch = syllabiCacheEpoch
+  let task: Promise<SyllabusRecord[]> | undefined
+  task = (async (): Promise<SyllabusRecord[]> => {
+    // Attempt live API query to /api/syllabi
+    try {
+      const params = new URLSearchParams()
+      if (filters?.academicYear) params.set('academicYear', filters.academicYear)
+      if (filters?.semester) params.set('semester', filters.semester)
+      if (filters?.department) params.set('department', filters.department)
+      if (filters?.subjectCode) params.set('subjectCode', filters.subjectCode)
+      if (filters?.facultyId) params.set('facultyId', filters.facultyId)
+      if (filters?.q) params.set('q', filters.q)
+
+      const qs = params.toString()
+      const res = await apiFetch(qs ? `/api/syllabi?${qs}` : '/api/syllabi')
+
+      if (res.ok) {
+        const json = await res.json()
+        if (Array.isArray(json?.syllabi)) {
+          if (epoch === syllabiCacheEpoch && getAuthToken() === lastQueryCacheToken) {
+            syllabiCache.set(cacheKey, { fetchedAt: Date.now(), data: json.syllabi })
+          }
+          return json.syllabi
+        }
       }
+    } catch {
+      // Graceful fallback to client state store
     }
-  } catch {
-    // Graceful fallback to client state store
-  }
 
-  // Local state fallback
-  const db = getDb()
-  let syllabi = db.syllabi ? [...db.syllabi] : []
+    // Local state fallback
+    const db = getDb()
+    let syllabi = db.syllabi ? [...db.syllabi] : []
 
-  // Filter by academic year
-  if (filters?.academicYear) {
-    syllabi = syllabi.filter((s) => s.academicYear === filters.academicYear)
-  }
-  // Filter by semester
-  if (filters?.semester) {
-    syllabi = syllabi.filter((s) => s.semester === filters.semester)
-  }
-  // Filter by department
-  if (filters?.department && filters.department !== 'all') {
-    syllabi = syllabi.filter((s) => s.department === filters.department)
-  }
-  // Filter by faculty
-  if (filters?.facultyId) {
-    syllabi = syllabi.filter(
-      (s) => s.facultyId === filters.facultyId || s.facultyUserId === filters.facultyId,
-    )
-  }
-  // Filter by search query
-  if (filters?.q) {
-    const q = filters.q.trim().toLowerCase()
-    syllabi = syllabi.filter((s) => {
-      const code = s.subjectCode.toLowerCase()
-      const title = s.subjectTitle.toLowerCase()
-      const fac = s.facultyName.toLowerCase()
-      const dept = s.department.toLowerCase()
-      return code.includes(q) || title.includes(q) || fac.includes(q) || dept.includes(q)
-    })
-  }
+    // Filter by academic year
+    if (filters?.academicYear) {
+      syllabi = syllabi.filter((s) => s.academicYear === filters.academicYear)
+    }
+    // Filter by semester
+    if (filters?.semester) {
+      syllabi = syllabi.filter((s) => s.semester === filters.semester)
+    }
+    // Filter by department
+    if (filters?.department && filters.department !== 'all') {
+      syllabi = syllabi.filter((s) => s.department === filters.department)
+    }
+    // Filter by faculty
+    if (filters?.facultyId) {
+      syllabi = syllabi.filter(
+        (s) => s.facultyId === filters.facultyId || s.facultyUserId === filters.facultyId,
+      )
+    }
+    // Filter by search query
+    if (filters?.q) {
+      const q = filters.q.trim().toLowerCase()
+      syllabi = syllabi.filter((s) => {
+        const code = s.subjectCode.toLowerCase()
+        const title = s.subjectTitle.toLowerCase()
+        const fac = s.facultyName.toLowerCase()
+        const dept = s.department.toLowerCase()
+        return code.includes(q) || title.includes(q) || fac.includes(q) || dept.includes(q)
+      })
+    }
 
-  return syllabi
+    return syllabi
+  })().finally(() => {
+    if (syllabiInflight.get(cacheKey) === task) {
+      syllabiInflight.delete(cacheKey)
+    }
+  })
+
+  syllabiInflight.set(cacheKey, task)
+  return task
 }
 
 /**

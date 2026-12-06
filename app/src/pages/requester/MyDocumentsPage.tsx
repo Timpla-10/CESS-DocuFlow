@@ -112,7 +112,8 @@ function StaffDocumentsPage() {
     return () => {
       mounted = false
     }
-  }, [user])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by user.id/role so unrelated store updates never re-fetch
+  }, [user.id, user.role])
 
   const userAudience = user.role === 'student' ? 'student' : 'faculty'
   const allowedTypes = useMemo(() => {
