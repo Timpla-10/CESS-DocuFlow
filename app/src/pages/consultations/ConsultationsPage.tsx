@@ -44,6 +44,7 @@ export function ConsultationsPage() {
   const [filter, setFilter] = useState<ConsultationStatus | 'all'>('all')
   const pageTitle = useRef<HTMLHeadingElement>(null)
   const isStudent = user.role === 'student'
+  const isSecretary = user.role === 'secretary'
   const isNew = requestId === 'new' && isStudent && user.active
   const requests = visibleConsultations(db, user).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   const selected = requests.find((request) => request.id === requestId)
@@ -57,6 +58,7 @@ export function ConsultationsPage() {
   const counterpart = (request: Consultation) => db.users.find((person) =>
     person.id === (isStudent ? request.assigneeId : request.studentId),
   )
+  const assigneeOf = (request: Consultation) => db.users.find((person) => person.id === request.assigneeId)
 
   return (
     <div className="space-y-5 sm:space-y-6">
@@ -68,7 +70,11 @@ export function ConsultationsPage() {
           <div className="min-w-0">
             <h1 ref={requestId ? undefined : pageTitle} tabIndex={requestId ? undefined : -1} className="scroll-mt-20 text-xl font-extrabold text-brand-900 sm:text-2xl">Consultations</h1>
             <p className="mt-1 text-sm text-ink-600">
-              {isStudent ? 'Request a consultation and follow replies from faculty or college personnel.' : 'Review student requests assigned to you and send updates.'}
+              {isStudent
+                ? 'Request a consultation and follow replies from faculty or college personnel.'
+                : isSecretary
+                  ? 'Review student consultation requests across the college and send updates.'
+                  : 'Review student requests assigned to you and send updates.'}
             </p>
           </div>
         </div>
@@ -93,7 +99,9 @@ export function ConsultationsPage() {
         <Card className={cn('min-w-0', !!requestId && 'hidden lg:block')}>
           <section aria-labelledby="consultation-list-title">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink-100 px-4 py-4 sm:px-5">
-              <h2 id="consultation-list-title" className="text-base font-bold">{isStudent ? 'My requests' : 'Assigned requests'}</h2>
+              <h2 id="consultation-list-title" className="text-base font-bold">
+                {isStudent ? 'My requests' : isSecretary ? 'Consultation requests' : 'Assigned requests'}
+              </h2>
               {requests.length > 0 && (
                 <Select aria-label="Filter by consultation status" className="w-auto max-w-full" value={filter} onChange={(event) => setFilter(event.target.value as typeof filter)}>
                   <option value="all">All statuses</option>
@@ -118,6 +126,9 @@ export function ConsultationsPage() {
                         <p className="line-clamp-2 wrap-anywhere text-sm font-semibold text-ink-950">{request.purpose}</p>
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-600">
                           <span className="wrap-anywhere">{counterpart(request)?.name ?? 'Unavailable account'}</span>
+                          {isSecretary && request.assigneeId !== user.id && (
+                            <span className="wrap-anywhere text-ink-500">· To: {assigneeOf(request)?.name ?? 'Unavailable account'}</span>
+                          )}
                           <time dateTime={request.updatedAt}>{formatDate(request.updatedAt)}</time>
                         </div>
                         <ConsultationBadge status={request.status} />
@@ -144,7 +155,7 @@ export function ConsultationsPage() {
                 {selected && <ConsultationBadge status={selected.status} />}
               </div>
               {isNew ? <NewConsultationForm user={user} recipients={recipients} /> : selected ? (
-                <ConsultationDetails key={selected.id} user={user} request={selected} counterpart={counterpart(selected)} />
+                <ConsultationDetails key={selected.id} user={user} request={selected} counterpart={counterpart(selected)} assignee={assigneeOf(selected)} />
               ) : <p className="mt-2 text-sm text-ink-600">This request could not be found for your account.</p>}
             </Card>
           </section>
@@ -215,15 +226,22 @@ function NewConsultationForm({ user, recipients }: { user: User; recipients: Use
   )
 }
 
-function ConsultationDetails({ user, request, counterpart }: { user: User; request: Consultation; counterpart?: User }) {
+function ConsultationDetails({ user, request, counterpart, assignee }: { user: User; request: Consultation; counterpart?: User; assignee?: User }) {
   const isStudent = user.role === 'student'
+  const isSecretary = user.role === 'secretary'
   return (
     <div className="mt-4 space-y-6">
-      <dl className="grid gap-3 rounded-xl bg-ink-50 px-4 py-3 text-sm sm:grid-cols-2">
+      <dl className={cn('grid gap-3 rounded-xl bg-ink-50 px-4 py-3 text-sm', isSecretary ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}>
         <div className="min-w-0">
           <dt className="text-xs text-ink-600">{isStudent ? 'Assigned to' : 'Requested by'}</dt>
           <dd className="mt-1 wrap-anywhere font-semibold text-ink-900">{counterpart?.name ?? 'Unavailable account'}</dd>
         </div>
+        {isSecretary && (
+          <div className="min-w-0">
+            <dt className="text-xs text-ink-600">Assigned to</dt>
+            <dd className="mt-1 wrap-anywhere font-semibold text-ink-900">{assignee?.name ?? 'Unavailable account'}</dd>
+          </div>
+        )}
         <div>
           <dt className="text-xs text-ink-600">Submitted</dt>
           <dd className="mt-1 font-semibold text-ink-900"><time dateTime={request.submittedAt}>{formatDateTime(request.submittedAt)}</time></dd>

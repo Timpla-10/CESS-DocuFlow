@@ -19,6 +19,7 @@ import {
   Users,
 } from 'lucide-react'
 import type { ComponentType } from 'react'
+import { visibleConsultations } from '../data/consultations'
 import { reviewInbox, secretaryQueues, visibleDocuments } from '../data/selectors'
 import type { Database, Role, User } from '../data/types'
 
@@ -66,6 +67,11 @@ const consultations: NavItem = {
   to: '/app/consultations',
   label: 'Consultations',
   icon: MessagesSquare,
+  count: (db, u) =>
+    u.role === 'student'
+      ? visibleConsultations(db, u).filter((c) => c.status === 'responded').length
+      : visibleConsultations(db, u).filter((c) => c.status === 'pending').length,
+  countTone: 'warning',
 }
 const syllabiNav: NavItem = { to: '/app/syllabi', label: 'Course Syllabi', icon: BookOpen }
 const tosNav: NavItem = { to: '/app/tos', label: 'Table of Specifications', icon: FileSpreadsheet }
