@@ -259,7 +259,7 @@ function Sidebar({
                           <li className="relative pl-9">
                             <span
                               aria-hidden
-                              className="pointer-events-none absolute -top-1.5 bottom-1/2 left-[20px] w-3.5 rounded-bl-lg border-b-[1.5px] border-l-[1.5px] border-white/35"
+                              className="pointer-events-none absolute top-0 bottom-1/2 left-[19px] w-2.5 border-b-[1.5px] border-l-[1.5px] border-white/45"
                             />
                             <NavLink
                               to="/app/requests/new"
