@@ -7,7 +7,7 @@ import { Input } from '../../components/form'
 import { SyllabusPreviewModal } from '../../components/SyllabusPreviewModal'
 import { useToast } from '../../components/Toast'
 import { Avatar, Badge, Button, Card, EmptyState, PageHeader, Segmented } from '../../components/ui'
-import { downloadStoredFile, saveUploadedFile, uploadDocumentTypeFile } from '../../lib/storedFiles'
+import { downloadStoredFile, uploadDocumentTypeFile, uploadSyllabusFile } from '../../lib/storedFiles'
 import { api, useDb } from '../../data/store'
 import type { FacultyEntry, Subject } from '../../data/types'
 import { directorySyllabus, facultyDirectoryEntries, teachingAssignment } from '../../data/facultyDirectory'
@@ -129,7 +129,7 @@ export function FacultyDirectory({ profiles }: {
     if (!file) return
     setIsUploadingTemplate(true)
     try {
-      const uploaded = await uploadDocumentTypeFile(file, 'template')
+      const uploaded = await uploadSyllabusFile(file)
       await api.updateSyllabusTemplate(user, {
         fileName: uploaded.fileName,
         fileUrl: uploaded.fileUrl,
@@ -155,7 +155,8 @@ export function FacultyDirectory({ profiles }: {
     const file = e.target.files?.[0]
     if (!file) return
     try {
-      await api.uploadFacultySyllabus(user, facultyId, subjectCode, file.name, await saveUploadedFile(file), Math.round(file.size / 1024))
+      const uploaded = await uploadSyllabusFile(file)
+      await api.uploadFacultySyllabus(user, facultyId, subjectCode, uploaded.fileName, uploaded.fileUrl, Math.round(file.size / 1024))
       toast.success(
         'Syllabus Uploaded',
         `Uploaded ${file.name} for ${subjectCode}. `,

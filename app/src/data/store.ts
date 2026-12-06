@@ -1173,40 +1173,41 @@ export const api = {
       uploadedBy: template.uploadedBy || actor.name,
       fileSize: template.fileSize,
     }
-    mutate((d) => {
-      d.syllabusTemplate = nextTemplate
-    }, true)
-    try {
-      await apiFetch('/api/directory/template', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fileName: nextTemplate.fileName,
-          fileUrl: nextTemplate.fileUrl,
-          fileSize: nextTemplate.fileSize,
-        }),
-      })
-    } catch {
-      // Offline/local fallback: keep local template
+    const response = await apiFetch('/api/directory/template', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fileName: nextTemplate.fileName,
+        fileUrl: nextTemplate.fileUrl,
+        fileSize: nextTemplate.fileSize,
+      }),
+    })
+    const payload = await response.json().catch(() => null)
+    if (!response.ok) {
+      throw new FriendlyError(typeof payload?.error === 'string' ? payload.error : 'Could not update the official syllabus template.')
     }
-    return nextTemplate
+    const savedTemplate = payload?.template ?? nextTemplate
+    mutate((d) => {
+      d.syllabusTemplate = savedTemplate
+    }, true)
+    return savedTemplate
   },
 
   /** Fetch the latest official syllabus template from the backend so all faculty see updates. */
   refreshSyllabusTemplate: async () => {
     try {
       const res = await requestJson<{ template?: SyllabusTemplate | null }>('/api/directory/template')
-      if (res?.template?.fileName) {
-        mutate((d) => {
-          d.syllabusTemplate = {
-            fileName: res.template!.fileName,
-            fileUrl: res.template!.fileUrl,
-            updatedAt: res.template!.updatedAt || new Date().toISOString(),
-            uploadedBy: res.template!.uploadedBy,
-            fileSize: res.template!.fileSize,
-          }
-        })
-      }
+      mutate((d) => {
+        d.syllabusTemplate = res?.template?.fileName
+          ? {
+              fileName: res.template.fileName,
+              fileUrl: res.template.fileUrl,
+              updatedAt: res.template.updatedAt || new Date().toISOString(),
+              uploadedBy: res.template.uploadedBy,
+              fileSize: res.template.fileSize,
+            }
+          : undefined
+      })
     } catch {
       // Offline/local mode
     }

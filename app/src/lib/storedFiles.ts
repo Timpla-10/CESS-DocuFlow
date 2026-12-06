@@ -51,6 +51,18 @@ export async function uploadDocumentTypeFile(
   return { fileName: file.name, fileUrl: localUrl }
 }
 
+/** Uploads a syllabus to shared backend storage so all authorized accounts can preview and download it. */
+export async function uploadSyllabusFile(file: File): Promise<{ fileName: string; fileUrl: string }> {
+  const contentBase64 = await fileToBase64(file)
+  const uploaded = await postJson<{ fileName: string; fileUrl: string }>('/api/syllabi/files', {
+    fileName: file.name,
+    mimeType: file.type,
+    contentBase64,
+  })
+  if (!uploaded?.fileUrl) throw new FriendlyError('The syllabus file could not be saved to shared storage.')
+  return { fileName: uploaded.fileName || file.name, fileUrl: uploaded.fileUrl }
+}
+
 function isProtectedApiPath(source: string): string | null {
   if (source.startsWith('/api/')) return source
   if (API_BASE_URL && source.startsWith(`${API_BASE_URL}/api/`)) {

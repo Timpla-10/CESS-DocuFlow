@@ -38,7 +38,7 @@ import {
   Tooltip,
   cn,
 } from '../../components/ui'
-import { downloadStoredFile, saveUploadedFile, uploadDocumentTypeFile } from '../../lib/storedFiles'
+import { downloadStoredFile, uploadSyllabusFile } from '../../lib/storedFiles'
 import { api, useDb } from '../../data/store'
 import type { FacultyEntry, Subject, SyllabusVersion } from '../../data/types'
 import { fetchSupabaseSyllabi } from '../../lib/supabase'
@@ -316,7 +316,7 @@ export function SyllabusManagementPage() {
         academicYear: uploadAy,
         semester: uploadSem,
         fileName: uploadFileName,
-        fileUrl: await saveUploadedFile(uploadFile),
+        fileUrl: (await uploadSyllabusFile(uploadFile)).fileUrl,
         fileSizeKb: uploadFileSizeKb,
         description: uploadDescription,
         department: uploadDept,
@@ -382,7 +382,7 @@ export function SyllabusManagementPage() {
     if (!newTemplateFile) return
     setTemplateBusy(true)
     try {
-      const uploaded = await uploadDocumentTypeFile(newTemplateFile, 'template')
+      const uploaded = await uploadSyllabusFile(newTemplateFile)
       await api.updateSyllabusTemplate(user, {
         fileName: uploaded.fileName,
         fileUrl: uploaded.fileUrl,

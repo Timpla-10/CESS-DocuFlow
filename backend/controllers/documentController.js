@@ -1,7 +1,7 @@
 const AccessControlService = require('../services/accessControlService');
 const DocumentTypeModel = require('../models/documentTypeModel');
 const DocumentModel = require('../models/documentModel');
-const { saveFolderFile, getFolderFile } = require('../services/folderFileService');
+const { saveFolderFile, getFolderFile, getSyllabusTemplate, saveSyllabusTemplate } = require('../services/folderFileService');
 const { ROLES } = require('../utils/roles');
 
 const DocumentController = {
@@ -94,6 +94,56 @@ const DocumentController = {
         uploadedBy: req.user?.id || null,
       });
       res.status(201).json(saved);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /** POST /api/syllabi/files — store a shared course syllabus file. */
+  async uploadSyllabusFile(req, res, next) {
+    try {
+      const { fileName, contentBase64 } = req.body || {};
+      const saved = saveFolderFile({
+        fileName,
+        contentBase64,
+        kind: 'syllabus',
+        uploadedBy: req.user?.id || null,
+      });
+      res.status(201).json(saved);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /** GET /api/directory/template — return the current shared syllabus template. */
+  async getSyllabusTemplate(req, res, next) {
+    try {
+      res.json({ template: getSyllabusTemplate() });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /** PUT /api/directory/template — replace the shared syllabus template metadata. */
+  async updateSyllabusTemplate(req, res, next) {
+    try {
+      if (req.user.role !== ROLES.SECRETARY) {
+        return res.status(403).json({ error: 'Only the College Secretary can update the official syllabus template.' });
+      }
+      const { fileName, fileUrl, fileSize } = req.body || {};
+      const match = typeof fileUrl === 'string' && fileUrl.match(/^\/api\/document-types\/files\/([a-f0-9-]{36})\/download$/i);
+      const file = match ? getFolderFile(match[1]) : null;
+      if (!String(fileName || '').trim() || !file || file.meta.kind !== 'syllabus' || file.meta.uploadedBy !== req.user.id) {
+        return res.status(400).json({ error: 'Upload a valid syllabus template file before saving it.' });
+      }
+      const template = saveSyllabusTemplate({
+        fileName: String(fileName).trim(),
+        fileUrl,
+        fileSize: typeof fileSize === 'string' ? fileSize : undefined,
+        updatedAt: new Date().toISOString(),
+        uploadedBy: req.user.name,
+      });
+      res.json({ template });
     } catch (err) {
       next(err);
     }
