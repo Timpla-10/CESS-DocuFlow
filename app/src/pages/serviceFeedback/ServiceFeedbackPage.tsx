@@ -2,7 +2,7 @@ import { CheckCircle2, ClipboardCheck, MessageSquare, Send } from 'lucide-react'
 import { useId, useRef, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useUser } from '../../app/session'
-import { Field, Select, Textarea } from '../../components/form'
+import { Field, Input, Select, Textarea } from '../../components/form'
 import { Button, ButtonLink, Card, EmptyState, cn } from '../../components/ui'
 import { controlNumber } from '../../content/language'
 import {
@@ -75,11 +75,38 @@ function FeedbackForm({ documentId }: { documentId?: string }) {
         <Card className="p-4 sm:p-6">
           <form ref={form} onSubmit={submit} noValidate className="space-y-5">
             {doc ? <div className="rounded-lg bg-ink-50 p-3 text-sm"><p className="font-bold">Document requests</p><p className="mt-1 wrap-anywhere text-ink-700">{doc.title} · {controlNumber(doc)}</p></div> : (
-              <Field label="Service used" required error={errors.service}>
-                <Select required value={input.service} disabled={saving} onChange={(e) => setInput({ ...input, service: e.target.value as FeedbackService | '' })}>
-                  <option value="">Choose a service</option>{FEEDBACK_SERVICES.map((service) => <option key={service}>{service}</option>)}
-                </Select>
-              </Field>
+              <>
+                <Field label="Service used" required error={errors.service}>
+                  <Select
+                    required
+                    value={input.service}
+                    disabled={saving}
+                    onChange={(e) => {
+                      const nextService = e.target.value as FeedbackService | ''
+                      setInput({
+                        ...input,
+                        service: nextService,
+                        otherService: nextService === 'Other college services' ? input.otherService : '',
+                      })
+                    }}
+                  >
+                    <option value="">Choose a service</option>{FEEDBACK_SERVICES.map((service) => <option key={service}>{service}</option>)}
+                  </Select>
+                </Field>
+                {input.service === 'Other college services' && (
+                  <Field label="Please specify" required error={errors.otherService}>
+                    <Input
+                      type="text"
+                      required
+                      maxLength={150}
+                      value={input.otherService ?? ''}
+                      disabled={saving}
+                      onChange={(e) => setInput({ ...input, otherService: e.target.value })}
+                      placeholder="Specify the college service you used…"
+                    />
+                  </Field>
+                )}
+              </>
             )}
             <fieldset disabled={saving} className="min-w-0 space-y-2" aria-describedby={errors.rating ? ratingErrorId : undefined}>
               <legend className="mb-2 w-full text-sm font-semibold text-ink-800"><span>Overall satisfaction</span><span className="float-right text-xs text-brand-700">Required</span></legend>

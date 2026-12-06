@@ -16,6 +16,7 @@ export const FEEDBACK_RATING_LABELS: Record<FeedbackRating, string> = {
 
 export interface FeedbackInput {
   service: FeedbackService | ''
+  otherService?: string
   rating: FeedbackRating | null
   comments: string
   documentId?: string
@@ -27,14 +28,20 @@ export interface ServiceFeedback {
   documentId?: string
   origin: Origin
   service: FeedbackService
+  otherService?: string
   rating: FeedbackRating
   comments: string
   submittedAt: string
 }
 
-export function feedbackErrors(input: FeedbackInput): Partial<Record<'service' | 'rating' | 'comments', string>> {
-  const errors: Partial<Record<'service' | 'rating' | 'comments', string>> = {}
+export function feedbackErrors(input: FeedbackInput): Partial<Record<'service' | 'otherService' | 'rating' | 'comments', string>> {
+  const errors: Partial<Record<'service' | 'otherService' | 'rating' | 'comments', string>> = {}
   if (!input.service || !FEEDBACK_SERVICES.includes(input.service)) errors.service = 'Choose the service you used.'
+  if (input.service === 'Other college services' && !input.otherService?.trim()) {
+    errors.otherService = 'Please specify the college service you used.'
+  } else if (input.otherService && input.otherService.trim().length > 150) {
+    errors.otherService = 'Use up to 150 characters.'
+  }
   if (input.rating === null || !FEEDBACK_RATINGS.includes(input.rating)) errors.rating = 'Select a satisfaction rating.'
   if (input.comments.trim().length > FEEDBACK_COMMENT_LIMIT) errors.comments = `Use up to ${FEEDBACK_COMMENT_LIMIT.toLocaleString('en-PH')} characters.`
   return errors
@@ -58,7 +65,9 @@ export function submitServiceFeedback(db: Database, user: User, input: FeedbackI
 
   const record: ServiceFeedback = {
     id: nextId(db, 'feedback-'), requesterId: actor.id, documentId: doc?.id, origin: doc?.origin ?? accountOrigin(actor),
-    service: input.service, rating: input.rating, comments: input.comments.trim(), submittedAt: at,
+    service: input.service,
+    otherService: input.service === 'Other college services' ? input.otherService?.trim() : undefined,
+    rating: input.rating, comments: input.comments.trim(), submittedAt: at,
   }
   const entries = (db.serviceFeedback ??= [])
   entries.push(record)
