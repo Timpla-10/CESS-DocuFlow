@@ -47,6 +47,7 @@ export function visibleNoticesCount(db: Database, u: User): number {
       if (pubDate > now) return false
       if (n.expiryDate && n.expiryDate < now) return false
       const aud = n.targetAudience ?? 'all'
+      if (aud === 'all' && u.role === 'student') return false
       if (aud !== 'all') {
         if (aud === 'students' && u.role !== 'student') return false
         if (aud === 'faculty' && u.role !== 'faculty') return false
