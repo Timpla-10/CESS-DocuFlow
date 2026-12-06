@@ -42,11 +42,11 @@ export function AccountPage() {
   const navigate = useNavigate()
   const toast = useToast()
 
-  const [notifPref, setNotifPref] = useState<NotificationPreference>(user.notificationPreference ?? 'both')
-
-  useEffect(() => {
-    setNotifPref(user.notificationPreference ?? 'both')
-  }, [user.notificationPreference])
+  const [draftPref, setDraftPref] = useState<{ base?: NotificationPreference; value: NotificationPreference } | null>(null)
+  const notifPref =
+    draftPref && draftPref.base === user.notificationPreference
+      ? draftPref.value
+      : (user.notificationPreference ?? 'both')
 
   useEffect(() => {
     if (location.hash === '#notification-preferences') {
@@ -123,6 +123,7 @@ export function AccountPage() {
     setNotifBusy(true)
     try {
       await api.updateNotificationPreference(user, notifPref)
+      setDraftPref(null)
       toast.success('Notification Preferences Saved', `Delivery mode updated to: ${NOTIFICATION_PREF_LABEL[notifPref]}.`)
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Unable to update preferences.'
@@ -348,7 +349,7 @@ export function AccountPage() {
                     name="notif-pref"
                     value={opt.value}
                     checked={selected}
-                    onChange={() => setNotifPref(opt.value)}
+                    onChange={() => setDraftPref({ base: user.notificationPreference, value: opt.value })}
                     className="mt-1 size-4 shrink-0 cursor-pointer accent-brand-600"
                   />
                   <div className="min-w-0">

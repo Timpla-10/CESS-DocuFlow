@@ -101,6 +101,7 @@ export function DocumentPreviewModal({
   const { user } = useSession()
   const toast = useToast()
   const [isCopiedLink, setIsCopiedLink] = useState(false)
+  const iframeRef = useRef<HTMLIFrameElement>(null)
 
   const access = user ? checkDocumentAccess(user, doc) : { permitted: false, scope: 'denied' as const, scopeLabel: 'Restricted', reason: 'You must be signed in to access this document.' }
   const activeAttachment = attachments.find((a) => a.id === activeTab)
@@ -178,8 +179,6 @@ export function DocumentPreviewModal({
       toast.error('Unable to Generate Link', err instanceof Error ? err.message : 'Permission check failed.')
     }
   }
-
-  const iframeRef = useRef<HTMLIFrameElement>(null)
 
   const handlePrint = () => {
     if (blobUrl && activeAttachment) {
