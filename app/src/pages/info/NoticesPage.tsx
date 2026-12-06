@@ -103,7 +103,7 @@ export function NoticesPage() {
   // Audience helper for recipient permissions
   const matchesAudience = (noticeAudience: NoticeAudience | undefined): boolean => {
     const aud = noticeAudience || 'all'
-    if (aud === 'all') return true
+    if (aud === 'all') return user.role !== 'student'
     if (aud === 'students' && user.role === 'student') return true
     if (aud === 'faculty' && user.role === 'faculty') return true
     if (
@@ -542,7 +542,7 @@ export function NoticesPage() {
                       className="text-2xs text-ink-400 whitespace-nowrap"
                       title={formatDateTime(n.postedAt)}
                     >
-                      {timeAgo(n.publishDate || n.postedAt)}
+                      {timeAgo(n.postedAt)}
                     </span>
 
                     {/* Publisher action controls */}
@@ -587,10 +587,11 @@ export function NoticesPage() {
                           <button
                             type="button"
                             onClick={() => handleMarkAsRead(n)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-2.5 py-1 text-xs font-semibold text-brand-800 ring-1 ring-inset ring-brand-200 hover:bg-brand-100 transition"
+                            className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2 py-1 text-2xs font-semibold text-brand-800 ring-1 ring-inset ring-brand-200 hover:bg-brand-100 transition"
+                            title="Mark this announcement as read"
                           >
                             <CheckCircle2 className="size-3.5 text-brand-600" />
-                            <span>Mark Read</span>
+                            <span>Mark as Read</span>
                           </button>
                         ) : (
                           <span className="text-2xs text-ink-400 flex items-center gap-1">
@@ -671,9 +672,8 @@ export function NoticesPage() {
                 value={targetAudience}
                 onChange={(e) => setTargetAudience(e.target.value as NoticeAudience)}
               >
-                <option value="all">All College Community (Students, Faculty, Staff)</option>
+                <option value="all">All College Community</option>
                 <option value="faculty">Faculty Members Only</option>
-                <option value="students">Students Only</option>
                 <option value="reviewers">Reviewing Offices & Evaluators</option>
                 <option value="staff">Administrative Staff</option>
               </Select>
@@ -871,9 +871,8 @@ export function NoticesPage() {
                 value={editAudience}
                 onChange={(e) => setEditAudience(e.target.value as NoticeAudience)}
               >
-                <option value="all">All College Community (Students, Faculty, Staff)</option>
+                <option value="all">All College Community</option>
                 <option value="faculty">Faculty Members Only</option>
-                <option value="students">Students Only</option>
                 <option value="reviewers">Reviewing Offices & Evaluators</option>
                 <option value="staff">Administrative Staff</option>
               </Select>

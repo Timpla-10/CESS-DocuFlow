@@ -1034,7 +1034,7 @@ export function postNotice(
     const label = input.kind === 'notice' ? 'notice' : 'minutes of meeting'
     const recipients = db.users.filter((u) => {
       if (!u.active) return false
-      if (targetAudience === 'all') return true
+      if (targetAudience === 'all') return u.role !== 'student'
       if (targetAudience === 'faculty' && u.role === 'faculty') return true
       if (targetAudience === 'students' && u.role === 'student') return true
       if (
@@ -1117,7 +1117,7 @@ export function publishDraftNotice(db: Database, actor: User, id: string, at: st
   const aud = n.targetAudience || 'all'
   const recipients = db.users.filter((u) => {
     if (!u.active) return false
-    if (aud === 'all') return true
+    if (aud === 'all') return u.role !== 'student'
     if (aud === 'faculty' && u.role === 'faculty') return true
     if (aud === 'students' && u.role === 'student') return true
     if (

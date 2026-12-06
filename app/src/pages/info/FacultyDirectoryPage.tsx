@@ -27,9 +27,8 @@ export function FacultyDirectoryPage() {
     : <FacultyDirectory />
 }
 
-export function FacultyDirectory({ profiles, onEditProfile }: {
+export function FacultyDirectory({ profiles }: {
   profiles?: Map<string, FacultyProfileFields>
-  onEditProfile?: () => void
 }) {
   const user = useUser()
   const db = useDb()
@@ -338,7 +337,7 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
               options={[
                 { value: 'all', label: 'All Units' },
                 { value: 'CESS', label: 'CESS Collegiate' },
-                { value: 'IDS', label: 'IDS Department' },
+                { value: 'IDS', label: 'Faculty Directory' },
               ]}
             />
           )}
@@ -387,13 +386,9 @@ export function FacultyDirectory({ profiles, onEditProfile }: {
                       <p className="mt-0.5 text-xs text-ink-600">{[profile?.title ?? account?.position, fac.department].filter(Boolean).join(' · ')}</p>
                     </div>
                   </div>
-                  {isMyProfile ? (
-                    <Button size="sm" variant="secondary" onClick={onEditProfile}>Edit profile</Button>
-                  ) : (
-                    <Button size="sm" variant="secondary" icon={Eye} onClick={() => setViewingFaculty(fac)}>
-                      View profile
-                    </Button>
-                  )}
+                  <Button size="sm" variant="secondary" icon={Eye} onClick={() => setViewingFaculty(fac)}>
+                    View profile
+                  </Button>
                 </div>
 
                 <div className="space-y-2 border-b border-ink-100 p-5 text-sm text-ink-700 empty:hidden">

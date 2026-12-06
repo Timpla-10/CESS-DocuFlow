@@ -18,7 +18,7 @@ import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { Field, Input, Select } from '../../components/form'
 import { useToast } from '../../components/Toast'
-import { Badge, Button, Card, CardHeader, EmptyState, PageHeader, Segmented, cn } from '../../components/ui'
+import { Badge, Button, Card, CardHeader, EmptyState, PageHeader, Pagination, Segmented, cn } from '../../components/ui'
 import { ROLE_LABEL } from '../../content/language'
 import { api, useDb } from '../../data/store'
 import type { NotificationPreference, Origin, PendingRegistration, Role, User, WhitelistEntry } from '../../data/types'
@@ -91,6 +91,8 @@ export function UserManagementPage() {
   const [roleFilter, setRoleFilter] = useState<string>('all')
   const [originFilter, setOriginFilter] = useState<string>('all')
   const [statusFilter, setStatusFilter] = useState<string>('all')
+  const [userPageSize, setUserPageSize] = useState(10)
+  const [userPage, setUserPage] = useState(1)
 
   // User Create / Edit Dialog State
   const [isUserModalOpen, setIsUserModalOpen] = useState(false)
@@ -177,6 +179,14 @@ export function UserManagementPage() {
       return true
     })
   }, [directoryUsers, db.whitelist, userSearch, roleFilter, originFilter, statusFilter])
+
+  const totalUserPages = Math.max(1, Math.ceil(filteredUsers.length / userPageSize))
+  const validUserPage = Math.min(userPage, totalUserPages)
+  const paginatedUsers = filteredUsers.slice((validUserPage - 1) * userPageSize, validUserPage * userPageSize)
+
+  useEffect(() => {
+    setUserPage(1)
+  }, [userSearch, roleFilter, originFilter, statusFilter])
 
   const filteredWhitelist = useMemo(() => {
     const list = db.whitelist ?? []
@@ -768,7 +778,7 @@ export function UserManagementPage() {
                     </td>
                   </tr>
                 ) : (
-                  filteredUsers.map((u) => {
+                  paginatedUsers.map((u) => {
                     const matchedWhitelist = db.whitelist.find((w) => w.email.toLowerCase() === u.email.toLowerCase())
                     const displayId = u.idNumber || matchedWhitelist?.idNumber || '—'
 
@@ -843,6 +853,17 @@ export function UserManagementPage() {
               </tbody>
             </table>
           </div>
+          <Pagination
+            currentPage={validUserPage}
+            totalItems={filteredUsers.length}
+            pageSize={userPageSize}
+            onPageChange={setUserPage}
+            onPageSizeChange={(size) => {
+              setUserPageSize(size)
+              setUserPage(1)
+            }}
+            itemLabel="accounts"
+          />
         </Card>
       )}
 

@@ -203,6 +203,11 @@ export function AccountPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {user.role === 'faculty' && (
+              <Button type="button" size="sm" variant="secondary" onClick={() => navigate('/app/faculty-profile?edit=profile')}>
+                Edit Faculty Profile
+              </Button>
+            )}
             <label
               className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-brand-200 bg-brand-50 px-3.5 py-2 text-xs font-bold text-brand-800 shadow-2xs transition hover:bg-brand-100 active:scale-95"
             >

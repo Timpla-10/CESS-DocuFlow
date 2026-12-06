@@ -95,8 +95,8 @@ export function EmailLogPage() {
     <div className="space-y-6">
       <PageHeader
         eyebrow="Communications Audit"
-        title="Email Notifications Log"
-        description="A complete audit record of automated emails dispatched to requesters and reviewing offices, including status updates, return reasons, and reminders."
+        title="Notifications Log"
+        description="A complete audit record of automated notifications delivered to requesters and reviewing offices, including status updates, return reasons, and reminders."
       />
 
       <Card>
@@ -119,7 +119,7 @@ export function EmailLogPage() {
           >
             <option value="all">All Delivery Modes</option>
             <option value="email">Dispatched via Email</option>
-            <option value="in_system_only">In-System Only (Muted Email)</option>
+            <option value="in_system_only">In-System Only</option>
           </Select>
           <Select
             value={filterResult}
@@ -182,7 +182,7 @@ export function EmailLogPage() {
                       <td className="px-5 py-4 whitespace-nowrap">
                         {n.channels && !n.channels.includes('email') ? (
                           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-brand-700">
-                            <span className="size-2 rounded-full bg-brand-400" /> In-System (Email Opted Out)
+                            <span className="size-2 rounded-full bg-brand-400" /> In-System Delivered
                           </span>
                         ) : n.result === 'sent' ? (
                           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-success-700">
@@ -244,7 +244,7 @@ export function EmailLogPage() {
           inspecting?.channels && !inspecting.channels.includes('email')
             ? `In-System Alert generated for ${inspecting.recipientLabel} on ${
                 inspecting ? formatDateTime(inspecting.at) : ''
-              } (External email delivery muted by recipient preference)`
+              } (External delivery disabled by recipient preference)`
             : `Dispatched to ${inspecting?.recipientEmail} on ${
                 inspecting ? formatDateTime(inspecting.at) : ''
               }`

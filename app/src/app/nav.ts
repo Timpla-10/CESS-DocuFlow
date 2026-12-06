@@ -47,6 +47,7 @@ export function visibleNoticesCount(db: Database, u: User): number {
       if (pubDate > now) return false
       if (n.expiryDate && n.expiryDate < now) return false
       const aud = n.targetAudience ?? 'all'
+      if (aud === 'all' && u.role === 'student') return false
       if (aud !== 'all') {
         if (aud === 'students' && u.role !== 'student') return false
         if (aud === 'faculty' && u.role !== 'faculty') return false
@@ -152,7 +153,7 @@ export function navFor(role: Role): NavSection[] {
           items: [
             { to: '/app/documents', label: 'All Documents', icon: Files },
             { to: '/app/archive', label: 'Archive', icon: Archive },
-            { to: '/app/email-log', label: 'Email Log', icon: Mail },
+            { to: '/app/email-log', label: 'Notifications Log', icon: Mail },
           ],
         },
         {

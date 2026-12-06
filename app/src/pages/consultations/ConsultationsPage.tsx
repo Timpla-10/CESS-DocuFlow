@@ -133,7 +133,9 @@ export function ConsultationsPage() {
                         </div>
                         <ConsultationBadge status={request.status} />
                       </div>
-                      <ArrowRight className="size-4 shrink-0 text-brand-600" aria-hidden />
+                      {!(isStudent && request.id === selected?.id) && (
+                        <ArrowRight className="size-4 shrink-0 text-brand-600" aria-hidden />
+                      )}
                     </Link>
                   </li>
                 ))}

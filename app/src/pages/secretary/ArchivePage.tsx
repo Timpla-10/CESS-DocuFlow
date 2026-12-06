@@ -479,6 +479,17 @@ export function ArchivePage() {
 
           {/* Right: Organization Mode Switcher + Grid/List View Toggle */}
           <div className="flex flex-wrap items-center gap-2.5">
+            {selectedFolder && (
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={ArrowLeft}
+                onClick={() => setSelectedTypeId(null)}
+              >
+                Leave Folder
+              </Button>
+            )}
+
             {/* Folder Explorer vs Flat All Files Switcher */}
             <div
               role="group"
@@ -832,13 +843,6 @@ export function ArchivePage() {
                 </div>
               </div>
 
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setSelectedTypeId(null)}
-              >
-                Back to All Folders
-              </Button>
             </div>
 
             {/* Files inside the selected folder */}
