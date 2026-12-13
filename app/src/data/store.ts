@@ -3,8 +3,8 @@
  */
 import { useSyncExternalStore } from 'react'
 import { FriendlyError, MESSAGES, docAcademicYear, fiscalYearForDate } from '../content/language'
-import { apiFetch, assertApiConfigured, postJson, requestJson, storeAuthToken } from '../lib/authApi'
-import { clearSupabaseQueryCache, invalidateSupabaseDocumentsCache, invalidateSupabaseSyllabiCache, syncFolderArchive, syncFolderCreate, syncFolderDelete, syncFolderUpdate, syncUserAvatar, syncUserSignature } from '../lib/supabase'
+import { API_BASE_URL, apiFetch, assertApiConfigured, postJson, requestJson, storeAuthToken } from '../lib/authApi'
+import { clearSupabaseQueryCache, fetchRequesterDocumentRequests, invalidateSupabaseDocumentsCache, invalidateSupabaseSyllabiCache, mapSupabaseToDocRecord, syncFolderArchive, syncFolderCreate, syncFolderDelete, syncFolderUpdate, syncUserAvatar, syncUserSignature, type SupabaseDocumentRequest } from '../lib/supabase'
 import { respondToConsultation, submitConsultation } from './consultations'
 import { createCustomDocumentTypes, isCustomDocumentType } from './customDocumentTypes'
 import * as engine from './engine'
@@ -591,6 +591,34 @@ export const api = {
 
   submitRequest: (user: User, input: Parameters<typeof engine.submitRequest>[2]) => {
     invalidateSupabaseDocumentsCache()
+    if (API_BASE_URL && !isCustomDocumentType(input.typeId)) {
+      return (async () => {
+        const response = await postJson<{ document?: SupabaseDocumentRequest }>('/api/documents', {
+          typeId: input.typeId,
+          title: input.title,
+          description: input.description,
+          origin: user.origin || 'CESS',
+          files: input.files.map((file) => ({
+            form_id: file.requirementId && /^\d+$/.test(file.requirementId) ? Number(file.requirementId) : undefined,
+            file_name: file.name,
+            file_url: file.fileUrl,
+            file_size_kb: file.sizeKb,
+            contentBase64: file.contentBase64,
+            mimeType: file.mimeType,
+          })),
+        })
+        if (!response.document?.document_id) throw new FriendlyError('The server did not confirm the submitted document request.')
+        const document = mapSupabaseToDocRecord(response.document)
+        await mutate((draft) => {
+          const index = draft.documents.findIndex((entry) => entry.id === document.id)
+          if (index >= 0) draft.documents[index] = document
+          else draft.documents.push(document)
+          return document
+        }, true)
+        invalidateSupabaseDocumentsCache()
+        return document
+      })()
+    }
     return mutate((d, at) => engine.submitRequest(d, user, input, at), isCustomDocumentType(input.typeId))
   },
 
@@ -1121,6 +1149,20 @@ export const api = {
     } catch {
       // Offline/local mode — keep using cached browser store
     }
+  },
+
+  /** Load shared document requests from the backend into this browser's view store. */
+  refreshDocuments: async (user: User) => {
+    invalidateSupabaseDocumentsCache()
+    const documents = await fetchRequesterDocumentRequests(user)
+    await mutateIfChanged(
+      (state) => state.documents,
+      (draft) => {
+        const merged = new Map(draft.documents.map((document) => [document.id, document]))
+        for (const document of documents) merged.set(document.id, document)
+        draft.documents = [...merged.values()]
+      },
+    )
   },
 
   /** REQ-REQT-1, REQ-REQT-10, REQ-ROUTE-1: Save document type checklist, template, and CESS/IDS routes. */

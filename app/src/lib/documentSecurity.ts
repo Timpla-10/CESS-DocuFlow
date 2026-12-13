@@ -162,7 +162,7 @@ export function verifyNonPublicSecureToken(
 export async function downloadPermittedDocument(
   user: User,
   doc: DocRecord,
-  attachment?: { id: string; name: string; fileUrl?: string },
+  attachment?: { id: string; name: string; fileUrl?: string; downloadUrl?: string },
   docTypeName?: string,
 ): Promise<{ success: boolean; error?: string }> {
   const check = checkDocumentAccess(user, doc)
@@ -178,7 +178,7 @@ export async function downloadPermittedDocument(
 
   if (attachment) {
     try {
-      await downloadStoredFile(attachment.fileUrl, attachment.name)
+      await downloadStoredFile(attachment.downloadUrl || attachment.fileUrl, attachment.name)
     } catch {
       return { success: false, error: 'The original attachment is unavailable.' }
     }

@@ -7,8 +7,10 @@ import {
   PackageCheck,
   Send,
 } from 'lucide-react'
+import { useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { useUser } from '../../app/session'
+import { useToast } from '../../components/Toast'
 import { ActionNeededBanner } from '../../components/ActionNeededBanner'
 import {
   DocumentList,
@@ -23,7 +25,7 @@ import {
   PageHeader,
 } from '../../components/ui'
 import { visibleDocuments } from '../../data/selectors'
-import { useDb } from '../../data/store'
+import { api, useDb } from '../../data/store'
 import { ForReviewPage } from '../reviewer/ForReviewPage'
 
 export function DashboardPage() {
@@ -45,6 +47,13 @@ export function DashboardPage() {
 function RequesterDashboard() {
   const user = useUser()
   const db = useDb()
+  const toast = useToast()
+
+  useEffect(() => {
+    void api.refreshDocuments(user).catch((error: unknown) => {
+      toast.error('Document Sync Failed', error instanceof Error ? error.message : 'Could not load shared document requests.')
+    })
+  }, [user, toast])
 
   const myDocs = visibleDocuments(db, user).filter((d) => d.requesterId === user.id)
   const returnedDocs = myDocs.filter((d) => d.status === 'returned')

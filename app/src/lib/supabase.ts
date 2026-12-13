@@ -1,4 +1,4 @@
-import { apiFetch, getAuthToken } from './authApi'
+import { API_BASE_URL, apiFetch, getAuthToken } from './authApi'
 /**
  * Supabase PostgreSQL client and Document_Request repository (PB-08 / SRS 3.7 / REQ-MON-1..4).
  *
@@ -82,6 +82,24 @@ export interface SupabaseDocumentRequest {
     remarks?: string
     missing_requirements?: string[]
     action_office_id?: number
+    office?: { office_name?: string } | null
+    actor?: { first_name?: string; last_name?: string } | null
+    user?: { first_name?: string; last_name?: string } | null
+    revision_no?: number
+  }>
+  document_attachment?: Array<{
+    attachment_id: string | number
+    id?: string | number
+    form_id?: string | null
+    revision_no?: number
+    file_name?: string
+    file_url?: string
+    downloadUrl?: string
+    previewUrl?: string
+    file_size_kb?: number
+    uploaded_at?: string
+    uploaded_by?: string
+    is_signed_copy?: boolean
   }>
 }
 
@@ -178,6 +196,64 @@ export function mapSupabaseToDocRecord(
     }
   }
 
+  const route = raw.origin === 'IDS'
+    ? [
+        { office: 'secretary' as const, stage: 'check' as const },
+        { office: 'chairperson' as const, stage: 'review' as const },
+        { office: 'ids_principal' as const, stage: 'review' as const },
+        { office: 'dean' as const, stage: 'review' as const },
+        { office: 'secretary' as const, stage: 'final' as const },
+      ]
+    : [
+        { office: 'secretary' as const, stage: 'check' as const },
+        { office: 'chairperson' as const, stage: 'review' as const },
+        { office: 'dean' as const, stage: 'review' as const },
+        { office: 'secretary' as const, stage: 'final' as const },
+      ]
+  const routeIndex = status === 'submitted'
+    ? 0
+    : status === 'ready' || status === 'released' || status === 'rejected'
+      ? route.length - 1
+      : Math.max(0, route.findIndex((step) => step.office === currentOffice))
+  const attachments = (raw.document_attachment ?? []).map((attachment) => ({
+    id: String(attachment.attachment_id),
+    requirementId: attachment.form_id ?? undefined,
+    name: attachment.file_name ?? 'Attached file',
+    fileUrl: attachment.previewUrl ?? attachment.file_url,
+    downloadUrl: attachment.downloadUrl,
+    previewUrl: attachment.previewUrl,
+    sizeKb: Number(attachment.file_size_kb ?? 0),
+    revision: Number(attachment.revision_no ?? raw.current_revision_no ?? 1),
+    uploadedAt: attachment.uploaded_at ?? raw.submitted_at,
+    uploadedBy: attachment.uploaded_by ?? 'Requester',
+    isSignedCopy: attachment.is_signed_copy,
+  }))
+  const history = (raw.document_history ?? []).map((entry) => {
+    const actionName = entry.action_type.toLowerCase()
+    const action = actionName.includes('submit') ? 'submitted'
+      : actionName.includes('resubmit') ? 'resubmitted'
+        : actionName.includes('content_verified') || actionName.includes('check') ? 'checked_complete'
+          : actionName.includes('route') ? 'routed'
+            : actionName.includes('endorse') ? 'endorsed'
+              : actionName.includes('approv') ? 'approved'
+                : actionName.includes('return') ? 'returned'
+                  : actionName.includes('reject') ? 'rejected'
+                    : actionName.includes('external') ? 'sent_external'
+                      : actionName.includes('ready') ? 'marked_ready'
+                        : actionName.includes('release') ? 'released'
+                          : 'checked_complete'
+    const actor = entry.actor ?? entry.user
+    return {
+      id: entry.history_id,
+      at: entry.action_timestamp,
+      office: entry.office?.office_name ?? 'College Secretary',
+      actorName: [actor?.first_name, actor?.last_name].filter(Boolean).join(' ') || 'System',
+      action: action as DocRecord['history'][number]['action'],
+      remarks: entry.remarks,
+      revision: Number(entry.revision_no ?? raw.current_revision_no ?? 1),
+    }
+  })
+
   return {
     id: raw.document_id,
     controlBase,
@@ -189,18 +265,13 @@ export function mapSupabaseToDocRecord(
     requesterId: raw.requester_id,
     status,
     currentOffice,
-    route: [
-      { office: 'secretary', stage: 'check' },
-      { office: 'chairperson', stage: 'review' },
-      { office: 'dean', stage: 'review' },
-      { office: 'secretary', stage: 'final' },
-    ],
-    routeIndex: status === 'submitted' ? 0 : status === 'ready' || status === 'released' ? 3 : 1,
+    route,
+    routeIndex,
     submittedAt: raw.submitted_at,
     officeSince: raw.last_updated_at || raw.submitted_at,
     updatedAt: raw.last_updated_at || raw.submitted_at,
-    attachments: [],
-    history: [],
+    attachments,
+    history,
     returnInfo,
     archived: raw.is_deleted || false,
   }
@@ -303,8 +374,16 @@ export async function fetchRequesterDocumentRequests(
           }
           return mapped
         }
+        if (API_BASE_URL) throw new FriendlyError('The document server returned an invalid list response.')
+      } else if (API_BASE_URL) {
+        const payload = await res.json().catch(() => null)
+        throw new FriendlyError(payload?.error || 'The shared document list could not be loaded from the server.')
       }
-    } catch {
+    } catch (error) {
+      if (API_BASE_URL) {
+        if (error instanceof FriendlyError) throw error
+        throw new FriendlyError('DocuFlow could not reach the shared document server. Try again later.')
+      }
       // Graceful fallback to client state store
     }
 

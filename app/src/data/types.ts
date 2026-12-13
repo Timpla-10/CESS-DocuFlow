@@ -133,6 +133,8 @@ export interface Attachment {
   requirementId?: string
   name: string
   fileUrl?: string
+  downloadUrl?: string
+  previewUrl?: string
   sizeKb: number
   revision: number
   uploadedAt: string

@@ -51,7 +51,10 @@ export function OverviewPage() {
 
   useEffect(() => {
     void api.refreshAccountManagement().catch(() => {})
-  }, [])
+    void api.refreshDocuments(user).catch((error: unknown) => {
+      toast.error('Document Sync Failed', error instanceof Error ? error.message : 'Could not load shared document requests.')
+    })
+  }, [user, toast])
 
   // PB-30: Aging (3+ days) and Overdue documents
   const agingDocs = allDocs

@@ -74,7 +74,10 @@ export function AllDocumentsPage() {
 
   useEffect(() => {
     void api.refreshDocumentCatalog()
-  }, [])
+    void api.refreshDocuments(user).catch((error: unknown) => {
+      toast.error('Document Sync Failed', error instanceof Error ? error.message : 'Could not load shared document requests.')
+    })
+  }, [user, toast])
 
   // Base list of unarchived documents
   const allActiveDocs = visibleDocuments(db, user).filter((d) => !d.archived)

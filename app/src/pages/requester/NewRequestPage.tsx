@@ -25,6 +25,7 @@ import {
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useUser } from '../../app/session'
+import { API_BASE_URL } from '../../lib/authApi'
 import { Dialog } from '../../components/Dialog'
 import { DocumentNumberField } from '../../components/DocumentNumberField'
 import { Checkbox, Field, InfoTooltip, Input, Select, Textarea, Tooltip } from '../../components/form'
@@ -60,6 +61,15 @@ function LiveTimestampPreview() {
     return () => clearInterval(timer)
   }, [])
   return <span className="font-semibold text-brand-800">{formatDateTime(nowIso)}</span>
+}
+
+function fileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Could not read the selected file.'))
+    reader.onerror = () => reject(new Error('Could not read the selected file.'))
+    reader.readAsDataURL(file)
+  })
 }
 
 export function NewRequestPage() {
@@ -427,7 +437,9 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
         requirementId: f.requirementId,
         name: f.name,
         sizeKb: f.sizeKb,
-        fileUrl: f.fileObj ? await saveUploadedFile(f.fileObj) : undefined,
+        mimeType: f.fileObj?.type,
+        contentBase64: f.fileObj && API_BASE_URL ? await fileAsDataUrl(f.fileObj) : undefined,
+        fileUrl: f.fileObj && !API_BASE_URL ? await saveUploadedFile(f.fileObj) : undefined,
       })))
 
       const doc = await api.submitRequest(user, {
