@@ -1,14 +1,37 @@
+const crypto = require('crypto');
 const NoticeModel = require('../models/noticeModel');
 const UserModel = require('../models/userModel');
 const NotificationModel = require('../models/notificationModel');
 const EmailService = require('./emailService');
 const FileStorageService = require('./fileStorageService');
-const { ROLES, REVIEWER_ROLES, getRoleLabel } = require('../utils/roles');
+const {
+  ROLES,
+  REVIEWER_ROLES,
+  NOTICE_PUBLISHER_ROLES,
+  ROLE_TO_OFFICE_NAME,
+  getRoleLabel,
+} = require('../utils/roles');
 
-function createHttpError(message, status = 400) {
+const MAX_NOTICE_ATTACHMENTS = 10;
+
+function createHttpError(message, status = 400, code = null) {
   const err = new Error(message);
   err.status = status;
+  if (code) err.code = code;
   return err;
+}
+
+function isNoticePublisher(user) {
+  return Boolean(user && NOTICE_PUBLISHER_ROLES.includes(user.role));
+}
+
+function getPublisherOfficeLabel(actor) {
+  if (!actor) return 'College Secretary';
+  return (
+    ROLE_TO_OFFICE_NAME[actor.role] ||
+    getRoleLabel(actor.role, actor.origin) ||
+    'College Secretary'
+  );
 }
 
 function userMatchesAudience(user, audience = 'all') {
@@ -20,7 +43,9 @@ function userMatchesAudience(user, audience = 'all') {
   if (aud === 'students') return role === ROLES.STUDENT;
   if (aud === 'faculty') return role === ROLES.FACULTY;
   if (aud === 'reviewers') return REVIEWER_ROLES.includes(role);
-  if (aud === 'staff') return role === ROLES.SECRETARY || REVIEWER_ROLES.includes(role);
+  if (aud === 'staff') {
+    return role === ROLES.SECRETARY || role === ROLES.FACULTY || REVIEWER_ROLES.includes(role);
+  }
   return role !== ROLES.STUDENT;
 }
 
@@ -37,17 +62,147 @@ function isNoticeActiveNow(notice, nowMs = Date.now()) {
   return true;
 }
 
+function parseJsonOrArray(value) {
+  if (Array.isArray(value)) return value;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return [];
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) return parsed;
+    } catch {
+      return trimmed
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+  }
+  return [];
+}
+
+function parseBooleanFlag(value) {
+  if (value === true || value === 1) return true;
+  if (typeof value === 'string') {
+    const lower = value.trim().toLowerCase();
+    return lower === 'true' || lower === '1' || lower === 'yes';
+  }
+  return false;
+}
+
+/**
+ * Collects incoming binary files from multipart uploads (`uploadedFilesInput`),
+ * JSON `attachments` / `files` arrays, or legacy top-level base64 payload fields.
+ */
+function collectIncomingFiles(uploadedFilesInput = [], payload = {}, defaultBaseName = 'notice_attachment') {
+  const parsed = [];
+
+  const multerFiles = Array.isArray(uploadedFilesInput)
+    ? uploadedFilesInput.filter(Boolean)
+    : uploadedFilesInput
+      ? [uploadedFilesInput]
+      : [];
+
+  for (let i = 0; i < multerFiles.length; i += 1) {
+    const f = FileStorageService.parseIncomingFile(multerFiles[i], {
+      defaultName: `${defaultBaseName}_${i + 1}`,
+      kind: 'document',
+    });
+    if (f) parsed.push(f);
+  }
+
+  const jsonAttachmentCandidates = [
+    ...parseJsonOrArray(payload?.attachments),
+    ...parseJsonOrArray(payload?.files),
+  ];
+  for (let i = 0; i < jsonAttachmentCandidates.length; i += 1) {
+    const item = jsonAttachmentCandidates[i];
+    if (!item || typeof item !== 'object') continue;
+    const f = FileStorageService.parseIncomingFile(item, {
+      defaultName: item.fileName || item.file_name || item.name || `${defaultBaseName}_${parsed.length + 1}`,
+      kind: 'document',
+    });
+    if (f) parsed.push(f);
+  }
+
+  // Legacy single-file JSON payload (top-level fileBase64 / contentBase64 / dataUrl)
+  if (parsed.length === 0 && payload && typeof payload === 'object') {
+    const single = FileStorageService.parseIncomingFile(payload, {
+      defaultName: payload.fileName || payload.file_name || defaultBaseName,
+      kind: 'document',
+    });
+    if (single) parsed.push(single);
+  }
+
+  return parsed;
+}
+
+async function uploadNoticeAttachmentList(incomingFiles, scopeId) {
+  const uploaded = [];
+  for (const incomingFile of incomingFiles) {
+    const stored = await FileStorageService.uploadFile({
+      fileName: incomingFile.fileName,
+      buffer: incomingFile.buffer,
+      mimeType: incomingFile.mimeType,
+      category: 'notices',
+      scopeId: String(scopeId || 'notice'),
+      kind: 'document',
+    });
+    uploaded.push({
+      id: crypto.randomUUID(),
+      fileName: stored.fileName,
+      storagePath: stored.storagePath,
+      mimeType: stored.mimeType,
+      sizeBytes: stored.sizeBytes,
+      sizeKb: stored.sizeKb,
+      uploadedAt: stored.uploadedAt || new Date().toISOString(),
+    });
+  }
+  return uploaded;
+}
+
+function findNoticeAttachment(notice, attachmentRef = null) {
+  const list = Array.isArray(notice?.attachments) ? notice.attachments : [];
+  if (!attachmentRef && attachmentRef !== 0) {
+    if (list.length > 0) return list[0];
+    if (notice?.storagePath) {
+      return {
+        id: 'primary',
+        fileName: notice.fileName || `notice_${notice.id}.pdf`,
+        storagePath: notice.storagePath,
+        mimeType: notice.fileMimeType || 'application/pdf',
+      };
+    }
+    return null;
+  }
+
+  const refStr = String(attachmentRef).trim();
+  const byId = list.find((a) => String(a.id) === refStr);
+  if (byId) return byId;
+
+  if (/^\d+$/.test(refStr)) {
+    const idx = Number(refStr);
+    if (idx >= 0 && idx < list.length) {
+      return list[idx];
+    }
+  }
+
+  return null;
+}
+
 const NoticeService = {
+  MAX_NOTICE_ATTACHMENTS,
+  isNoticePublisher,
+  getPublisherOfficeLabel,
   userMatchesAudience,
   isNoticeActiveNow,
 
   async listNoticesForUser(user, filters = {}) {
     const all = await NoticeModel.findAll();
-    const isSecretary = user.role === ROLES.SECRETARY;
+    const isPublisher = isNoticePublisher(user);
     const nowMs = Date.now();
 
     let visible = all.filter((n) => {
-      if (isSecretary) return true;
+      if (isPublisher) return true;
       return isNoticeActiveNow(n, nowMs) && userMatchesAudience(user, n.targetAudience);
     });
 
@@ -65,13 +220,20 @@ const NoticeService = {
     }
     if (filters.search && String(filters.search).trim()) {
       const q = String(filters.search).trim().toLowerCase();
-      visible = visible.filter(
-        (n) =>
+      visible = visible.filter((n) => {
+        const attachmentNames = Array.isArray(n.attachments)
+          ? n.attachments.map((a) => String(a.fileName || '').toLowerCase()).join(' ')
+          : '';
+        return (
           String(n.title || '').toLowerCase().includes(q) ||
           String(n.summary || '').toLowerCase().includes(q) ||
           String(n.content || '').toLowerCase().includes(q) ||
-          String(n.fileName || '').toLowerCase().includes(q)
-      );
+          String(n.postedBy || '').toLowerCase().includes(q) ||
+          String(n.postedByOffice || '').toLowerCase().includes(q) ||
+          String(n.fileName || '').toLowerCase().includes(q) ||
+          attachmentNames.includes(q)
+        );
+      });
     }
 
     const userIdStr = String(user.id || '');
@@ -94,7 +256,7 @@ const NoticeService = {
     if (!notice) {
       throw createHttpError('Notice / announcement not found.', 404);
     }
-    if (user.role !== ROLES.SECRETARY) {
+    if (!isNoticePublisher(user)) {
       if (!isNoticeActiveNow(notice) || !userMatchesAudience(user, notice.targetAudience)) {
         throw createHttpError('Forbidden: You do not have access to this notice.', 403);
       }
@@ -110,6 +272,13 @@ const NoticeService = {
    * active institutional recipients, strictly respecting PB-05 Notification Preferences.
    */
   async deliverNoticeToAudience(notice, actor = null) {
+    const publisherOffice = notice.postedByOffice || getPublisherOfficeLabel(actor);
+    const attachmentFileNames = Array.isArray(notice.attachments)
+      ? notice.attachments.map((a) => a.fileName).filter(Boolean)
+      : notice.fileName
+        ? [notice.fileName]
+        : [];
+
     const allUsers = await UserModel.findAll({ lite: true }).catch(() => []);
     const seenRecipientIds = new Set();
     const recipients = allUsers.filter((u) => {
@@ -140,7 +309,7 @@ const NoticeService = {
           const jobs = [];
           if (pref.receive_in_system) {
             const logTitle = `${notice.kind === 'minutes' ? 'Meeting Minutes' : 'Notice'}: ${notice.title}`;
-            const logMsg = notice.summary || notice.content || 'New notice published by the College Secretary.';
+            const logMsg = notice.summary || notice.content || `New notice published by the ${publisherOffice}.`;
             jobs.push(
               NotificationModel.createLog({
                 recipientId: recipient.id,
@@ -167,8 +336,9 @@ const NoticeService = {
                 summary: notice.summary,
                 content: notice.content,
                 kind: notice.kind,
-                postedByOffice: notice.postedByOffice || 'College Secretary',
-                fileName: notice.fileName || null,
+                postedByOffice: publisherOffice,
+                fileName: attachmentFileNames[0] || notice.fileName || null,
+                fileNames: attachmentFileNames,
                 recipientId: recipient.id,
               })
                 .then((mailRes) => {
@@ -197,7 +367,8 @@ const NoticeService = {
     return {
       noticeId: notice.id,
       targetAudience: notice.targetAudience,
-      triggeredBy: actor?.name || 'College Secretary',
+      triggeredBy: actor?.name || publisherOffice,
+      postedByOffice: publisherOffice,
       targetCount: recipients.length,
       inSystemSent,
       emailSent,
@@ -207,36 +378,38 @@ const NoticeService = {
     };
   },
 
-  async createNotice(actor, payload = {}, uploadedFile = null) {
-    if (actor.role !== ROLES.SECRETARY) {
+  async createNotice(actor, payload = {}, uploadedFilesInput = []) {
+    if (!isNoticePublisher(actor)) {
       throw createHttpError(
-        `Forbidden: Role '${getRoleLabel(actor.role, actor.origin)}' cannot publish notices or announcements. Only the College Secretary is authorized.`,
+        `Forbidden: Role '${getRoleLabel(actor.role, actor.origin)}' cannot publish notices or announcements. Only the College Secretary and College Dean are authorized.`,
         403
       );
     }
+
+    const publisherOffice = getPublisherOfficeLabel(actor);
+    const incomingFiles = collectIncomingFiles(uploadedFilesInput, payload, 'notice_attachment');
+    if (incomingFiles.length > MAX_NOTICE_ATTACHMENTS) {
+      throw createHttpError(
+        `Too many attachments. Maximum ${MAX_NOTICE_ATTACHMENTS} supporting files are allowed per announcement.`,
+        400,
+        'TOO_MANY_ATTACHMENTS'
+      );
+    }
+
+    const uploadedAttachments = await uploadNoticeAttachmentList(
+      incomingFiles,
+      String(actor.id || actor.role || 'publisher')
+    );
 
     let fileName = payload.fileName || payload.file_name || null;
     let fileUrl = payload.fileUrl || payload.file_url || null;
     let storagePath = payload.storagePath || payload.storage_path || null;
     let fileMimeType = payload.fileMimeType || payload.file_mime_type || null;
 
-    const incomingFile = FileStorageService.parseIncomingFile(uploadedFile || payload, {
-      defaultName: fileName || 'notice_attachment',
-      kind: 'document',
-    });
-
-    if (incomingFile) {
-      const stored = await FileStorageService.uploadFile({
-        fileName: incomingFile.fileName,
-        buffer: incomingFile.buffer,
-        mimeType: incomingFile.mimeType,
-        category: 'notices',
-        scopeId: String(actor.id || 'secretary'),
-        kind: 'document',
-      });
-      storagePath = stored.storagePath;
-      fileName = stored.fileName;
-      fileMimeType = stored.mimeType;
+    if (uploadedAttachments.length > 0) {
+      fileName = uploadedAttachments[0].fileName;
+      storagePath = uploadedAttachments[0].storagePath;
+      fileMimeType = uploadedAttachments[0].mimeType;
     }
 
     const notice = await NoticeModel.create({
@@ -249,12 +422,13 @@ const NoticeService = {
       publishDate: payload.publishDate || payload.publish_date || null,
       expiryDate: payload.expiryDate || payload.expiry_date || null,
       publishedBy: actor.id || null,
-      postedBy: actor.name || 'College Secretary',
-      postedByOffice: 'College Secretary',
+      postedBy: actor.name || publisherOffice,
+      postedByOffice: publisherOffice,
       fileName,
       fileUrl,
       storagePath,
       fileMimeType,
+      attachments: uploadedAttachments,
     });
 
     let delivery = null;
@@ -265,10 +439,10 @@ const NoticeService = {
     return { notice, delivery };
   },
 
-  async updateNotice(actor, noticeId, payload = {}, uploadedFile = null) {
-    if (actor.role !== ROLES.SECRETARY) {
+  async updateNotice(actor, noticeId, payload = {}, uploadedFilesInput = []) {
+    if (!isNoticePublisher(actor)) {
       throw createHttpError(
-        'Forbidden: Only the College Secretary may update notices or announcements.',
+        'Forbidden: Only the College Secretary and College Dean may update notices or announcements.',
         403
       );
     }
@@ -279,23 +453,65 @@ const NoticeService = {
     }
 
     const patch = { ...payload };
-    const incomingFile = FileStorageService.parseIncomingFile(uploadedFile || payload, {
-      defaultName: payload.fileName || existing.fileName || 'notice_attachment',
-      kind: 'document',
-    });
-    if (incomingFile) {
-      const stored = await FileStorageService.uploadFile({
-        fileName: incomingFile.fileName,
-        buffer: incomingFile.buffer,
-        mimeType: incomingFile.mimeType,
-        category: 'notices',
-        scopeId: String(existing.id),
-        kind: 'document',
-      });
-      patch.storagePath = stored.storagePath;
-      patch.fileName = stored.fileName;
-      patch.fileMimeType = stored.mimeType;
-      patch.fileUrl = `/api/notices/${existing.id}/attachment/download`;
+    delete patch.attachments;
+    delete patch.files;
+    delete patch.removeAttachmentIds;
+    delete patch.keepAttachmentIds;
+    delete patch.replaceAttachments;
+    delete patch.clearAttachments;
+
+    const incomingFiles = collectIncomingFiles(
+      uploadedFilesInput,
+      payload,
+      payload.fileName || existing.fileName || 'notice_attachment'
+    );
+
+    const hasClear = parseBooleanFlag(payload.clearAttachments);
+    const hasReplace = parseBooleanFlag(payload.replaceAttachments);
+    const removeIds = parseJsonOrArray(payload.removeAttachmentIds).map(String);
+    const hasKeep = payload.keepAttachmentIds !== undefined && payload.keepAttachmentIds !== null;
+    const keepIds = hasKeep ? parseJsonOrArray(payload.keepAttachmentIds).map(String) : null;
+
+    const attachmentMutationRequested =
+      hasClear || hasReplace || removeIds.length > 0 || hasKeep || incomingFiles.length > 0;
+
+    if (attachmentMutationRequested) {
+      let baseAttachments = Array.isArray(existing.attachments)
+        ? existing.attachments.map((a) => ({
+            id: a.id,
+            fileName: a.file_name || a.fileName || null,
+            fileUrl: a.file_url || a.fileUrl || null,
+            storagePath: a.storage_path || a.storagePath || null,
+            mimeType: a.mimeType || a.fileMimeType || null,
+            sizeBytes: a.sizeBytes ?? null,
+            sizeKb: a.sizeKb ?? null,
+            uploadedAt: a.uploadedAt || null,
+          }))
+        : [];
+
+      if (hasClear) {
+        baseAttachments = [];
+      } else if (hasKeep) {
+        const keepSet = new Set(keepIds);
+        baseAttachments = baseAttachments.filter((a) => keepSet.has(String(a.id)));
+      } else if (removeIds.length > 0) {
+        const removeSet = new Set(removeIds);
+        baseAttachments = baseAttachments.filter((a) => !removeSet.has(String(a.id)));
+      } else if (hasReplace && incomingFiles.length > 0) {
+        baseAttachments = [];
+      }
+
+      if (baseAttachments.length + incomingFiles.length > MAX_NOTICE_ATTACHMENTS) {
+        throw createHttpError(
+          `Too many attachments. Maximum ${MAX_NOTICE_ATTACHMENTS} supporting files are allowed per announcement.`,
+          400,
+          'TOO_MANY_ATTACHMENTS'
+        );
+      }
+
+      const newlyUploaded = await uploadNoticeAttachmentList(incomingFiles, String(existing.id));
+      const nextAttachments = [...baseAttachments, ...newlyUploaded];
+      patch.attachments = nextAttachments;
     }
 
     const wasDraft = existing.status === 'draft';
@@ -309,10 +525,78 @@ const NoticeService = {
     return { notice: updated, delivery };
   },
 
-  async publishNotice(actor, noticeId) {
-    if (actor.role !== ROLES.SECRETARY) {
+  async addNoticeAttachments(actor, noticeId, uploadedFilesInput = [], payload = {}) {
+    if (!isNoticePublisher(actor)) {
       throw createHttpError(
-        'Forbidden: Only the College Secretary may publish notices or announcements.',
+        'Forbidden: Only the College Secretary and College Dean may attach files to notices or announcements.',
+        403
+      );
+    }
+
+    const existing = await NoticeModel.findById(noticeId);
+    if (!existing) {
+      throw createHttpError('Notice / announcement not found.', 404);
+    }
+
+    const incomingFiles = collectIncomingFiles(uploadedFilesInput, payload, 'notice_attachment');
+    if (incomingFiles.length === 0) {
+      throw createHttpError(
+        'Please attach at least one supporting file (multipart files or base64 payload).',
+        400,
+        'NO_FILES_PROVIDED'
+      );
+    }
+
+    const existingList = Array.isArray(existing.attachments) ? existing.attachments : [];
+    if (existingList.length + incomingFiles.length > MAX_NOTICE_ATTACHMENTS) {
+      throw createHttpError(
+        `Too many attachments. Maximum ${MAX_NOTICE_ATTACHMENTS} supporting files are allowed per announcement.`,
+        400,
+        'TOO_MANY_ATTACHMENTS'
+      );
+    }
+
+    const added = await uploadNoticeAttachmentList(incomingFiles, String(existing.id));
+    const merged = [...existingList, ...added];
+    const updated = await NoticeModel.update(noticeId, { attachments: merged });
+
+    const addedIds = new Set(added.map((a) => a.id));
+    return {
+      notice: updated,
+      addedAttachments: (updated.attachments || []).filter((a) => addedIds.has(a.id)),
+    };
+  },
+
+  async removeNoticeAttachment(actor, noticeId, attachmentId) {
+    if (!isNoticePublisher(actor)) {
+      throw createHttpError(
+        'Forbidden: Only the College Secretary and College Dean may remove attachments from notices or announcements.',
+        403
+      );
+    }
+
+    const existing = await NoticeModel.findById(noticeId);
+    if (!existing) {
+      throw createHttpError('Notice / announcement not found.', 404);
+    }
+
+    const target = findNoticeAttachment(existing, attachmentId);
+    if (!target) {
+      throw createHttpError('Notice attachment not found.', 404);
+    }
+
+    const remaining = (existing.attachments || []).filter((a) => String(a.id) !== String(target.id));
+    const updated = await NoticeModel.update(noticeId, { attachments: remaining });
+    return {
+      notice: updated,
+      removedAttachment: target,
+    };
+  },
+
+  async publishNotice(actor, noticeId) {
+    if (!isNoticePublisher(actor)) {
+      throw createHttpError(
+        'Forbidden: Only the College Secretary and College Dean may publish notices or announcements.',
         403
       );
     }
@@ -347,9 +631,9 @@ const NoticeService = {
   },
 
   async deleteNotice(actor, noticeId) {
-    if (actor.role !== ROLES.SECRETARY) {
+    if (!isNoticePublisher(actor)) {
       throw createHttpError(
-        'Forbidden: Only the College Secretary may delete notices or announcements.',
+        'Forbidden: Only the College Secretary and College Dean may delete notices or announcements.',
         403
       );
     }
@@ -360,19 +644,29 @@ const NoticeService = {
     return removed;
   },
 
-  async getNoticeAttachmentBinary(user, noticeId) {
+  async getNoticeAttachmentBinary(user, noticeId, attachmentRef = null) {
     const notice = await this.getNoticeForUser(user, noticeId);
-    if (!notice.storagePath) {
+    const target = findNoticeAttachment(notice, attachmentRef);
+    if (!target) {
+      throw createHttpError(
+        attachmentRef !== null && attachmentRef !== undefined
+          ? 'Requested notice attachment was not found.'
+          : 'No uploaded attachment file is stored for this notice.',
+        404
+      );
+    }
+    if (!target.storagePath) {
       throw createHttpError('No uploaded attachment file is stored for this notice.', 404);
     }
-    const file = await FileStorageService.downloadFile(notice.storagePath, {
-      fallbackFileName: notice.fileName || `notice_${notice.id}.pdf`,
-      fallbackMimeType: notice.fileMimeType || 'application/pdf',
+    const file = await FileStorageService.downloadFile(target.storagePath, {
+      fallbackFileName: target.fileName || `notice_${notice.id}.pdf`,
+      fallbackMimeType: target.mimeType || 'application/pdf',
     });
     return {
       notice,
+      attachment: target,
       ...file,
-      fileName: notice.fileName || file.fileName,
+      fileName: target.fileName || file.fileName,
     };
   },
 };

@@ -2138,18 +2138,41 @@ Mindanao State University at Naawan
         responses: { 200: { description: 'Audience-filtered notices with unreadCount and attachment download/preview URLs' } },
       },
       post: {
-        summary: 'Create a draft or publish and deliver a notice/announcement with optional file attachment (Secretary only)',
+        summary: 'Create a draft or publish and deliver a notice/announcement with up to 10 file attachments (Secretary & College Dean)',
         tags: ['Notifications & Email Logs'],
         security: [{ bearerAuth: [] }],
         responses: {
-          201: { description: 'Notice created and (if published) delivered via in-system notifications and email' },
-          403: { description: 'Forbidden: Only College Secretary may publish notices' },
+          201: { description: 'Notice created with attachments[] and (if published) delivered via in-system notifications and email' },
+          403: { description: 'Forbidden: Only College Secretary and College Dean may publish notices' },
         },
+      },
+    },
+    '/api/notices/{id}': {
+      get: {
+        summary: 'Get a single notice/announcement with its attachments array',
+        tags: ['Notifications & Email Logs'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: { description: 'Notice details with attachments[]' } },
+      },
+      put: {
+        summary: 'Update a notice/announcement and add, remove, or replace attachments (Secretary & College Dean)',
+        tags: ['Notifications & Email Logs'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: { description: 'Updated notice with updated attachments[]' } },
+      },
+      delete: {
+        summary: 'Delete a notice/announcement (Secretary & College Dean)',
+        tags: ['Notifications & Email Logs'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: { description: 'Notice deleted' } },
       },
     },
     '/api/notices/{id}/publish': {
       post: {
-        summary: 'Publish a draft notice and deliver in-system & email alerts to the target audience (Secretary only)',
+        summary: 'Publish a draft notice and deliver in-system & email alerts to the target audience (Secretary & College Dean)',
         tags: ['Notifications & Email Logs'],
         security: [{ bearerAuth: [] }],
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
@@ -2165,21 +2188,74 @@ Mindanao State University at Naawan
         responses: { 200: { description: 'Notice marked read along with syncedNotificationsReadCount' } },
       },
     },
-    '/api/notices/{id}/attachment/download': {
-      get: {
-        summary: 'Download notice attachment binary file',
+    '/api/notices/{id}/attachments': {
+      post: {
+        summary: 'Append one or more supporting file attachments to an existing notice (Secretary & College Dean, up to 10 total)',
         tags: ['Notifications & Email Logs'],
         security: [{ bearerAuth: [] }],
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 201: { description: 'Attachments added and updated notice returned' } },
+      },
+    },
+    '/api/notices/{id}/attachments/{attachmentId}': {
+      delete: {
+        summary: 'Remove a specific attachment from a notice (Secretary & College Dean)',
+        tags: ['Notifications & Email Logs'],
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'attachmentId', in: 'path', required: true, schema: { type: 'string' } },
+        ],
+        responses: { 200: { description: 'Attachment removed and updated notice returned' } },
+      },
+    },
+    '/api/notices/{id}/attachments/{attachmentId}/download': {
+      get: {
+        summary: 'Download a specific notice attachment binary file by attachmentId or index',
+        tags: ['Notifications & Email Logs'],
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'attachmentId', in: 'path', required: true, schema: { type: 'string' } },
+        ],
+        responses: { 200: { description: 'Binary file attachment stream' } },
+      },
+    },
+    '/api/notices/{id}/attachments/{attachmentId}/preview': {
+      get: {
+        summary: 'Preview a specific notice attachment inline in browser (renders .docx as sanitized HTML)',
+        tags: ['Notifications & Email Logs'],
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'attachmentId', in: 'path', required: true, schema: { type: 'string' } },
+        ],
+        responses: { 200: { description: 'Inline binary or HTML preview stream' } },
+      },
+    },
+    '/api/notices/{id}/attachment/download': {
+      get: {
+        summary: 'Download primary notice attachment binary file (or specific file via ?attachmentId= / ?index=)',
+        tags: ['Notifications & Email Logs'],
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'attachmentId', in: 'query', schema: { type: 'string' } },
+          { name: 'index', in: 'query', schema: { type: 'integer' } },
+        ],
         responses: { 200: { description: 'Binary file attachment stream' } },
       },
     },
     '/api/notices/{id}/attachment/preview': {
       get: {
-        summary: 'Preview notice attachment inline in browser (renders .docx as sanitized HTML)',
+        summary: 'Preview primary notice attachment inline in browser (or specific file via ?attachmentId= / ?index=)',
         tags: ['Notifications & Email Logs'],
         security: [{ bearerAuth: [] }],
-        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'attachmentId', in: 'query', schema: { type: 'string' } },
+          { name: 'index', in: 'query', schema: { type: 'integer' } },
+        ],
         responses: { 200: { description: 'Inline binary or HTML preview stream' } },
       },
     },

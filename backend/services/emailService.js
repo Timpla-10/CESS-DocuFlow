@@ -702,13 +702,29 @@ const EmailService = {
     kind = 'notice',
     postedByOffice = 'College Secretary',
     fileName = null,
+    fileNames = null,
     recipientId = null,
   }) {
     const kindLabel = kind === 'minutes' ? 'Meeting Minutes' : 'Official Notice / Announcement';
     const bodyText = summary || content || 'A new college notice has been published in CESS DocuFlow.';
     const safeTitle = String(title || 'CESS DocuFlow Notice').replace(/[<>]/g, '');
     const safeSummary = String(bodyText).replace(/[<>]/g, '');
-    const safeFile = fileName ? String(fileName).replace(/[<>]/g, '') : null;
+    const safeOffice = String(postedByOffice || 'College Secretary').replace(/[<>]/g, '');
+
+    const normalizedFiles = Array.isArray(fileNames)
+      ? fileNames.map((f) => String(f || '').replace(/[<>]/g, '').trim()).filter(Boolean)
+      : [];
+    if (normalizedFiles.length === 0 && fileName) {
+      const single = String(fileName).replace(/[<>]/g, '').trim();
+      if (single) normalizedFiles.push(single);
+    }
+
+    const attachmentLabel =
+      normalizedFiles.length > 1
+        ? `Attachments (${normalizedFiles.length}): ${normalizedFiles.join(', ')}`
+        : normalizedFiles.length === 1
+          ? `Attachment: ${normalizedFiles[0]}`
+          : null;
 
     const contentHtml = `
       <h2 style="margin: 0 0 12px 0; font-size: 20px; font-weight: 700; color: #4C2882;">
@@ -716,11 +732,11 @@ const EmailService = {
       </h2>
       <p style="margin: 0 0 16px 0; font-size: 14px; line-height: 1.6; color: #4B5563;">
         Hello <strong>${name}</strong>,<br>
-        The <strong>${postedByOffice}</strong> has published a new ${kindLabel.toLowerCase()} for you on CESS DocuFlow.
+        The <strong>${safeOffice}</strong> has published a new ${kindLabel.toLowerCase()} for you on CESS DocuFlow.
       </p>
       <div style="background-color: #F5F3FF; border-left: 4px solid #6D28D9; padding: 16px; border-radius: 6px; margin: 20px 0;">
         <div style="font-size: 13px; color: #1F2937; line-height: 1.6; white-space: pre-line;">${safeSummary}</div>
-        ${safeFile ? `<div style="margin-top: 10px; font-size: 12px; color: #5B21B6; font-weight: 600;">Attachment: ${safeFile} (sign in to CESS DocuFlow to preview or download)</div>` : ''}
+        ${attachmentLabel ? `<div style="margin-top: 10px; font-size: 12px; color: #5B21B6; font-weight: 600;">${attachmentLabel} (sign in to CESS DocuFlow to preview or download)</div>` : ''}
       </div>
     `;
 
@@ -731,7 +747,7 @@ const EmailService = {
       notificationType: 'Notice_Minutes_Alert',
       subject: `[CESS DocuFlow] ${kindLabel}: ${safeTitle}`,
       html: wrapHtmlLayout(kindLabel, contentHtml),
-      text: `Hello ${name},\n\n${postedByOffice} published a new ${kindLabel}: ${safeTitle}\n\n${bodyText}${safeFile ? `\n\nAttachment: ${safeFile}` : ''}\n\nSign in to CESS DocuFlow to view full details.`,
+      text: `Hello ${name},\n\n${safeOffice} published a new ${kindLabel}: ${safeTitle}\n\n${bodyText}${attachmentLabel ? `\n\n${attachmentLabel}` : ''}\n\nSign in to CESS DocuFlow to view full details.`,
       eventCategory: 'announcement',
     });
   },

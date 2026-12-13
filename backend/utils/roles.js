@@ -34,6 +34,7 @@ const REVIEWER_ROLES = [
  * Intermediate reviewers (Chairperson, IDS Principal, OVCAA, VCAF, OVCSAS) may only endorse, return, or reject.
  */
 const FINAL_APPROVAL_ROLES = [ROLES.DEAN, ROLES.CHANCELLOR];
+const NOTICE_PUBLISHER_ROLES = [ROLES.SECRETARY, ROLES.DEAN];
 const ENDORSE_ONLY_REVIEWER_ROLES = [
   ROLES.CHAIRPERSON,
   ROLES.IDS_PRINCIPAL,
@@ -483,6 +484,9 @@ function canPerformAction(user, action, doc = null) {
     case 'manage_homepage_info':
     case 'manage_follow_up_rules':
       return user.role === ROLES.SECRETARY;
+
+    case 'manage_notices':
+      return NOTICE_PUBLISHER_ROLES.includes(user.role);
 
     case 'view_directory':
       return ALL_ROLES.includes(user.role);
@@ -1151,6 +1155,7 @@ module.exports = {
   REQUESTER_ROLES,
   REVIEWER_ROLES,
   FINAL_APPROVAL_ROLES,
+  NOTICE_PUBLISHER_ROLES,
   ENDORSE_ONLY_REVIEWER_ROLES,
   ROLE_OFFICE,
   ROLE_TO_OFFICE_NAME,
