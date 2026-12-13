@@ -357,14 +357,26 @@ function NotificationBell() {
   const allNotifications = myNotifications(db, user)
   const items = allNotifications.slice(0, 8)
   const unread = unreadCount(db, user)
+  const unreadIds = allNotifications
+    .filter((notification) => !notification.readBy.includes(user.id) && !notification.readBy.includes(notification.recipientId))
+    .map((notification) => notification.id)
+
+  useEffect(() => {
+    void api.refreshNotifications(user).catch(() => undefined)
+  }, [user])
+
+  useEffect(() => {
+    if (!open || unreadIds.length === 0) return
+    const timer = window.setTimeout(() => {
+      void api.markNotificationsRead(user, unreadIds).catch(() => undefined)
+    }, 1200)
+    return () => window.clearTimeout(timer)
+  }, [open, unreadIds.join(','), user])
 
   const toggle = () => {
     const next = !open
     setOpen(next)
-    if (next && unread > 0) {
-      const ids = myNotifications(db, user).filter((n) => !n.readBy.includes(user.id)).map((n) => n.id)
-      window.setTimeout(() => void api.markNotificationsRead(user, ids), 1200)
-    }
+    if (next) void api.refreshNotifications(user).catch(() => undefined)
   }
 
   return (
@@ -418,7 +430,7 @@ function NotificationBell() {
                         navigate(
                           n.docId
                             ? `/app/documents/${n.docId}`
-                            : n.kind === 'notice' && (user.role === 'secretary' || user.role === 'dean')
+                            : n.kind === 'notice'
                             ? '/app/notices'
                             : '/app',
                         )

@@ -14,7 +14,7 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { Field, Input, Select, Textarea } from '../../components/form'
@@ -100,6 +100,13 @@ export function NoticesPage() {
   const [viewingNotice, setViewingNotice] = useState<Notice | null>(null)
 
   const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), [])
+
+  useEffect(() => {
+    void api.refreshNotices().catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : 'Could not load announcements from the server.'
+      toast.error('Unable to Load Announcements', message)
+    })
+  }, [user.id, toast])
 
   // Audience helper for recipient permissions
   const matchesAudience = (noticeAudience: NoticeAudience | undefined): boolean => {
@@ -326,9 +333,13 @@ export function NoticesPage() {
     }
   }
 
-  const handleMarkAsRead = (n: Notice) => {
-    api.markNoticeRead(user, n.id)
-    toast.info('Marked as Read', `Marked "${n.title}" as read.`)
+  const handleMarkAsRead = async (n: Notice) => {
+    try {
+      await api.markNoticeRead(user, n.id)
+      toast.info('Marked as Read', `Marked "${n.title}" as read.`)
+    } catch (err: unknown) {
+      toast.error('Unable to Mark as Read', err instanceof Error ? err.message : 'Please try again.')
+    }
   }
 
   const handleDownload = (n: Notice) => {

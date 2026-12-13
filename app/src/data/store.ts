@@ -22,6 +22,8 @@ import type {
   FolderCategory,
   Notice,
   NoticeAudience,
+  NotificationKind,
+  NotificationLog,
   NoticeStatus,
   NotificationPreference,
   OfficeId,
@@ -779,24 +781,28 @@ export const api = {
     },
   ) => {
     const { files = [], ...noticeInput } = input
-    if (files.length > 0) {
-      if (!API_BASE_URL) {
-        throw new FriendlyError('Connect the backend to upload announcement attachments.')
+    if (API_BASE_URL) {
+      let body: BodyInit
+      let headers: HeadersInit | undefined
+      if (files.length > 0) {
+        const form = new FormData()
+        form.append('kind', noticeInput.kind)
+        form.append('status', noticeInput.status ?? 'published')
+        form.append('targetAudience', noticeInput.targetAudience ?? 'all')
+        form.append('publishDate', noticeInput.publishDate ?? '')
+        if (noticeInput.expiryDate) form.append('expiryDate', noticeInput.expiryDate)
+        form.append('title', noticeInput.title)
+        form.append('summary', noticeInput.summary)
+        if (noticeInput.content) form.append('content', noticeInput.content)
+        form.append('fileName', noticeInput.fileName)
+        files.forEach((file) => form.append('files', file, file.name))
+        body = form
+      } else {
+        body = JSON.stringify(noticeInput)
+        headers = { 'Content-Type': 'application/json' }
       }
-      const body = new FormData()
-      body.append('kind', noticeInput.kind)
-      body.append('status', noticeInput.status ?? 'published')
-      body.append('targetAudience', noticeInput.targetAudience ?? 'all')
-      body.append('publishDate', noticeInput.publishDate ?? '')
-      if (noticeInput.expiryDate) body.append('expiryDate', noticeInput.expiryDate)
-      body.append('title', noticeInput.title)
-      body.append('summary', noticeInput.summary)
-      if (noticeInput.content) body.append('content', noticeInput.content)
-      body.append('fileName', noticeInput.fileName)
-      files.forEach((file) => body.append('files', file, file.name))
-
-      return requestJson<{ notice?: Notice }>('/api/notices', { method: 'POST', body }).then((payload) => {
-        if (!payload.notice) throw new FriendlyError('The server did not confirm the announcement upload.')
+      return requestJson<{ notice?: Notice }>('/api/notices', { method: 'POST', headers, body }).then((payload) => {
+        if (!payload.notice) throw new FriendlyError('The server did not confirm the announcement.')
         return mutate((d) => {
           d.notices = d.notices.filter((notice) => notice.id !== payload.notice!.id)
           d.notices.unshift(payload.notice!)
@@ -804,7 +810,18 @@ export const api = {
         }, true)
       })
     }
+    if (files.length > 0) {
+      throw new FriendlyError('Connect the backend to upload announcement attachments.')
+    }
     return mutate((d, at) => engine.postNotice(d, user, noticeInput, at))
+  },
+
+  refreshNotices: async () => {
+    if (!API_BASE_URL) return
+    const payload = await requestJson<{ notices?: Notice[] }>('/api/notices?limit=200')
+    await mutate((d) => {
+      d.notices = Array.isArray(payload.notices) ? payload.notices : []
+    })
   },
 
   updateNotice: (
@@ -821,36 +838,109 @@ export const api = {
       expiryDate?: string
       content?: string
     },
-  ) => mutate((d) => engine.updateNotice(d, user, id, input)),
+  ) => {
+    if (API_BASE_URL) {
+      return requestJson<{ notice?: Notice }>(`/api/notices/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      }).then((payload) => {
+        if (!payload.notice) throw new FriendlyError('The server did not confirm the announcement update.')
+        return mutate((d) => {
+          d.notices = d.notices.map((notice) => notice.id === id ? payload.notice! : notice)
+          return payload.notice!
+        }, true)
+      })
+    }
+    return mutate((d) => engine.updateNotice(d, user, id, input))
+  },
 
-  publishNotice: (user: User, id: string) => mutate((d, at) => engine.publishDraftNotice(d, user, id, at)),
+  publishNotice: (user: User, id: string) => {
+    if (API_BASE_URL) {
+      return requestJson<{ notice?: Notice }>(`/api/notices/${encodeURIComponent(id)}/publish`, { method: 'POST' }).then((payload) => {
+        if (!payload.notice) throw new FriendlyError('The server did not confirm the announcement publication.')
+        return mutate((d) => {
+          d.notices = d.notices.map((notice) => notice.id === id ? payload.notice! : notice)
+          return payload.notice!
+        }, true)
+      })
+    }
+    return mutate((d, at) => engine.publishDraftNotice(d, user, id, at))
+  },
 
-  deleteNotice: (user: User, id: string) => mutate((d) => engine.deleteNotice(d, user, id)),
+  deleteNotice: (user: User, id: string) => {
+    if (API_BASE_URL) {
+      return requestJson<{ notice?: Notice }>(`/api/notices/${encodeURIComponent(id)}`, { method: 'DELETE' }).then(() =>
+        mutate((d) => {
+          d.notices = d.notices.filter((notice) => notice.id !== id)
+        }, true),
+      )
+    }
+    return mutate((d) => engine.deleteNotice(d, user, id))
+  },
+
+  refreshNotifications: async (user: User) => {
+    if (!API_BASE_URL) return
+    const payload = await requestJson<{ notifications?: Array<Record<string, unknown>> }>('/api/notifications?limit=50')
+    const mapped = (payload.notifications ?? []).map((raw): NotificationLog => {
+      const notificationType = String(raw.notification_type ?? raw.notificationType ?? '').toLowerCase()
+      const deliveryMethod = String(raw.delivery_method ?? raw.deliveryMethod ?? '').toLowerCase()
+      const read = Boolean(raw.is_read ?? raw.isRead)
+      const status = String(raw.status ?? '').toLowerCase()
+      let kind: NotificationKind = 'update'
+      if (notificationType.includes('notice') || notificationType.includes('announcement')) kind = 'notice'
+      else if (notificationType.includes('return')) kind = 'returned'
+      else if (notificationType.includes('reject')) kind = 'rejected'
+      else if (notificationType.includes('ready') || notificationType.includes('release')) kind = 'ready'
+      else if (notificationType.includes('reminder')) kind = 'reminder'
+      else if (notificationType.includes('submit')) kind = 'submitted'
+      return {
+        id: String(raw.notification_id ?? raw.id ?? ''),
+        kind,
+        recipientId: user.id,
+        recipientLabel: user.name,
+        recipientEmail: user.email,
+        docId: raw.document_id == null ? undefined : String(raw.document_id),
+        subject: String(raw.title ?? 'DocuFlow notification'),
+        body: String(raw.message ?? ''),
+        at: String(raw.created_at ?? raw.createdAt ?? new Date().toISOString()),
+        result: status === 'failed' ? 'failed' : 'sent',
+        readBy: read ? [user.id] : [],
+        channels: (deliveryMethod === 'email' ? ['email'] : deliveryMethod === 'both' ? ['email', 'in_system'] : ['in_system']) as NotificationLog['channels'],
+      }
+    }).filter((notification) => notification.id)
+    await mutate((d) => {
+      d.notifications = [
+        ...d.notifications.filter((notification) => notification.recipientId !== user.id),
+        ...mapped,
+      ]
+    })
+  },
+
+  markNotificationsRead: (user: User, ids: string[]) => {
+    const markLocalRead = () => mutate((d) => {
+      for (const n of d.notifications) if (ids.includes(n.id) && !n.readBy.includes(user.id)) n.readBy.push(user.id)
+    })
+    if (!API_BASE_URL || ids.length === 0) return markLocalRead()
+    return Promise.all(ids.map((id) => requestJson(`/api/notifications/${encodeURIComponent(id)}/read`, { method: 'PATCH' })))
+      .then(markLocalRead)
+  },
+
+  markNoticeRead: (user: User, id: string) => {
+    const markLocalRead = () => mutate((d) => {
+      const notice = d.notices.find((item) => item.id === id)
+      if (notice && !notice.readBy.includes(user.id)) notice.readBy.push(user.id)
+      for (const notification of d.notifications) {
+        if (notification.noticeId === id && !notification.readBy.includes(user.id)) notification.readBy.push(user.id)
+      }
+    })
+    if (API_BASE_URL) {
+      return requestJson(`/api/notices/${encodeURIComponent(id)}/read`, { method: 'POST' }).then(markLocalRead)
+    }
+    return markLocalRead()
+  },
 
   retryNotification: (user: User, id: string) => mutate((d) => engine.retryNotification(d, user, id)),
-
-  markNotificationsRead: (user: User, ids: string[]) =>
-    mutate((d) => {
-      for (const n of d.notifications) if (ids.includes(n.id) && !n.readBy.includes(user.id)) n.readBy.push(user.id)
-    }),
-
-  markNoticeRead: (user: User, id: string) =>
-    mutate((d) => {
-      const notice = d.notices.find((item) => item.id === id)
-      if (!notice) return
-      if (!notice.readBy.includes(user.id)) notice.readBy.push(user.id)
-
-      const label = notice.kind === 'notice' ? 'notice' : 'minutes of meeting'
-      const legacySubjects = new Set([
-        `New ${label} from the ${notice.postedByOffice}: ${notice.title}`,
-        `New ${label} from ${notice.postedByOffice}: ${notice.title}`,
-      ])
-      for (const notification of d.notifications) {
-        const matchesNotice = notification.noticeId === notice.id ||
-          (!notification.noticeId && notification.kind === 'notice' && notification.recipientId === user.id && legacySubjects.has(notification.subject))
-        if (matchesNotice && !notification.readBy.includes(user.id)) notification.readBy.push(user.id)
-      }
-    }),
 
   /** REQ-NOT-7: Toggle hybrid notification preferences (email, in-system, or both). */
   updateNotificationPreference: (user: User, preference: NotificationPreference) => {
