@@ -1105,14 +1105,16 @@ export function SignInPage() {
                     >
                       <option value="student">Student</option>
                       <option value="faculty">Faculty Member</option>
-                      <option value="chairperson">Department Chairperson</option>
+                      {regOrigin === 'CESS' && <option value="chairperson">Department Chairperson</option>}
                       {regOrigin === 'CESS' ? (
                         <option value="dean">College Dean</option>
                       ) : (
                         <option value="ids_principal">IDS Principal</option>
                       )}
-                      <option value="vcaf">OVCAF</option>
-                      <option value="ovcsas">OVCSAS</option>
+                      {regOrigin === 'CESS' && <>
+                        <option value="vcaf">OVCAF</option>
+                        <option value="ovcsas">OVCSAS</option>
+                      </>}
                     </select>
                     <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-3">
                       <ChevronDown
@@ -1141,7 +1143,7 @@ export function SignInPage() {
                         const nextOrigin = e.target.value as Origin
                         setRegOrigin(nextOrigin)
                         const roleUnavailableAtUnit =
-                          (nextOrigin === 'IDS' && regRole === 'dean') ||
+                          (nextOrigin === 'IDS' && ['chairperson', 'dean', 'vcaf', 'ovcsas'].includes(regRole)) ||
                           (nextOrigin === 'CESS' && regRole === 'ids_principal')
                         const nextRole = roleUnavailableAtUnit ? 'student' : regRole
                         if (roleUnavailableAtUnit) setRegRole(nextRole)
