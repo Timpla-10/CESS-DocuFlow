@@ -49,6 +49,8 @@ const AUDIENCE_TONES: Record<NoticeAudience, 'brand' | 'success' | 'warning' | '
   staff: 'neutral',
 }
 
+const MAX_NOTICE_ATTACHMENTS = 10
+
 export function NoticesPage() {
   const user = useUser()
   const db = useDb()
@@ -71,8 +73,7 @@ export function NoticesPage() {
   const [title, setTitle] = useState('')
   const [summary, setSummary] = useState('')
   const [content, setContent] = useState('')
-  const [fileName, setFileName] = useState('')
-  const [uploadedFile, setUploadedFile] = useState<File | null>(null)
+  const [uploadedFiles, setUploadedFiles] = useState<File[]>([])
   const [isPosting, setIsPosting] = useState(false)
   const [formErrors, setFormErrors] = useState<{ title?: string; summary?: string }>({})
 
@@ -180,8 +181,7 @@ export function NoticesPage() {
     setTitle('')
     setSummary('')
     setContent('')
-    setFileName('')
-    setUploadedFile(null)
+    setUploadedFiles([])
     setFormErrors({})
     setIsPostOpen(true)
   }
@@ -210,7 +210,8 @@ export function NoticesPage() {
         title: title.trim(),
         summary: summary.trim(),
         content: content.trim() || undefined,
-        fileName: fileName.trim() || `${title.replace(/\s+/g, '_')}.pdf`,
+        fileName: uploadedFiles.map((file) => file.name).join(', ') || `${title.replace(/\s+/g, '_')}.pdf`,
+        files: uploadedFiles,
       })
 
       if (requestedStatus === 'draft') {
@@ -232,6 +233,16 @@ export function NoticesPage() {
     } finally {
       setIsPosting(false)
     }
+  }
+
+  const addNoticeFiles = (selectedFiles: FileList | null) => {
+    if (!selectedFiles?.length) return
+    const incoming = Array.from(selectedFiles)
+    const remaining = MAX_NOTICE_ATTACHMENTS - uploadedFiles.length
+    if (incoming.length > remaining) {
+      toast.error('Attachment Limit Reached', `You can attach up to ${MAX_NOTICE_ATTACHMENTS} files per announcement.`)
+    }
+    if (remaining > 0) setUploadedFiles((current) => [...current, ...incoming.slice(0, remaining)])
   }
 
   const handleEditClick = (n: Notice) => {
@@ -735,7 +746,7 @@ export function NoticesPage() {
             />
           </Field>
 
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <label className="flex items-center justify-between gap-2 text-sm font-semibold text-ink-800">
               <span className="inline-flex items-center gap-1.5">
                 <Paperclip className="size-4 text-brand-700" aria-hidden />
@@ -744,71 +755,47 @@ export function NoticesPage() {
               <span className="text-xs font-normal text-ink-500">Optional</span>
             </label>
 
-            {fileName ? (
-              <div className="flex items-center justify-between rounded-xl bg-brand-50/70 p-3 ring-1 ring-inset ring-brand-200">
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-brand-600 text-white shadow-2xs">
-                    <FileText className="size-4" aria-hidden />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-bold text-brand-950">{fileName}</p>
-                    <p className="text-xs text-brand-700/80">
-                      {uploadedFile ? `${Math.round(uploadedFile.size / 1024)} KB` : 'Attached Official Document'}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <label className="cursor-pointer rounded-lg bg-white px-2.5 py-1 text-xs font-bold text-brand-700 ring-1 ring-inset ring-brand-200 hover:bg-brand-50 transition-colors">
-                    <span>Replace</span>
-                    <input
-                      type="file"
-                      accept=".pdf,.doc,.docx,.png,.jpg,.jpeg"
-                      className="sr-only"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0]
-                        if (file) {
-                          setUploadedFile(file)
-                          setFileName(file.name)
-                        }
-                      }}
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFileName('')
-                      setUploadedFile(null)
-                    }}
-                    className="grid size-7 place-items-center rounded-lg text-ink-500 hover:bg-danger-50 hover:text-danger-600 transition-colors"
-                    title="Remove attached file"
-                  >
-                    <X className="size-4" aria-hidden />
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <label className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-ink-200 bg-ink-50/40 p-5 text-center cursor-pointer hover:border-brand-400 hover:bg-brand-50/20 transition-all">
-                <UploadCloud className="size-8 text-brand-600 mb-2" aria-hidden />
-                <span className="text-xs font-bold text-brand-700">
-                  Click to select file or drag &amp; drop here
+            {uploadedFiles.map((file, index) => (
+              <div key={`${file.name}-${file.lastModified}-${index}`} className="flex min-w-0 items-center gap-3 rounded-xl bg-brand-50/70 p-3 ring-1 ring-inset ring-brand-200">
+                <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-brand-600 text-white shadow-2xs">
+                  <FileText className="size-4" aria-hidden />
                 </span>
-                <span className="mt-1 text-[11px] text-ink-500">
-                  PDF, Word (.docx), or images up to 25 MB
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-bold text-brand-950">{file.name}</p>
+                  <p className="text-xs text-brand-700/80">{Math.max(1, Math.round(file.size / 1024))} KB</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setUploadedFiles((current) => current.filter((_, fileIndex) => fileIndex !== index))}
+                  className="grid size-7 shrink-0 place-items-center rounded-lg text-ink-500 transition-colors hover:bg-danger-50 hover:text-danger-600"
+                  title={`Remove ${file.name}`}
+                  aria-label={`Remove ${file.name}`}
+                >
+                  <X className="size-4" aria-hidden />
+                </button>
+              </div>
+            ))}
+            {uploadedFiles.length < MAX_NOTICE_ATTACHMENTS && (
+              <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed border-ink-200 bg-ink-50/40 p-4 text-center transition-all hover:border-brand-400 hover:bg-brand-50/20">
+                <UploadCloud className="size-5 shrink-0 text-brand-600" aria-hidden />
+                <span className="text-xs font-bold text-brand-700">
+                  {uploadedFiles.length ? 'Add more files' : 'Click to select supporting files'}
                 </span>
                 <input
                   type="file"
+                  multiple
                   accept=".pdf,.doc,.docx,.png,.jpg,.jpeg"
                   className="sr-only"
                   onChange={(e) => {
-                    const file = e.target.files?.[0]
-                    if (file) {
-                      setUploadedFile(file)
-                      setFileName(file.name)
-                    }
+                    addNoticeFiles(e.currentTarget.files)
+                    e.currentTarget.value = ''
                   }}
                 />
               </label>
             )}
+            <p className="text-[11px] text-ink-500">
+              PDF, Word, or image files · up to {MAX_NOTICE_ATTACHMENTS} files · {uploadedFiles.length} selected
+            </p>
           </div>
         </form>
       </Dialog>

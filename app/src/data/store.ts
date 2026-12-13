@@ -20,6 +20,7 @@ import type {
   ExternalReturnOutcome,
   FacultyEntry,
   FolderCategory,
+  Notice,
   NoticeAudience,
   NoticeStatus,
   NotificationPreference,
@@ -774,8 +775,37 @@ export const api = {
       publishDate?: string
       expiryDate?: string
       content?: string
+      files?: File[]
     },
-  ) => mutate((d, at) => engine.postNotice(d, user, input, at)),
+  ) => {
+    const { files = [], ...noticeInput } = input
+    if (files.length > 0) {
+      if (!API_BASE_URL) {
+        throw new FriendlyError('Connect the backend to upload announcement attachments.')
+      }
+      const body = new FormData()
+      body.append('kind', noticeInput.kind)
+      body.append('status', noticeInput.status ?? 'published')
+      body.append('targetAudience', noticeInput.targetAudience ?? 'all')
+      body.append('publishDate', noticeInput.publishDate ?? '')
+      if (noticeInput.expiryDate) body.append('expiryDate', noticeInput.expiryDate)
+      body.append('title', noticeInput.title)
+      body.append('summary', noticeInput.summary)
+      if (noticeInput.content) body.append('content', noticeInput.content)
+      body.append('fileName', noticeInput.fileName)
+      files.forEach((file) => body.append('files', file, file.name))
+
+      return requestJson<{ notice?: Notice }>('/api/notices', { method: 'POST', body }).then((payload) => {
+        if (!payload.notice) throw new FriendlyError('The server did not confirm the announcement upload.')
+        return mutate((d) => {
+          d.notices = d.notices.filter((notice) => notice.id !== payload.notice!.id)
+          d.notices.unshift(payload.notice!)
+          return payload.notice!
+        }, true)
+      })
+    }
+    return mutate((d, at) => engine.postNotice(d, user, noticeInput, at))
+  },
 
   updateNotice: (
     user: User,
