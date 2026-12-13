@@ -890,10 +890,10 @@ const AccessControlService = {
       throw err;
     }
 
-    const attachments = [...(doc.document_attachments || doc.attachments || [])].sort(
+    const attachments = [...(doc.attachments || doc.document_attachment || [])].sort(
       (a, b) => new Date(a.uploaded_at || a.created_at || 0).getTime() - new Date(b.uploaded_at || b.created_at || 0).getTime()
     );
-    const history = [...(doc.document_history || doc.history || [])].sort(
+    const history = [...(doc.history || doc.document_history || [])].sort(
       (a, b) => new Date(a.action_timestamp || 0).getTime() - new Date(b.action_timestamp || 0).getTime()
     );
 
@@ -2229,8 +2229,9 @@ const AccessControlService = {
       returnInfo: doc.returnInfo,
       rejectionReason: doc.rejectionReason,
       rejectionInfo: doc.rejectionInfo,
-      history: doc.document_history || [],
-      timeline: doc.document_history || [],
+      history: doc.history || doc.document_history || [],
+      timeline: doc.timeline || doc.history || doc.document_history || [],
+      document_history: doc.document_history || [],
       attachments: doc.document_attachment || doc.attachments || [],
       signatures: await SignatureModel.listByDocument(doc.document_id).catch(() => []),
       notifications,
@@ -2439,16 +2440,25 @@ const AccessControlService = {
       ? await FileStorageService.createSignedDownloadUrl(storagePath)
       : null;
 
+    const resolvedAttachmentId = attachment.attachment_id || attachment.id;
+    const urls = DocumentModel.buildAttachmentUrls(
+      doc.document_id,
+      resolvedAttachmentId,
+      attachment.file_name,
+      attachment.file_type
+    );
+
     return {
       documentId: doc.document_id,
       controlNumber: doc.control_number,
-      attachmentId: attachment.attachment_id || attachment.id,
+      attachmentId: resolvedAttachmentId,
       fileName: attachment.file_name,
       fileType: attachment.file_type,
       fileSizeKb: attachment.file_size_kb,
       downloadUrl: signedUrl || attachment.file_url,
-      streamDownloadUrl: `/api/documents/${doc.document_id}/attachments/${attachment.attachment_id || attachment.id}/download?stream=true`,
-      previewUrl: `/api/documents/${doc.document_id}/attachments/${attachment.attachment_id || attachment.id}/preview`,
+      streamDownloadUrl: urls.streamDownloadUrl,
+      previewUrl: urls.previewUrl,
+      htmlPreviewUrl: urls.htmlPreviewUrl,
       hasStoredFile: Boolean(storagePath),
     };
   },
@@ -2534,13 +2544,20 @@ const AccessControlService = {
       });
 
       const attachmentId = created.attachment_id || created.id;
+      const urls = DocumentModel.buildAttachmentUrls(
+        doc.document_id,
+        attachmentId,
+        stored.fileName,
+        stored.mimeType
+      );
+      const uploadedBy = user.name || user.email || 'Requester';
       return {
         ...created,
         id: attachmentId,
         storagePath: stored.storagePath,
-        downloadUrl: `/api/documents/${doc.document_id}/attachments/${attachmentId}/download`,
-        streamDownloadUrl: `/api/documents/${doc.document_id}/attachments/${attachmentId}/download?stream=true`,
-        previewUrl: `/api/documents/${doc.document_id}/attachments/${attachmentId}/preview`,
+        ...urls,
+        uploaded_by: uploadedBy,
+        uploadedBy,
         sha256: stored.sha256,
       };
     }
@@ -2558,6 +2575,7 @@ const AccessControlService = {
 
     validateAttachmentFiles([file]);
 
+    const safeFileType = resolveSafeFileType(file);
     const created = await DocumentModel.addAttachment({
       document_id: doc.document_id,
       form_id: file.form_id,
@@ -2565,18 +2583,25 @@ const AccessControlService = {
       file_name: file.file_name,
       file_url: file.file_url || `/uploads/${doc.document_id}_rev${file.revision_no}_${Date.now()}.pdf`,
       ...(file.storage_path ? { storage_path: file.storage_path } : {}),
-      file_type: resolveSafeFileType(file),
+      file_type: safeFileType,
       file_size_kb: file.file_size_kb || 100,
     });
 
     const attachmentId = created.attachment_id || created.id;
+    const urls = DocumentModel.buildAttachmentUrls(
+      doc.document_id,
+      attachmentId,
+      created.file_name || file.file_name,
+      created.file_type || safeFileType
+    );
+    const uploadedBy = user.name || user.email || 'Requester';
     return {
       ...created,
       id: attachmentId,
       storagePath: file.storage_path || null,
-      downloadUrl: `/api/documents/${doc.document_id}/attachments/${attachmentId}/download`,
-      streamDownloadUrl: `/api/documents/${doc.document_id}/attachments/${attachmentId}/download?stream=true`,
-      previewUrl: `/api/documents/${doc.document_id}/attachments/${attachmentId}/preview`,
+      ...urls,
+      uploaded_by: uploadedBy,
+      uploadedBy,
     };
   },
 
