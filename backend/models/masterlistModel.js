@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const supabase = require('../config/database');
-const { getRoleLabel } = require('../utils/roles');
+const { getRoleLabel, normalizeRoleAlias, resolveOriginForRole } = require('../utils/roles');
 
 const TABLE = 'masterlist_entry';
 
@@ -29,8 +29,8 @@ function escapeIlikePattern(value) {
 function normalizeEntry(row) {
   if (!row) return null;
   const email = String(row.university_email || row.email || '').trim().toLowerCase();
-  const role = String(row.role || 'student').trim().toLowerCase();
-  const origin = String(row.origin || 'CESS').trim().toUpperCase() === 'IDS' ? 'IDS' : 'CESS';
+  const role = normalizeRoleAlias(row.role) || 'student';
+  const origin = resolveOriginForRole(role, row.origin, { strict: false });
   const idNumber = String(row.id_number ?? row.idNumber ?? '').trim();
   const isActive = row.is_active !== false;
   const claimedUserId = row.claimed_user_id || null;
@@ -209,8 +209,9 @@ const MasterlistModel = {
     const cleanIdNumber = idNumber !== undefined && idNumber !== null && String(idNumber).trim()
       ? String(idNumber).trim().slice(0, 50)
       : null;
-    const cleanRole = String(role || 'student').trim().toLowerCase();
-    const cleanOrigin = String(origin || 'CESS').trim().toUpperCase() === 'IDS' ? 'IDS' : 'CESS';
+    const cleanRole = normalizeRoleAlias(role) || 'student';
+    const hasExplicitOrigin = origin !== undefined && origin !== null && String(origin).trim() !== '';
+    const cleanOrigin = resolveOriginForRole(cleanRole, origin, { strict: hasExplicitOrigin });
     const cleanDept = String(department || 'CESS').trim().slice(0, 150);
     const cleanTerm = academicTerm ? String(academicTerm).trim().slice(0, 80) : null;
     const nowIso = new Date().toISOString();

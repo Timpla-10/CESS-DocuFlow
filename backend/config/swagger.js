@@ -508,9 +508,22 @@ Mindanao State University at Naawan
         },
       },
     },
+    '/api/auth/roles': {
+      get: {
+        summary: 'Get canonical institutional roles and allowed Unit/School (origin) options for registration',
+        description: 'Public metadata endpoint returning all supported roles (including ids_principal / IDS Principal) and their valid units (e.g., College Dean -> CESS only; IDS Principal -> IDS only; Faculty & Student -> CESS or IDS).',
+        tags: ['Auth'],
+        responses: {
+          200: {
+            description: 'Role catalog with allowedOrigins, defaultOrigin, aliases, and unit labels',
+          },
+        },
+      },
+    },
     '/api/auth/register': {
       post: {
         summary: 'Register a new account with automatic Masterlist scanning and password validation',
+        description: 'Enforces institutional @msunaawan.edu.ph email, password policy, role alias normalization (e.g., principal -> ids_principal), and Role <-> Unit/School constraints (College Dean is CESS-only; IDS Principal is IDS-only).',
         tags: ['Auth'],
         requestBody: {
           required: true,
@@ -527,9 +540,19 @@ Mindanao State University at Naawan
                   password: { type: 'string', example: 'StudentPass2026' },
                   confirmPassword: { type: 'string', example: 'StudentPass2026' },
                   idNumber: { type: 'string', example: '2026-0123' },
-                  requestedRole: { type: 'string', example: 'student' },
-                  department: { type: 'string', example: 'BSEd English' },
-                  origin: { type: 'string', enum: ['CESS', 'IDS'], example: 'CESS' },
+                  requestedRole: {
+                    type: 'string',
+                    enum: ['student', 'faculty', 'ids_principal', 'principal', 'chairperson', 'dean', 'secretary', 'ovcaa', 'vcaf', 'ovcsas', 'chancellor'],
+                    example: 'ids_principal',
+                    description: 'Canonical role or alias (e.g., principal -> ids_principal).',
+                  },
+                  department: { type: 'string', example: 'Integrated Developmental School' },
+                  origin: {
+                    type: 'string',
+                    enum: ['CESS', 'IDS'],
+                    example: 'IDS',
+                    description: 'Must match allowed Unit/School for the selected role (College Dean: CESS only; IDS Principal: IDS only).',
+                  },
                 },
               },
             },
@@ -537,8 +560,8 @@ Mindanao State University at Naawan
         },
         responses: {
           201: { description: 'Matched on official masterlist — automatically verified and activated' },
-          202: { description: 'Not found on masterlist — queued for College Secretary verification' },
-          400: { description: 'Validation error (invalid @msunaawan.edu.ph email, password policy violation, or masterlist ID mismatch)' },
+          202: { description: 'Not found on masterlist — queued for College Secretary verification (retaining requestedRole & requestedOrigin)' },
+          400: { description: 'Validation error (invalid email, password policy violation, unsupported role, invalid role-unit pair INVALID_ROLE_ORIGIN, or masterlist ID mismatch)' },
           409: { description: 'Conflict: email already registered or ID number linked to another email on masterlist' },
         },
       },

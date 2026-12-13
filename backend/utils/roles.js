@@ -42,24 +42,190 @@ const ENDORSE_ONLY_REVIEWER_ROLES = [
   ROLES.OVCSAS,
 ];
 
+const ORIGIN_LABELS = {
+  CESS: 'CESS Main Campus',
+  IDS: 'Integrated Developmental School',
+};
+
+/**
+ * Institutional Role <-> Unit/School (`origin`) constraints:
+ * - College Dean exists only under CESS (no College Dean in IDS)
+ * - IDS Principal belongs strictly to IDS
+ * - Faculty and Student may belong to either CESS or IDS
+ * - CESS/University-level offices belong to CESS
+ */
+const ROLE_ALLOWED_ORIGINS = {
+  [ROLES.STUDENT]: ['CESS', 'IDS'],
+  [ROLES.FACULTY]: ['CESS', 'IDS'],
+  [ROLES.IDS_PRINCIPAL]: ['IDS'],
+  [ROLES.DEAN]: ['CESS'],
+  [ROLES.CHAIRPERSON]: ['CESS'],
+  [ROLES.SECRETARY]: ['CESS'],
+  [ROLES.OVCAA]: ['CESS'],
+  [ROLES.VCAF]: ['CESS'],
+  [ROLES.OVCSAS]: ['CESS'],
+  [ROLES.CHANCELLOR]: ['CESS'],
+};
+
+const ROLE_ALIASES = {
+  student: ROLES.STUDENT,
+  faculty: ROLES.FACULTY,
+  cess_faculty: ROLES.FACULTY,
+  'cess faculty': ROLES.FACULTY,
+  ids_faculty: ROLES.FACULTY,
+  'ids faculty': ROLES.FACULTY,
+  ids_principal: ROLES.IDS_PRINCIPAL,
+  'ids principal': ROLES.IDS_PRINCIPAL,
+  'ids-principal': ROLES.IDS_PRINCIPAL,
+  principal: ROLES.IDS_PRINCIPAL,
+  school_principal: ROLES.IDS_PRINCIPAL,
+  'school principal': ROLES.IDS_PRINCIPAL,
+  dean: ROLES.DEAN,
+  college_dean: ROLES.DEAN,
+  'college dean': ROLES.DEAN,
+  chairperson: ROLES.CHAIRPERSON,
+  dept_chairperson: ROLES.CHAIRPERSON,
+  department_chairperson: ROLES.CHAIRPERSON,
+  'department chairperson': ROLES.CHAIRPERSON,
+  chair: ROLES.CHAIRPERSON,
+  secretary: ROLES.SECRETARY,
+  college_secretary_admin: ROLES.SECRETARY,
+  college_secretary: ROLES.SECRETARY,
+  'college secretary': ROLES.SECRETARY,
+  cess_secretary: ROLES.SECRETARY,
+  ovcaa: ROLES.OVCAA,
+  vcaf: ROLES.VCAF,
+  ovcaf: ROLES.VCAF,
+  ovcsas: ROLES.OVCSAS,
+  chancellor: ROLES.CHANCELLOR,
+};
+
+/**
+ * Normalizes role strings & common aliases (e.g., 'principal', 'IDS_Principal', 'College_Dean')
+ * to canonical app role names from `ALL_ROLES`, or `null` if unsupported.
+ */
+function normalizeRoleAlias(role) {
+  if (role === undefined || role === null) return null;
+  const raw = String(role).trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!raw) return null;
+  if (ALL_ROLES.includes(raw)) return raw;
+  if (Object.prototype.hasOwnProperty.call(ROLE_ALIASES, raw)) {
+    return ROLE_ALIASES[raw];
+  }
+  const underscored = raw.replace(/[\s-]+/g, '_');
+  if (ALL_ROLES.includes(underscored)) return underscored;
+  if (Object.prototype.hasOwnProperty.call(ROLE_ALIASES, underscored)) {
+    return ROLE_ALIASES[underscored];
+  }
+  return null;
+}
+
+function normalizeOriginInput(origin) {
+  if (origin === undefined || origin === null) return null;
+  const raw = String(origin).trim();
+  if (!raw) return null;
+  const upper = raw.toUpperCase();
+  if (
+    upper === 'IDS' ||
+    upper === 'INTEGRATED DEVELOPMENTAL SCHOOL' ||
+    upper === 'IDS CAMPUS'
+  ) {
+    return 'IDS';
+  }
+  if (
+    upper === 'CESS' ||
+    upper === 'CESS MAIN CAMPUS' ||
+    upper === 'COLLEGE OF EDUCATION AND SOCIAL SCIENCES'
+  ) {
+    return 'CESS';
+  }
+  return 'INVALID';
+}
+
+function getAllowedOriginsForRole(role) {
+  const canonical = normalizeRoleAlias(role);
+  const allowed = (canonical && ROLE_ALLOWED_ORIGINS[canonical]) || ['CESS'];
+  return [...allowed];
+}
+
+function getDefaultOriginForRole(role) {
+  const raw = String(role || '').trim().toLowerCase();
+  if (raw === 'ids_faculty' || raw === 'ids faculty') return 'IDS';
+  return getAllowedOriginsForRole(role)[0] || 'CESS';
+}
+
+/**
+ * Validates and resolves Unit/School (`origin`) for a role.
+ * - Defaults to the role's canonical unit when `requestedOrigin` is omitted
+ *   (e.g., `ids_principal` -> `'IDS'`, `dean` -> `'CESS'`).
+ * - When `strict` is true, rejects invalid role-unit pairs with 400 (`INVALID_ROLE_ORIGIN`).
+ * - When `strict` is false, coerces to the role's permitted unit cleanly.
+ */
+function resolveOriginForRole(role, requestedOrigin, { strict = true } = {}) {
+  const canonical = normalizeRoleAlias(role) || ROLES.STUDENT;
+  const allowed = getAllowedOriginsForRole(canonical);
+  const normalizedOrigin = normalizeOriginInput(requestedOrigin);
+
+  if (normalizedOrigin === null) {
+    return getDefaultOriginForRole(role);
+  }
+
+  if (normalizedOrigin === 'INVALID') {
+    if (strict) {
+      const err = new Error(
+        `Invalid Unit/School '${requestedOrigin}'. Permitted values: CESS, IDS.`
+      );
+      err.status = 400;
+      err.code = 'INVALID_ORIGIN';
+      throw err;
+    }
+    return allowed[0];
+  }
+
+  if (!allowed.includes(normalizedOrigin)) {
+    if (strict) {
+      let message;
+      if (canonical === ROLES.DEAN && normalizedOrigin === 'IDS') {
+        message =
+          'College Dean is only available under CESS Main Campus (CESS). Integrated Developmental School (IDS) does not have a College Dean.';
+      } else if (canonical === ROLES.IDS_PRINCIPAL && normalizedOrigin === 'CESS') {
+        message =
+          'IDS Principal must be assigned to Integrated Developmental School (IDS), not CESS.';
+      } else {
+        const roleName = getRoleLabel(canonical, allowed[0]);
+        const allowedText = allowed.map((u) => `${ORIGIN_LABELS[u]} (${u})`).join(' or ');
+        message = `${roleName} is only available under ${allowedText} (cannot be assigned to ${normalizedOrigin}).`;
+      }
+      const err = new Error(message);
+      err.status = 400;
+      err.code = 'INVALID_ROLE_ORIGIN';
+      throw err;
+    }
+    return allowed[0];
+  }
+
+  return normalizedOrigin;
+}
+
 /** Maps app role + origin to supabase_schema.sql `user_role_name` enum */
 function toDbRoleName(role, origin = 'CESS') {
-  const normalized = (role || '').toLowerCase();
-  if (normalized === 'student') return 'Student';
-  if (normalized === 'faculty' || normalized === 'cess_faculty') {
-    return origin === 'IDS' ? 'IDS_Faculty' : 'CESS_Faculty';
+  const raw = String(role || '').trim().toLowerCase();
+  if (raw === 'ids_faculty' || raw === 'ids faculty') return 'IDS_Faculty';
+  if (raw === 'cess_faculty' || raw === 'cess faculty') return 'CESS_Faculty';
+
+  const normalized = normalizeRoleAlias(raw) || raw;
+  if (normalized === ROLES.STUDENT) return 'Student';
+  if (normalized === ROLES.FACULTY) {
+    return normalizeOriginInput(origin) === 'IDS' ? 'IDS_Faculty' : 'CESS_Faculty';
   }
-  if (normalized === 'ids_faculty') return 'IDS_Faculty';
-  if (normalized === 'ids_principal') return 'IDS_Principal';
-  if (normalized === 'chairperson' || normalized === 'dept_chairperson') return 'Dept_Chairperson';
-  if (normalized === 'dean' || normalized === 'college_dean') return 'College_Dean';
-  if (normalized === 'ovcaa') return 'OVCAA';
-  if (normalized === 'vcaf' || normalized === 'ovcaf') return 'VCAF';
-  if (normalized === 'ovcsas') return 'OVCSAS';
-  if (normalized === 'chancellor') return 'Chancellor';
-  if (normalized === 'secretary' || normalized === 'college_secretary_admin') {
-    return 'College_Secretary_Admin';
-  }
+  if (normalized === ROLES.IDS_PRINCIPAL) return 'IDS_Principal';
+  if (normalized === ROLES.CHAIRPERSON) return 'Dept_Chairperson';
+  if (normalized === ROLES.DEAN) return 'College_Dean';
+  if (normalized === ROLES.OVCAA) return 'OVCAA';
+  if (normalized === ROLES.VCAF) return 'VCAF';
+  if (normalized === ROLES.OVCSAS) return 'OVCSAS';
+  if (normalized === ROLES.CHANCELLOR) return 'Chancellor';
+  if (normalized === ROLES.SECRETARY) return 'College_Secretary_Admin';
   return 'Student';
 }
 
@@ -117,8 +283,9 @@ const ROLE_OFFICE = {
 };
 
 function getRoleLabel(role, origin) {
-  if (role === ROLES.FACULTY) {
-    return origin === 'IDS' ? 'IDS Faculty' : 'CESS Faculty';
+  const canonical = normalizeRoleAlias(role) || role;
+  if (canonical === ROLES.FACULTY) {
+    return normalizeOriginInput(origin) === 'IDS' ? 'IDS Faculty' : 'CESS Faculty';
   }
   const labels = {
     student: 'Student',
@@ -131,7 +298,50 @@ function getRoleLabel(role, origin) {
     ovcsas: 'OVCSAS',
     chancellor: 'Chancellor',
   };
-  return labels[role] || role;
+  return labels[canonical] || role;
+}
+
+/**
+ * Returns the canonical role catalog and valid Unit/School (`origin`) options for registration/admin UIs.
+ */
+function getRegistrationRoleCatalog() {
+  const orderedRoles = [
+    ROLES.STUDENT,
+    ROLES.FACULTY,
+    ROLES.IDS_PRINCIPAL,
+    ROLES.CHAIRPERSON,
+    ROLES.DEAN,
+    ROLES.SECRETARY,
+    ROLES.OVCAA,
+    ROLES.VCAF,
+    ROLES.OVCSAS,
+    ROLES.CHANCELLOR,
+  ];
+
+  const publicAliases = {
+    [ROLES.IDS_PRINCIPAL]: ['principal', 'ids_principal'],
+    [ROLES.DEAN]: ['dean', 'college_dean'],
+    [ROLES.CHAIRPERSON]: ['chairperson', 'dept_chairperson'],
+    [ROLES.SECRETARY]: ['secretary', 'college_secretary_admin'],
+  };
+
+  return orderedRoles.map((role) => {
+    const allowedOrigins = getAllowedOriginsForRole(role);
+    const defaultOrigin = allowedOrigins[0];
+    return {
+      role,
+      label: getRoleLabel(role, defaultOrigin),
+      aliases: publicAliases[role] || [role],
+      dbRoleName: toDbRoleName(role, defaultOrigin),
+      allowedOrigins,
+      defaultOrigin,
+      units: allowedOrigins.map((code) => ({
+        code,
+        label: ORIGIN_LABELS[code] || code,
+      })),
+      requiresSecretaryVerification: !REQUESTER_ROLES.includes(role),
+    };
+  });
 }
 
 function isInstitutionalEmail(email) {
@@ -944,9 +1154,17 @@ module.exports = {
   ENDORSE_ONLY_REVIEWER_ROLES,
   ROLE_OFFICE,
   ROLE_TO_OFFICE_NAME,
+  ORIGIN_LABELS,
+  ROLE_ALLOWED_ORIGINS,
   CESS_BASE_ROUTE,
   IDS_BASE_ROUTE,
   HIGHER_APPROVAL_OFFICES,
+  normalizeRoleAlias,
+  normalizeOriginInput,
+  getAllowedOriginsForRole,
+  getDefaultOriginForRole,
+  resolveOriginForRole,
+  getRegistrationRoleCatalog,
   toDbRoleName,
   fromDbRoleName,
   getRoleLabel,

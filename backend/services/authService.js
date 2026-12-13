@@ -9,6 +9,11 @@ const {
   ROLES,
   ALL_ROLES,
   ROLE_TO_OFFICE_NAME,
+  ORIGIN_LABELS,
+  normalizeRoleAlias,
+  normalizeOriginInput,
+  resolveOriginForRole,
+  getRegistrationRoleCatalog,
   toDbRoleName,
   getRoleLabel,
   isInstitutionalEmail,
@@ -81,6 +86,7 @@ const customPasswordHashes = new Map(); // email -> sha256(password)
 const securityAuditLogs = []; // Sanitized security event log entries
 const userManagementAuditLogs = []; // PB-43: Traceable user, role, & whitelist audit log entries
 const pendingRequestedRoles = new Map(); // email -> requestedRole captured during unapproved registration
+const pendingRequestedOrigins = new Map(); // email -> requestedOrigin ('CESS' | 'IDS') captured during unapproved registration
 
 function createPolicyError(message) {
   const err = new Error(message);
@@ -166,10 +172,11 @@ const PRIVILEGED_ROLES = new Set([
 ]);
 
 function assertValidRole(role) {
-  const normalized = String(role || '').trim().toLowerCase();
-  if (!ALL_ROLES.includes(normalized)) {
+  const normalized = normalizeRoleAlias(role);
+  if (!normalized || !ALL_ROLES.includes(normalized)) {
     const err = new Error(`Invalid role '${role}'. Permitted roles: ${ALL_ROLES.join(', ')}.`);
     err.status = 400;
+    err.code = 'INVALID_ROLE';
     throw err;
   }
   return normalized;
@@ -586,6 +593,7 @@ async function provisionVerifiedUser({
   id_number,
   role,
   requestedRole = undefined,
+  requestedOrigin = undefined,
   origin = 'CESS',
   department = 'CESS',
   accountStatus = 'Active',
@@ -593,8 +601,8 @@ async function provisionVerifiedUser({
   accountClaimed = undefined,
 }) {
   const cleanEmail = email.trim().toLowerCase();
-  const safeRole = ALL_ROLES.includes(role) ? role : ROLES.STUDENT;
-  const safeOrigin = origin === 'IDS' ? 'IDS' : 'CESS';
+  const safeRole = normalizeRoleAlias(role) || ROLES.STUDENT;
+  const safeOrigin = resolveOriginForRole(safeRole, origin, { strict: false });
   const safeDepartment = String(department || 'CESS').trim().slice(0, 150) || 'CESS';
   const dbRoleName = toDbRoleName(safeRole, safeOrigin);
   const { primary: rolePassword, validSet } = getPasswordsForRole(safeRole, safeOrigin, cleanEmail);
@@ -623,6 +631,7 @@ async function provisionVerifiedUser({
         accountClaimed: accountClaimed !== undefined ? Boolean(accountClaimed) : true,
         ...(resolvedIdNumber ? { idNumber: resolvedIdNumber } : {}),
         ...(requestedRole !== undefined ? { requestedRole: requestedRole || null } : {}),
+        ...(requestedOrigin !== undefined ? { requestedOrigin: requestedOrigin || null } : {}),
       },
     });
     if (authErr) {
@@ -664,6 +673,9 @@ async function provisionVerifiedUser({
     }
     if (requestedRole !== undefined) {
       nextMetadata.requestedRole = requestedRole || null;
+    }
+    if (requestedOrigin !== undefined) {
+      nextMetadata.requestedOrigin = requestedOrigin || null;
     }
     if (hasExplicitIdNumber) {
       nextMetadata.idNumber = resolvedIdNumber;
@@ -1718,6 +1730,17 @@ const AuthService = {
       fieldLabel: 'password',
     });
 
+    // Validate claimed role alias and Role <-> Unit/School (`origin`) compatibility
+    const rawRoleInput = input.requestedRole ?? input.role;
+    const claimedRole =
+      rawRoleInput !== undefined && rawRoleInput !== null && String(rawRoleInput).trim() !== ''
+        ? assertValidRole(rawRoleInput)
+        : ROLES.STUDENT;
+    const rawOriginInput = input.origin ?? input.unit;
+    const claimedOrigin = resolveOriginForRole(claimedRole, rawOriginInput, {
+      strict: rawOriginInput !== undefined && rawOriginInput !== null && String(rawOriginInput).trim() !== '',
+    });
+
     const existingUser = await UserModel.findByEmail(cleanEmail);
     const neutralPendingResponse = () => ({
       status: 'pending',
@@ -1830,8 +1853,12 @@ const AuthService = {
     // 2. Match found in Masterlist (or legacy unclaimed whitelisted row) -> Auto-Verify & Activate immediately!
     if (masterlistScan.matched || isLegacyUnclaimedWhitelist) {
       const matchedEntry = masterlistScan.entry;
-      const officialRole = matchedEntry?.role || existingUser?.role || ROLES.STUDENT;
-      const officialOrigin = matchedEntry?.origin || existingUser?.origin || (input.origin === 'IDS' ? 'IDS' : 'CESS');
+      const officialRole = normalizeRoleAlias(matchedEntry?.role || existingUser?.role || ROLES.STUDENT) || ROLES.STUDENT;
+      const officialOrigin = resolveOriginForRole(
+        officialRole,
+        matchedEntry?.origin || existingUser?.origin || claimedOrigin,
+        { strict: false }
+      );
       const officialDepartment =
         matchedEntry?.department || existingUser?.department || cleanDepartment || 'CESS';
       const officialIdNumber =
@@ -1892,11 +1919,10 @@ const AuthService = {
 
     // 3. Not on Masterlist -> Queue safely in Pending_Verification for College Secretary review.
     // PB-43 Security Criterion: Unapproved users cannot self-assign privileged roles.
-    const rawClaimedRole = String(input.requestedRole || input.role || ROLES.STUDENT).trim().toLowerCase();
-    const claimedRole = ALL_ROLES.includes(rawClaimedRole) ? rawClaimedRole : ROLES.STUDENT;
     const isPrivilegedClaim = PRIVILEGED_ROLES.has(claimedRole);
     const safePendingRole = claimedRole === ROLES.FACULTY ? ROLES.FACULTY : ROLES.STUDENT;
     pendingRequestedRoles.set(cleanEmail, claimedRole);
+    pendingRequestedOrigins.set(cleanEmail, claimedOrigin);
 
     let pendingUser;
     try {
@@ -1907,7 +1933,8 @@ const AuthService = {
         idNumber: cleanIdNumber || undefined,
         role: safePendingRole,
         requestedRole: claimedRole,
-        origin: input.origin === 'IDS' ? 'IDS' : 'CESS',
+        requestedOrigin: claimedOrigin,
+        origin: claimedOrigin,
         department: cleanDepartment,
         accountStatus: 'Pending_Verification',
         isWhitelisted: false,
@@ -1946,7 +1973,7 @@ const AuthService = {
     await EmailService.sendRegistrationQueuedEmail({
       to: cleanEmail,
       name: cleanName,
-      requestedRole: safePendingRole,
+      requestedRole: claimedRole,
       department: cleanDepartment,
     }).catch((mailErr) => {
       console.warn(`[Nodemailer] Warning: Could not deliver queued registration email to ${cleanEmail}:`, mailErr.message);
@@ -1980,7 +2007,14 @@ const AuthService = {
 
     const verifiedRole = overrides.role ? assertValidRole(overrides.role) : reg.role;
     const verifiedDepartment = overrides.department || reg.department;
-    const verifiedOrigin = overrides.origin ? (String(overrides.origin).toUpperCase() === 'IDS' ? 'IDS' : 'CESS') : (reg.origin || 'CESS');
+    const rawOriginOverride = overrides.origin ?? overrides.unit;
+    const hasExplicitOriginOverride =
+      rawOriginOverride !== undefined && rawOriginOverride !== null && String(rawOriginOverride).trim() !== '';
+    const verifiedOrigin = resolveOriginForRole(
+      verifiedRole,
+      hasExplicitOriginOverride ? rawOriginOverride : reg.origin,
+      { strict: hasExplicitOriginOverride }
+    );
 
     const verifiedIdNumber =
       overrides.idNumber !== undefined || overrides.id_number !== undefined
@@ -1995,13 +2029,16 @@ const AuthService = {
       idNumber: verifiedIdNumber,
       role: verifiedRole,
       requestedRole: null,
+      requestedOrigin: null,
       origin: verifiedOrigin,
       department: verifiedDepartment,
       accountStatus: 'Active',
       isWhitelisted: true,
     });
 
-    pendingRequestedRoles.delete(String(reg.email || '').toLowerCase());
+    const regEmailKey = String(reg.email || '').toLowerCase();
+    pendingRequestedRoles.delete(regEmailKey);
+    pendingRequestedOrigins.delete(regEmailKey);
 
     recordUserManagementEvent({
       action: 'registration_approved',
@@ -2058,7 +2095,9 @@ const AuthService = {
 
     await UserModel.revokeUserOffices(registrationId);
     await SessionModel.revokeAllUserSessions(registrationId);
-    pendingRequestedRoles.delete(String(reg.email || '').toLowerCase());
+    const rejEmailKey = String(reg.email || '').toLowerCase();
+    pendingRequestedRoles.delete(rejEmailKey);
+    pendingRequestedOrigins.delete(rejEmailKey);
 
     const updated = await UserModel.findById(registrationId);
 
@@ -2125,9 +2164,20 @@ const AuthService = {
       }
       seenEmails.add(cleanEmail);
 
-      const candidateRole = String(item.role || ROLES.STUDENT).trim().toLowerCase();
-      if (!ALL_ROLES.includes(candidateRole)) {
+      const candidateRole = normalizeRoleAlias(item.role || ROLES.STUDENT);
+      if (!candidateRole || !ALL_ROLES.includes(candidateRole)) {
         invalidEntries.push({ email: cleanEmail, reason: `Unsupported role '${item.role}'.` });
+        continue;
+      }
+
+      const rawItemOrigin = item.origin ?? item.unit;
+      let cleanOrigin;
+      try {
+        cleanOrigin = resolveOriginForRole(candidateRole, rawItemOrigin, {
+          strict: rawItemOrigin !== undefined && rawItemOrigin !== null && String(rawItemOrigin).trim() !== '',
+        });
+      } catch (originErr) {
+        invalidEntries.push({ email: cleanEmail, reason: originErr.message });
         continue;
       }
 
@@ -2160,7 +2210,6 @@ const AuthService = {
         });
         continue;
       }
-      const cleanOrigin = String(item.origin || 'CESS').toUpperCase() === 'IDS' ? 'IDS' : 'CESS';
       const cleanName = String(item.name || existingUser?.name || existingMaster?.name || cleanEmail).trim();
       const cleanDept = String(item.department || existingUser?.department || existingMaster?.department || 'CESS').trim();
 
@@ -2313,7 +2362,10 @@ const AuthService = {
       err.code = 'MASTERLIST_CLAIM_CONFLICT';
       throw err;
     }
-    const cleanOrigin = String(input.origin || 'CESS').toUpperCase() === 'IDS' ? 'IDS' : 'CESS';
+    const rawWlOrigin = input.origin ?? input.unit;
+    const cleanOrigin = resolveOriginForRole(safeRole, rawWlOrigin, {
+      strict: rawWlOrigin !== undefined && rawWlOrigin !== null && String(rawWlOrigin).trim() !== '',
+    });
     const cleanName = String(input.name || existingUser?.name || 'University User').trim();
     const cleanDept = String(input.department || existingUser?.department || 'CESS').trim();
 
@@ -2429,11 +2481,12 @@ const AuthService = {
 
   _resetPendingRequestedRolesCache() {
     pendingRequestedRoles.clear();
+    pendingRequestedOrigins.clear();
   },
 
   /**
    * Lists pending registration requests enriched with the applicant's original `requestedRole`
-   * (hydrated from in-memory cache or Supabase Auth `user_metadata.requestedRole` across cold starts)
+   * and `requestedOrigin` (hydrated from in-memory cache or Supabase Auth `user_metadata` across cold starts)
    * while keeping their database `role` strictly capped to `student` / `faculty` until Secretary approval.
    */
   async listPendingRegistrations() {
@@ -2442,7 +2495,7 @@ const AuthService = {
 
     const missingMetadata = pending.filter((u) => {
       const emailKey = String(u?.email || '').trim().toLowerCase();
-      return u?.id && (!emailKey || !pendingRequestedRoles.has(emailKey));
+      return u?.id && (!emailKey || !pendingRequestedRoles.has(emailKey) || !pendingRequestedOrigins.has(emailKey));
     });
 
     if (missingMetadata.length > 0 && typeof supabase.auth?.admin?.getUserById === 'function') {
@@ -2454,10 +2507,14 @@ const AuthService = {
             try {
               const { data, error } = await supabase.auth.admin.getUserById(u.id);
               if (error || !data?.user?.user_metadata) return;
-              const rawReqRole = String(data.user.user_metadata.requestedRole || '').trim().toLowerCase();
-              if (rawReqRole && ALL_ROLES.includes(rawReqRole)) {
-                const emailKey = String(u.email || '').trim().toLowerCase();
-                if (emailKey) pendingRequestedRoles.set(emailKey, rawReqRole);
+              const emailKey = String(u.email || '').trim().toLowerCase();
+              const rawReqRole = normalizeRoleAlias(data.user.user_metadata.requestedRole);
+              if (rawReqRole && ALL_ROLES.includes(rawReqRole) && emailKey) {
+                pendingRequestedRoles.set(emailKey, rawReqRole);
+              }
+              const rawReqOrigin = normalizeOriginInput(data.user.user_metadata.requestedOrigin);
+              if ((rawReqOrigin === 'CESS' || rawReqOrigin === 'IDS') && emailKey) {
+                pendingRequestedOrigins.set(emailKey, rawReqOrigin);
               }
             } catch {
               // Best-effort hydration; never fail pending listing when Auth Admin lookup is unavailable
@@ -2472,14 +2529,21 @@ const AuthService = {
       const storedRequested = emailKey ? pendingRequestedRoles.get(emailKey) : null;
       const requestedRole = storedRequested && ALL_ROLES.includes(storedRequested)
         ? storedRequested
-        : (u.requestedRole && ALL_ROLES.includes(String(u.requestedRole).toLowerCase())
-          ? String(u.requestedRole).toLowerCase()
-          : u.role);
+        : (normalizeRoleAlias(u.requestedRole) || u.role);
+      const storedOrigin = emailKey ? pendingRequestedOrigins.get(emailKey) : null;
+      const resolvedOrigin = resolveOriginForRole(
+        requestedRole,
+        storedOrigin || u.requestedOrigin || u.origin,
+        { strict: false }
+      );
       return {
         ...u,
+        origin: resolvedOrigin,
+        requestedOrigin: resolvedOrigin,
+        requested_origin: resolvedOrigin,
         requestedRole,
         requested_role: requestedRole,
-        requestedRoleLabel: getRoleLabel(requestedRole, u.origin),
+        requestedRoleLabel: getRoleLabel(requestedRole, resolvedOrigin),
         roleClaimedRequiresVerification: Boolean(requestedRole && requestedRole !== u.role),
       };
     });
@@ -2583,6 +2647,13 @@ const AuthService = {
     };
   },
 
+  getRegistrationRoleCatalog() {
+    return {
+      roles: getRegistrationRoleCatalog(),
+      units: Object.entries(ORIGIN_LABELS).map(([code, label]) => ({ code, label })),
+    };
+  },
+
   /**
    * PB-02 & PB-43: Admin (College Secretary) creates a new user (duplicate-protected)
    * or updates an explicit existing user by ID.
@@ -2603,7 +2674,9 @@ const AuthService = {
 
     const targetId = input.id || input.userId || null;
     const verifiedRole = input.role ? assertValidRole(input.role) : ROLES.STUDENT;
-    const safeOrigin = String(input.origin || 'CESS').toUpperCase() === 'IDS' ? 'IDS' : 'CESS';
+    const rawSaveOrigin = input.origin ?? input.unit;
+    const hasExplicitSaveOrigin =
+      rawSaveOrigin !== undefined && rawSaveOrigin !== null && String(rawSaveOrigin).trim() !== '';
 
     const existingByEmail = await UserModel.findByEmail(cleanEmail);
     if (!targetId && existingByEmail) {
@@ -2631,6 +2704,12 @@ const AuthService = {
       err.status = 404;
       throw err;
     }
+
+    const safeOrigin = resolveOriginForRole(
+      verifiedRole,
+      hasExplicitSaveOrigin ? rawSaveOrigin : before?.origin,
+      { strict: hasExplicitSaveOrigin }
+    );
 
     let accountStatus;
     if (input.accountStatus) {
@@ -2739,7 +2818,14 @@ const AuthService = {
     }
 
     const nextRole = input.role ? assertValidRole(input.role) : existing.role;
-    const nextOrigin = input.origin ? (String(input.origin).toUpperCase() === 'IDS' ? 'IDS' : 'CESS') : existing.origin;
+    const rawNextOrigin = input.origin ?? input.unit;
+    const hasExplicitNextOrigin =
+      rawNextOrigin !== undefined && rawNextOrigin !== null && String(rawNextOrigin).trim() !== '';
+    const nextOrigin = resolveOriginForRole(
+      nextRole,
+      hasExplicitNextOrigin ? rawNextOrigin : existing.origin,
+      { strict: hasExplicitNextOrigin }
+    );
     const nextDepartment = input.department !== undefined ? String(input.department).trim() : existing.department;
     const nextName = input.name !== undefined ? String(input.name).trim() : existing.name;
     let nextStatus;
@@ -3091,6 +3177,7 @@ const AuthService = {
     const cleanEmail = String(existing.email || '').trim().toLowerCase();
     if (cleanEmail) {
       pendingRequestedRoles.delete(cleanEmail);
+      pendingRequestedOrigins.delete(cleanEmail);
       customPasswordHashes.delete(cleanEmail);
       otpFailedAttempts.delete(cleanEmail);
     }

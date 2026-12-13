@@ -75,6 +75,11 @@ const AuthController = {
     });
   },
 
+  /** GET /api/auth/roles & /api/auth/registration-options — Public role catalog & allowed Unit/School (origin) constraints */
+  async getRegistrationRoles(req, res) {
+    res.json(AuthService.getRegistrationRoleCatalog());
+  },
+
   /** POST /api/auth/login — Sign In with Email & Password */
   async login(req, res, next) {
     try {

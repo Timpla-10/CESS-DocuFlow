@@ -58,6 +58,7 @@ app.get('/', (req, res) => {
       login: 'POST /api/auth/login',
       register: 'POST /api/auth/register',
       passwordPolicy: 'GET /api/auth/password-policy',
+      roles: 'GET /api/auth/roles',
       forgotPassword: 'POST /api/auth/forgot-password',
       resetPassword: 'POST /api/auth/reset-password',
       changePassword: 'POST /api/auth/change-password',

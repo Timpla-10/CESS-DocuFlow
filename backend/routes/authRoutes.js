@@ -4,8 +4,10 @@ const AuthController = require('../controllers/authController');
 const { verifyUser, requireRole } = require('../middleware/authMiddleware');
 const { ROLES } = require('../utils/roles');
 
-// Public endpoints: Password Policy, Login, University Google Login, Registration, and Password Reset (PB-03)
+// Public endpoints: Password Policy, Registration Roles/Units, Login, University Google Login, Registration, and Password Reset (PB-03)
 router.get('/password-policy', AuthController.getPasswordPolicy);
+router.get('/roles', AuthController.getRegistrationRoles);
+router.get('/registration-options', AuthController.getRegistrationRoles);
 router.post('/login', AuthController.login);
 router.post('/google', AuthController.loginGoogle);
 router.post('/register', AuthController.register);
