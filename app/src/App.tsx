@@ -238,7 +238,7 @@ export default function App() {
               <Route
                 path="faculty-directory"
                 element={
-                  <Protected allowedRoles={['secretary', 'dean', 'ids_principal', 'faculty', 'student']}>
+                  <Protected allowedRoles={['secretary', 'dean', 'ids_principal', 'chairperson', 'ovcaa', 'vcaf', 'ovcsas', 'chancellor', 'faculty', 'student']}>
                     <FacultyDirectoryPage />
                   </Protected>
                 }
