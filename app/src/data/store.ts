@@ -598,17 +598,49 @@ export const api = {
           title: input.title,
           description: input.description,
           origin: user.origin || 'CESS',
-          files: input.files.map((file) => ({
+          files: input.files.filter((file) => !file.file).map((file) => ({
             form_id: file.requirementId && /^\d+$/.test(file.requirementId) ? Number(file.requirementId) : undefined,
             file_name: file.name,
             file_url: file.fileUrl,
             file_size_kb: file.sizeKb,
-            contentBase64: file.contentBase64,
-            mimeType: file.mimeType,
           })),
         })
         if (!response.document?.document_id) throw new FriendlyError('The server did not confirm the submitted document request.')
         const document = mapSupabaseToDocRecord(response.document)
+        const uploadFailures: string[] = []
+        for (const file of input.files.filter((item) => item.file)) {
+          try {
+            const body = new FormData()
+            body.append('file', file.file!, file.name)
+            body.append('file_name', file.name)
+            if (file.requirementId && /^\d+$/.test(file.requirementId)) body.append('form_id', file.requirementId)
+            const uploadResponse = await apiFetch(`/api/documents/${document.id}/attachments`, {
+              method: 'POST',
+              body,
+            })
+            const payload = await uploadResponse.json().catch(() => null)
+            if (!uploadResponse.ok || !payload?.attachment) {
+              throw new FriendlyError(payload?.error || `Could not upload ${file.name}.`)
+            }
+            const attachment = payload.attachment
+            document.attachments.push({
+              id: String(attachment.attachment_id ?? attachment.id),
+              requirementId: attachment.form_id == null ? file.requirementId : String(attachment.form_id),
+              name: attachment.file_name ?? file.name,
+              fileUrl: attachment.previewUrl ?? attachment.file_url,
+              downloadUrl: attachment.downloadUrl,
+              previewUrl: attachment.previewUrl,
+              sizeKb: Number(attachment.file_size_kb ?? file.sizeKb),
+              revision: Number(attachment.revision_no ?? document.revision),
+              uploadedAt: attachment.uploaded_at ?? new Date().toISOString(),
+              uploadedBy: user.name,
+              isSignedCopy: Boolean(attachment.is_signed_copy),
+            })
+          } catch {
+            uploadFailures.push(file.name)
+          }
+        }
+        if (uploadFailures.length) document.attachmentUploadWarning = uploadFailures
         await mutate((draft) => {
           const index = draft.documents.findIndex((entry) => entry.id === document.id)
           if (index >= 0) draft.documents[index] = document

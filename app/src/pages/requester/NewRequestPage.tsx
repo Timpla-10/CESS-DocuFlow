@@ -63,15 +63,6 @@ function LiveTimestampPreview() {
   return <span className="font-semibold text-brand-800">{formatDateTime(nowIso)}</span>
 }
 
-function fileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Could not read the selected file.'))
-    reader.onerror = () => reject(new Error('Could not read the selected file.'))
-    reader.readAsDataURL(file)
-  })
-}
-
 export function NewRequestPage() {
   const [searchParams] = useSearchParams()
   const initialType = searchParams.get('type')
@@ -437,8 +428,7 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
         requirementId: f.requirementId,
         name: f.name,
         sizeKb: f.sizeKb,
-        mimeType: f.fileObj?.type,
-        contentBase64: f.fileObj && API_BASE_URL ? await fileAsDataUrl(f.fileObj) : undefined,
+        file: f.fileObj,
         fileUrl: f.fileObj && !API_BASE_URL ? await saveUploadedFile(f.fileObj) : undefined,
       })))
 
@@ -453,10 +443,17 @@ function NewRequestForm({ initialType }: { initialType: string | null }) {
 
       setSubmittedDoc(doc)
       setIsConfirmModalOpen(true)
-      toast.success(
-        'Request Submitted Successfully',
-        `Assigned Control Number: ${controlNumber(doc)}. Your request is saved with status Submitted.`,
-      )
+      if (doc.attachmentUploadWarning?.length) {
+        toast.warning(
+          'Request Created, Some Files Need Attention',
+          `Control Number: ${controlNumber(doc)}. Failed to upload: ${doc.attachmentUploadWarning.join(', ')}. Do not submit again; contact the College Secretary about the missing files.`,
+        )
+      } else {
+        toast.success(
+          'Request Submitted Successfully',
+          `Assigned Control Number: ${controlNumber(doc)}. Your request is saved with status Submitted.`,
+        )
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'We could not submit your request. Please try again.'
       setSubmissionError(msg)

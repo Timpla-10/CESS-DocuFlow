@@ -47,8 +47,7 @@ export interface NewFile {
   requirementId?: string
   name: string
   fileUrl?: string
-  contentBase64?: string
-  mimeType?: string
+  file?: File
   sizeKb: number
 }
 

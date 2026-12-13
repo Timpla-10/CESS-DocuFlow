@@ -226,6 +226,8 @@ export interface DocRecord {
   officeSince: string
   updatedAt: string
   attachments: Attachment[]
+  /** Names of files that failed after the backend created the request. */
+  attachmentUploadWarning?: string[]
   history: HistoryEntry[]
   returnInfo?: ReturnInfo
   rejectionInfo?: RejectionInfo
