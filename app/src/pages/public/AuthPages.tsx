@@ -579,6 +579,7 @@ function RegistrationFeedbackBanner({
 
 function defaultDeptForRole(role: Role, origin: Origin): string {
   if (role === 'dean') return 'Office of the College Dean'
+  if (role === 'ids_principal') return 'Integrated Developmental School'
   if (role === 'vcaf') return 'Office of the Vice Chancellor for Administration and Finance (OVCAF)'
   if (role === 'ovcsas') return 'Office of the Vice Chancellor for Student Affairs and Services (OVCSAS)'
   if (origin === 'IDS') {
@@ -1105,7 +1106,11 @@ export function SignInPage() {
                       <option value="student">Student</option>
                       <option value="faculty">Faculty Member</option>
                       <option value="chairperson">Department Chairperson</option>
-                      <option value="dean">College Dean</option>
+                      {regOrigin === 'CESS' ? (
+                        <option value="dean">College Dean</option>
+                      ) : (
+                        <option value="ids_principal">IDS Principal</option>
+                      )}
                       <option value="vcaf">OVCAF</option>
                       <option value="ovcsas">OVCSAS</option>
                     </select>
@@ -1135,7 +1140,12 @@ export function SignInPage() {
                         e.currentTarget.blur()
                         const nextOrigin = e.target.value as Origin
                         setRegOrigin(nextOrigin)
-                        setRegDept(defaultDeptForRole(regRole, nextOrigin))
+                        const roleUnavailableAtUnit =
+                          (nextOrigin === 'IDS' && regRole === 'dean') ||
+                          (nextOrigin === 'CESS' && regRole === 'ids_principal')
+                        const nextRole = roleUnavailableAtUnit ? 'student' : regRole
+                        if (roleUnavailableAtUnit) setRegRole(nextRole)
+                        setRegDept(defaultDeptForRole(nextRole, nextOrigin))
                       }}
                       onFocus={() => setOriginFocused(true)}
                       onBlur={() => setOriginFocused(false)}
@@ -1181,6 +1191,8 @@ export function SignInPage() {
                   >
                     {regRole === 'dean' ? (
                       <option value="Office of the College Dean">Office of the College Dean</option>
+                    ) : regRole === 'ids_principal' ? (
+                      <option value="Integrated Developmental School">Integrated Developmental School (IDS Principal)</option>
                     ) : regRole === 'vcaf' ? (
                       <option value="Office of the Vice Chancellor for Administration and Finance (OVCAF)">
                         Office of the Vice Chancellor for Administration and Finance (OVCAF)

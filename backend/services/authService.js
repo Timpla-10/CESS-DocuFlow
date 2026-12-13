@@ -785,10 +785,22 @@ const AuthService = {
       throw err;
     }
 
-    // 2. Not on Whitelist -> Create in "User" with account_status = 'Pending_Verification', is_whitelisted = false
-    const requestedRole = [ROLES.STUDENT, ROLES.FACULTY].includes(input.requestedRole)
+    // 2. Not on the whitelist: preserve the requested role only as a pending
+    // request. Access is not activated until the College Secretary approves it.
+    const requestedRole = ALL_ROLES.includes(input.requestedRole)
       ? input.requestedRole
       : ROLES.STUDENT;
+    const requestedOrigin = input.origin === 'IDS' ? 'IDS' : 'CESS';
+    if (requestedRole === ROLES.DEAN && requestedOrigin === 'IDS') {
+      const err = new Error('College Dean registrations must use CESS Main Campus. Select IDS Principal for IDS accounts.');
+      err.status = 400;
+      throw err;
+    }
+    if (requestedRole === ROLES.IDS_PRINCIPAL && requestedOrigin !== 'IDS') {
+      const err = new Error('IDS Principal registrations must use the Integrated Developmental School.');
+      err.status = 400;
+      throw err;
+    }
 
     const pendingUser = await provisionVerifiedUser({
       email: cleanEmail,
@@ -796,7 +808,7 @@ const AuthService = {
       password: input.password,
       name: cleanName,
       role: requestedRole,
-      origin: input.origin === 'IDS' ? 'IDS' : 'CESS',
+      origin: requestedOrigin,
       department: (input.department || 'General').trim(),
       accountStatus: 'Pending_Verification',
       isWhitelisted: false,
