@@ -104,6 +104,41 @@ function isMissingColumnError(error) {
   );
 }
 
+function isForeignKeyViolationError(error, constraintHint = '') {
+  if (!error) return false;
+  const code = String(error.code || '').toUpperCase();
+  const msg = `${error.message || ''} ${error.details || ''} ${error.hint || ''}`;
+  if (code !== '23503' && !/foreign key constraint/i.test(msg)) return false;
+  if (!constraintHint) return true;
+  return new RegExp(constraintHint, 'i').test(msg);
+}
+
+function isDocxAttachment(fileName = '', fileType = '') {
+  const lowerName = String(fileName || '').toLowerCase();
+  const lowerMime = String(fileType || '').toLowerCase();
+  return (
+    lowerName.endsWith('.docx') ||
+    lowerMime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+    lowerMime === 'application/docx'
+  );
+}
+
+function buildAttachmentUrls(documentId, attachmentId, fileName = '', fileType = '') {
+  const metadataDownloadUrl = `/api/documents/${documentId}/attachments/${attachmentId}/download`;
+  const streamDownloadUrl = `${metadataDownloadUrl}?stream=true`;
+  const htmlPreviewUrl = `/api/documents/${documentId}/attachments/${attachmentId}/preview`;
+  const previewUrl = isDocxAttachment(fileName, fileType)
+    ? `${htmlPreviewUrl}?raw=true`
+    : htmlPreviewUrl;
+  return {
+    downloadUrl: streamDownloadUrl,
+    streamDownloadUrl,
+    metadataDownloadUrl,
+    previewUrl,
+    htmlPreviewUrl,
+  };
+}
+
 async function ensureOfficesLoaded() {
   if (cachedOfficesList.length > 0 && Object.keys(officeLookupByName).length > 0) return;
   if (!officesLoadInflight) {
@@ -281,14 +316,71 @@ function normalizeDoc(raw) {
 
   const statusLabel = STATUS_LABELS[current_status] || current_status;
 
-  // PB-26 / REQ-REC-4: Normalize each history milestone with actor, office, action, remarks, timestamp
-  const normalizedHistory = history.map((h) => {
-    const actorObj = h.actor || h.user;
+  // PB-26 / REQ-REC-4: Normalize each history milestone with actor, office, action, remarks, timestamp.
+  // Keep structured Supabase relation objects (`actor`, `user`, `office`) on `document_history` for
+  // frontend `mapSupabaseToDocRecord` and internal route inspection, while preserving flat string
+  // `actor` / `office` summaries on `history` / `timeline` for legacy API consumers and tests.
+  const historyRows = history.map((h) => {
+    const rawActor = h.actor || h.user || null;
+    let actorObj = null;
+    if (rawActor && typeof rawActor === 'object') {
+      let firstName = String(rawActor.first_name || '').trim();
+      let lastName = String(rawActor.last_name || '').trim();
+      if (!firstName && !lastName) {
+        const fallbackFull = String(rawActor.name || rawActor.university_email || '').trim();
+        if (fallbackFull) {
+          const parts = fallbackFull.split(/\s+/);
+          firstName = parts[0] || '';
+          lastName = parts.slice(1).join(' ');
+        }
+      }
+      actorObj = {
+        user_id: rawActor.user_id || rawActor.id || h.action_by_user_id || null,
+        first_name: firstName,
+        last_name: lastName,
+        university_email: rawActor.university_email || rawActor.email || null,
+      };
+    } else if (typeof rawActor === 'string' && rawActor.trim()) {
+      const parts = rawActor.trim().split(/\s+/);
+      actorObj = {
+        user_id: h.action_by_user_id || null,
+        first_name: parts[0] || '',
+        last_name: parts.slice(1).join(' '),
+        university_email: null,
+      };
+    } else if (
+      raw.requester &&
+      h.action_by_user_id &&
+      String(h.action_by_user_id) === String(raw.requester.user_id || raw.requester_id)
+    ) {
+      actorObj = {
+        user_id: raw.requester.user_id || h.action_by_user_id,
+        first_name: raw.requester.first_name || '',
+        last_name: raw.requester.last_name || '',
+        university_email: raw.requester.university_email || null,
+      };
+    }
+
     const actorName = actorObj
-      ? `${actorObj.first_name || ''} ${actorObj.last_name || ''}`.trim() || actorObj.university_email
+      ? `${actorObj.first_name || ''} ${actorObj.last_name || ''}`.trim() || actorObj.university_email || null
       : null;
-    const officeName = h.office?.office_name || officeLookupById[h.action_office_id]?.office_name || null;
-    return {
+    const rawOffice =
+      h.office && typeof h.office === 'object'
+        ? h.office
+        : officeLookupById[h.action_office_id] || null;
+    const officeName =
+      rawOffice?.office_name ||
+      (typeof h.office === 'string' && h.office.trim() ? h.office.trim() : null) ||
+      null;
+    const officeObj = officeName
+      ? {
+          office_id: rawOffice?.office_id || h.action_office_id || null,
+          office_name: officeName,
+          office_type: rawOffice?.office_type || null,
+        }
+      : null;
+
+    const baseEntry = {
       history_id: h.history_id,
       id: h.history_id,
       document_id: h.document_id,
@@ -302,14 +394,29 @@ function normalizeDoc(raw) {
       action_by_user_id: h.action_by_user_id,
       actor_id: h.action_by_user_id,
       actor_name: actorName,
-      actor: actorName,
       actor_email: actorObj?.university_email || null,
       action_office_id: h.action_office_id,
       office_id: h.action_office_id,
       office_name: officeName,
-      office: officeName,
+    };
+
+    return {
+      relationEntry: {
+        ...baseEntry,
+        actor: actorObj,
+        user: actorObj,
+        office: officeObj,
+      },
+      summaryEntry: {
+        ...baseEntry,
+        actor: actorName,
+        office: officeName,
+      },
     };
   });
+
+  const documentHistoryEntries = historyRows.map((row) => row.relationEntry);
+  const normalizedHistory = historyRows.map((row) => row.summaryEntry);
 
   // Extract release and archive metadata from immutable audit trail (PB-33 / PB-35)
   let releaseInfo = null;
@@ -363,9 +470,8 @@ function normalizeDoc(raw) {
       !String(a.file_url).startsWith('https://')
         ? a.file_url
         : null);
-    const downloadUrl = `/api/documents/${raw.document_id}/attachments/${attachmentId}/download`;
-    const streamDownloadUrl = `${downloadUrl}?stream=true`;
-    const previewUrl = `/api/documents/${raw.document_id}/attachments/${attachmentId}/preview`;
+    const urls = buildAttachmentUrls(raw.document_id, attachmentId, a.file_name, a.file_type);
+    const uploadedBy = a.uploaded_by || a.uploadedBy || requester?.name || 'Requester';
     return {
       ...a,
       id: attachmentId,
@@ -373,12 +479,12 @@ function normalizeDoc(raw) {
       url: a.file_url,
       storagePath: inferredStoragePath,
       storage_path: inferredStoragePath,
-      downloadUrl,
-      streamDownloadUrl,
-      previewUrl,
+      ...urls,
       type: a.file_type,
       sizeKb: a.file_size_kb,
       revision: Number(a.revision_no) || 1,
+      uploaded_by: uploadedBy,
+      uploadedBy,
       is_signed_copy:
         Boolean(a.is_signed_copy) ||
         /signed/i.test(a.file_name || '') ||
@@ -562,7 +668,7 @@ function normalizeDoc(raw) {
     rejectionReason,
     rejectionInfo,
     lastDecision,
-    document_history: normalizedHistory,
+    document_history: documentHistoryEntries,
     history: normalizedHistory,
     timeline: normalizedHistory,
     document_attachment: normalizedAttachments,
@@ -748,30 +854,51 @@ const DocumentModel = {
   },
 
   async addAttachment(attachmentEntry) {
-    let result = await supabase
-      .from('document_attachment')
-      .insert(attachmentEntry)
-      .select()
-      .single();
-
-    if (result.error && attachmentEntry.storage_path && isMissingColumnError(result.error)) {
-      const { storage_path, ...coreEntry } = attachmentEntry;
-      result = await supabase
-        .from('document_attachment')
-        .insert(coreEntry)
-        .select()
-        .single();
-      if (!result.error && result.data?.attachment_id) {
-        attachmentStoragePaths.set(result.data.attachment_id, storage_path);
-        return { ...result.data, storage_path };
+    const rawFormId = attachmentEntry?.form_id;
+    let normalizedFormId = null;
+    if (rawFormId !== undefined && rawFormId !== null && String(rawFormId).trim() !== '') {
+      const parsed = Number(rawFormId);
+      if (Number.isInteger(parsed) && parsed > 0) {
+        normalizedFormId = parsed;
       }
     }
 
-    if (result.error) throw result.error;
-    if (result.data?.attachment_id && attachmentEntry.storage_path) {
-      attachmentStoragePaths.set(result.data.attachment_id, attachmentEntry.storage_path);
+    const payload = {
+      ...attachmentEntry,
+      form_id: normalizedFormId,
+    };
+
+    let result;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      result = await supabase
+        .from('document_attachment')
+        .insert(payload)
+        .select()
+        .single();
+
+      if (!result.error) {
+        if (result.data?.attachment_id && attachmentEntry.storage_path) {
+          attachmentStoragePaths.set(result.data.attachment_id, attachmentEntry.storage_path);
+        }
+        return attachmentEntry.storage_path && !result.data?.storage_path
+          ? { ...result.data, storage_path: attachmentEntry.storage_path }
+          : result.data;
+      }
+
+      if (payload.storage_path && isMissingColumnError(result.error)) {
+        delete payload.storage_path;
+        continue;
+      }
+
+      if (payload.form_id != null && isForeignKeyViolationError(result.error, 'form_id|required_form')) {
+        payload.form_id = null;
+        continue;
+      }
+
+      throw result.error;
     }
-    return result.data;
+
+    throw result.error;
   },
 
   async addHistory(historyEntry) {
@@ -1123,6 +1250,8 @@ const DocumentModel = {
     };
   },
   isArchivedDocument,
+  isDocxAttachment,
+  buildAttachmentUrls,
   ACTIVE_STATUSES,
   ARCHIVED_STATUSES,
 };
