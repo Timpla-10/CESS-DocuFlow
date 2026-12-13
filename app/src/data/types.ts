@@ -260,6 +260,7 @@ export type NotificationKind = 'returned' | 'ready' | 'reminder' | 'update' | 'n
 export interface NotificationLog {
   id: string
   kind: NotificationKind
+  noticeId?: string
   /** User id of the recipient, or an office id for office reminders. */
   recipientId: string
   recipientLabel: string

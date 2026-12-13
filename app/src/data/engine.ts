@@ -152,6 +152,7 @@ function notify(
   db: Database,
   n: {
     kind: NotificationKind
+    noticeId?: string
     recipientId: string
     recipientLabel: string
     recipientEmail: string
@@ -165,6 +166,7 @@ function notify(
   const log: NotificationLog = {
     id: nextId(db, 'n'),
     kind: n.kind,
+    noticeId: n.noticeId,
     recipientId: n.recipientId,
     recipientLabel: n.recipientLabel,
     recipientEmail: n.recipientEmail,
@@ -1056,6 +1058,7 @@ export function postNotice(
     for (const f of recipients) {
       notify(db, {
         kind: 'notice',
+        noticeId: notice.id,
         recipientId: f.id,
         recipientLabel: f.name,
         recipientEmail: f.email,
@@ -1138,6 +1141,7 @@ export function publishDraftNotice(db: Database, actor: User, id: string, at: st
   for (const f of recipients) {
     notify(db, {
       kind: 'notice',
+      noticeId: n.id,
       recipientId: f.id,
       recipientLabel: f.name,
       recipientEmail: f.email,

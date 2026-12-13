@@ -746,8 +746,20 @@ export const api = {
 
   markNoticeRead: (user: User, id: string) =>
     mutate((d) => {
-      const n = d.notices.find((x) => x.id === id)
-      if (n && !n.readBy.includes(user.id)) n.readBy.push(user.id)
+      const notice = d.notices.find((item) => item.id === id)
+      if (!notice) return
+      if (!notice.readBy.includes(user.id)) notice.readBy.push(user.id)
+
+      const label = notice.kind === 'notice' ? 'notice' : 'minutes of meeting'
+      const legacySubjects = new Set([
+        `New ${label} from the ${notice.postedByOffice}: ${notice.title}`,
+        `New ${label} from ${notice.postedByOffice}: ${notice.title}`,
+      ])
+      for (const notification of d.notifications) {
+        const matchesNotice = notification.noticeId === notice.id ||
+          (!notification.noticeId && notification.kind === 'notice' && notification.recipientId === user.id && legacySubjects.has(notification.subject))
+        if (matchesNotice && !notification.readBy.includes(user.id)) notification.readBy.push(user.id)
+      }
     }),
 
   /** REQ-NOT-7: Toggle hybrid notification preferences (email, in-system, or both). */
