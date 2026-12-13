@@ -25,7 +25,7 @@ import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { Field, Input, Select, Textarea } from '../../components/form'
 import { useToast } from '../../components/Toast'
-import { Badge, Button, Card, CardHeader, PageHeader, cn } from '../../components/ui'
+import { Badge, Button, Card, CardHeader, PageHeader, Pagination, cn } from '../../components/ui'
 import { OFFICE_LABEL, SHORT_OFFICE_LABEL } from '../../content/language'
 import { api, useDb } from '../../data/store'
 import { documentTypeUnit } from '../../data/documentTypeUnit'
@@ -48,6 +48,8 @@ export function SettingsPage() {
   const [editingTypeDays, setEditingTypeDays] = useState<Record<string, [number, number]>>(
     Object.fromEntries(db.documentTypes.map((t) => [t.id, [...t.processingDays]])),
   )
+  const [documentTypePageSize, setDocumentTypePageSize] = useState(10)
+  const [documentTypePage, setDocumentTypePage] = useState(1)
 
   // 3. Document Type, Checklist, Route & Template Editor Dialog State (REQ-REQT-1, REQ-REQT-10, REQ-ROUTE-1)
   const [isDocTypeModalOpen, setIsDocTypeModalOpen] = useState(false)
@@ -64,6 +66,13 @@ export function SettingsPage() {
   // Confirmation Dialog States
   const [deleteExtTarget, setDeleteExtTarget] = useState<ExternalOfficeItem | null>(null)
   const [deleteExtBusy, setDeleteExtBusy] = useState(false)
+
+  const totalDocumentTypePages = Math.max(1, Math.ceil(db.documentTypes.length / documentTypePageSize))
+  const validDocumentTypePage = Math.min(documentTypePage, totalDocumentTypePages)
+  const paginatedDocumentTypes = db.documentTypes.slice(
+    (validDocumentTypePage - 1) * documentTypePageSize,
+    validDocumentTypePage * documentTypePageSize,
+  )
 
 
 
@@ -253,18 +262,18 @@ export function SettingsPage() {
           }
         />
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
+          <table className="w-full min-w-[1050px] text-left text-sm">
             <thead>
               <tr className="border-b border-ink-100 text-xs font-semibold uppercase tracking-wider text-ink-500">
-                <th className="px-5 py-3.5 min-w-[220px]">Document Type & Template</th>
-                <th className="px-5 py-3.5 min-w-[120px]">Audience</th>
-                <th className="px-5 py-3.5 min-w-[280px]">Checklist & Route</th>
-                <th className="px-5 py-3.5 min-w-[180px]">Min / Max Days</th>
-                <th className="px-5 py-3.5 min-w-[260px] text-right">Actions</th>
+                <th className="px-4 py-3.5 min-w-[220px]">Document Type & Template</th>
+                <th className="px-4 py-3.5 min-w-[110px]">Audience</th>
+                <th className="px-4 py-3.5 min-w-[280px]">Checklist & Route</th>
+                <th className="px-4 py-3.5 min-w-[170px]">Min / Max Days</th>
+                <th className="sticky right-0 z-10 min-w-[250px] bg-white px-4 py-3.5 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-ink-100">
-              {db.documentTypes.map((t) => {
+              {paginatedDocumentTypes.map((t) => {
                 const days = editingTypeDays[t.id] || t.processingDays
                 const reqCount = t.requirements.filter((r) => r.required).length
                 const optCount = t.requirements.filter((r) => !r.required).length
@@ -277,15 +286,15 @@ export function SettingsPage() {
                 const idsShort = (t.idsRoute ?? ['chairperson', 'ids_principal', 'dean']).map((o) => SHORT_OFFICE_LABEL[o] ?? OFFICE_LABEL[o]).join(' → ')
                 return (
                   <tr key={t.id} className="hover:bg-brand-50/50">
-                    <td className="px-5 py-4">
+                    <td className="px-4 py-4">
                       <p className="font-semibold text-ink-900">{t.name}</p>
                       <p className="mt-1 flex items-center gap-1.5 text-xs text-ink-500">
                         <FileText className="size-3.5 text-brand-600" />
                         {t.templateName || 'No template uploaded'}
                       </p>
                     </td>
-                    <td className="px-5 py-4 capitalize text-ink-600 font-medium">{t.audience}</td>
-                    <td className="max-w-[340px] px-5 py-4 text-xs text-ink-600">
+                    <td className="px-4 py-4 capitalize text-ink-600 font-medium">{t.audience}</td>
+                    <td className="max-w-[360px] px-4 py-4 text-xs text-ink-600">
                       <div className="space-y-2">
                         {/* Summary Badges for Checklist & Document Number Requirement */}
                         <div
@@ -318,22 +327,22 @@ export function SettingsPage() {
 
                         {/* Concise Route Flow */}
                         <div className="space-y-1 pt-1.5 border-t border-ink-100 text-xs">
-                          <div className="flex items-center gap-1.5 text-ink-700" title={`CESS Route: ${cessFull}`}>
+                          <div className="flex min-w-0 items-center gap-1.5 text-ink-700" title={`CESS Route: ${cessFull}`}>
                             <span className="font-bold text-[10px] tracking-wide uppercase text-brand-700 bg-brand-50 px-1 rounded ring-1 ring-inset ring-brand-200/60 shrink-0">
                               CESS
                             </span>
-                            <span className="font-medium text-ink-800">{cessShort}</span>
+                            <span className="min-w-0 truncate font-medium text-ink-800">{cessShort}</span>
                           </div>
-                          <div className="flex items-center gap-1.5 text-ink-700" title={`IDS Route: ${idsFull}`}>
+                          <div className="flex min-w-0 items-center gap-1.5 text-ink-700" title={`IDS Route: ${idsFull}`}>
                             <span className="font-bold text-[10px] tracking-wide uppercase text-warning-800 bg-warning-50 px-1 rounded ring-1 ring-inset ring-warning-200/60 shrink-0">
                               IDS
                             </span>
-                            <span className="font-medium text-ink-800">{idsShort}</span>
+                            <span className="min-w-0 truncate font-medium text-ink-800">{idsShort}</span>
                           </div>
                         </div>
                       </div>
                     </td>
-                    <td className="px-5 py-4 whitespace-nowrap">
+                    <td className="px-4 py-4 whitespace-nowrap">
                       <div className="flex items-center gap-2">
                         <Input
                           type="number"
@@ -364,15 +373,16 @@ export function SettingsPage() {
                         />
                       </div>
                     </td>
-                    <td className="px-5 py-4 text-right whitespace-nowrap">
-                      <div className="flex items-center justify-end gap-2">
+                    <td className="sticky right-0 bg-white px-4 py-4 text-right whitespace-nowrap shadow-[-8px_0_12px_-12px_rgba(15,23,42,0.45)]">
+                      <div className="flex items-center justify-end gap-1.5">
                         <Button
                           size="sm"
                           variant="ghost"
                           icon={Settings2}
                           onClick={() => openEditDocType(t)}
+                          title="Edit checklist, route, and template"
                         >
-                          Checklist, Route & Template
+                          Edit Setup
                         </Button>
                         <Button
                           size="sm"
@@ -389,6 +399,18 @@ export function SettingsPage() {
             </tbody>
           </table>
         </div>
+        <Pagination
+          currentPage={validDocumentTypePage}
+          totalItems={db.documentTypes.length}
+          pageSize={documentTypePageSize}
+          onPageChange={setDocumentTypePage}
+          onPageSizeChange={(size) => {
+            setDocumentTypePageSize(size)
+            setDocumentTypePage(1)
+          }}
+          itemLabel="document types"
+          className="px-4 py-4 sm:px-6"
+        />
       </Card>
 
       {/* 2. Automated Reminders Configuration */}
