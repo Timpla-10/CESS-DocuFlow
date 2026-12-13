@@ -373,10 +373,37 @@ async function runTests() {
     assert.strictEqual(pendingRes.status, 200);
     const deanPending = pendingRes.body.pendingRegistrations.find((p) => p.email === 'dean.applicant@msunaawan.edu.ph');
     assert(deanPending, 'Pending dean applicant must appear in GET /api/auth/pending');
-    assert.strictEqual(deanPending.role, 'student', 'Effective unverified role remains student');
+    assert.strictEqual(deanPending.assignedRole, 'student', 'Effective unverified DB role remains student');
+    assert.strictEqual(deanPending.role, 'dean', 'Pending display DTO role reflects requestedRole for Frontend compatibility');
+    assert.strictEqual(deanPending.roleLabel, 'College Dean');
     assert.strictEqual(deanPending.requestedRole, 'dean', 'requestedRole must hydrate across cold start');
     assert.strictEqual(deanPending.requestedRoleLabel, 'College Dean');
     assert.strictEqual(deanPending.roleClaimedRequiresVerification, true);
+
+    // Also verify Department Chairperson self-registration shows up as chairperson (NOT student) in Pending Verifications
+    const regChair = await req('POST', '/api/auth/register', {
+      json: {
+        name: 'Rene Bautista',
+        email: 'rene.bautista@msunaawan.edu.ph',
+        idNumber: '1092345',
+        password: 'ChairPassword2026',
+        confirmPassword: 'ChairPassword2026',
+        requestedRole: 'chairperson',
+        origin: 'CESS',
+        department: 'Department of Social Sciences and Humanities',
+      },
+    });
+    assert.strictEqual(regChair.status, 202);
+    const dbChairRow = await UserModel.findByEmail('rene.bautista@msunaawan.edu.ph');
+    assert.strictEqual(dbChairRow.role, 'student', 'Unapproved chairperson must stay capped to student in DB');
+    AuthService._resetPendingRequestedRolesCache();
+    const pendingAfterChair = await req('GET', '/api/auth/pending', { headers: secHdr });
+    const chairPending = pendingAfterChair.body.pendingRegistrations.find((p) => p.email === 'rene.bautista@msunaawan.edu.ph');
+    assert(chairPending, 'Pending chairperson applicant must appear in GET /api/auth/pending');
+    assert.strictEqual(chairPending.assignedRole, 'student');
+    assert.strictEqual(chairPending.role, 'chairperson');
+    assert.strictEqual(chairPending.requestedRole, 'chairperson');
+    assert.strictEqual(chairPending.requestedRoleLabel, 'Department Chairperson');
 
     // Searchable by requestedRoleLabel ("College Dean")
     const pendingSearch = await req('GET', '/api/auth/pending?search=College%20Dean', { headers: secHdr });

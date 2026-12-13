@@ -2536,14 +2536,18 @@ const AuthService = {
         storedOrigin || u.requestedOrigin || u.origin,
         { strict: false }
       );
+      const resolvedRoleLabel = getRoleLabel(requestedRole, resolvedOrigin);
       return {
         ...u,
+        role: requestedRole,
+        roleLabel: resolvedRoleLabel,
+        assignedRole: u.role,
         origin: resolvedOrigin,
         requestedOrigin: resolvedOrigin,
         requested_origin: resolvedOrigin,
         requestedRole,
         requested_role: requestedRole,
-        requestedRoleLabel: getRoleLabel(requestedRole, resolvedOrigin),
+        requestedRoleLabel: resolvedRoleLabel,
         roleClaimedRequiresVerification: Boolean(requestedRole && requestedRole !== u.role),
       };
     });
