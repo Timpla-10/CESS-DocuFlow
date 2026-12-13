@@ -124,6 +124,8 @@ export function UserManagementPage() {
   const [whitelistSearch, setWhitelistSearch] = useState('')
   const [whitelistRoleFilter, setWhitelistRoleFilter] = useState('all')
   const [whitelistTermFilter, setWhitelistTermFilter] = useState('all')
+  const [whitelistPageSize, setWhitelistPageSize] = useState(10)
+  const [whitelistPage, setWhitelistPage] = useState(1)
   const [deleteWhitelistTarget, setDeleteWhitelistTarget] = useState<WhitelistEntry | null>(null)
   const [deleteWhitelistBusy, setDeleteWhitelistBusy] = useState(false)
 
@@ -211,6 +213,17 @@ export function UserManagementPage() {
       return true
     })
   }, [db.whitelist, whitelistSearch, whitelistRoleFilter, whitelistTermFilter])
+
+  const totalWhitelistPages = Math.max(1, Math.ceil(filteredWhitelist.length / whitelistPageSize))
+  const validWhitelistPage = Math.min(whitelistPage, totalWhitelistPages)
+  const paginatedWhitelist = filteredWhitelist.slice(
+    (validWhitelistPage - 1) * whitelistPageSize,
+    validWhitelistPage * whitelistPageSize,
+  )
+
+  useEffect(() => {
+    setWhitelistPage(1)
+  }, [whitelistSearch, whitelistRoleFilter, whitelistTermFilter])
 
   // Metric counts
   const totalUsers = directoryUsers.length
@@ -1130,7 +1143,7 @@ export function UserManagementPage() {
                     <th className="px-5 py-3.5 min-w-[180px]">Institutional Email</th>
                     <th className="px-5 py-3.5 min-w-[140px]">Term</th>
                     <th className="px-5 py-3.5 min-w-[140px]">Status</th>
-                    <th className="px-5 py-3.5 min-w-[100px] text-right">Action</th>
+                    <th className="sticky right-0 z-10 min-w-[88px] bg-white px-4 py-3.5 text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-ink-100">
@@ -1141,7 +1154,7 @@ export function UserManagementPage() {
                       </td>
                     </tr>
                   ) : (
-                    filteredWhitelist.map((w) => (
+                    paginatedWhitelist.map((w) => (
                       <tr key={w.id} className="hover:bg-brand-50/40">
                         <td className="px-5 py-3.5 font-mono text-xs font-semibold text-ink-800">{w.idNumber}</td>
                         <td className="px-5 py-3.5">
@@ -1163,7 +1176,7 @@ export function UserManagementPage() {
                             <Badge tone="neutral">Pre-Registered</Badge>
                           )}
                         </td>
-                        <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                        <td className="sticky right-0 bg-white px-4 py-3.5 text-right whitespace-nowrap shadow-[-8px_0_12px_-12px_rgba(15,23,42,0.45)]">
                           <Button
                             size="sm"
                             variant="ghost"
@@ -1178,6 +1191,18 @@ export function UserManagementPage() {
                 </tbody>
               </table>
             </div>
+            <Pagination
+              currentPage={validWhitelistPage}
+              totalItems={filteredWhitelist.length}
+              pageSize={whitelistPageSize}
+              onPageChange={setWhitelistPage}
+              onPageSizeChange={(size) => {
+                setWhitelistPageSize(size)
+                setWhitelistPage(1)
+              }}
+              itemLabel="whitelist entries"
+              className="mt-2 rounded-b-xl px-4 py-4 sm:px-6"
+            />
           </Card>
         </div>
       )}
