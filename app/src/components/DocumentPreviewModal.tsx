@@ -35,6 +35,7 @@ import {
 } from '../lib/documentSecurity'
 import { useToast } from './Toast'
 import { SignatureList } from './DocumentSignatures'
+import { ActualFilePreview } from './ActualFilePreview'
 
 export interface DocumentPreviewModalProps {
   open: boolean
@@ -389,20 +390,14 @@ export function DocumentPreviewModal({
                 <span className="font-semibold text-ink-900">{activeAttachment.name}</span>
                 <span>Uploaded by {activeAttachment.uploadedBy}</span>
               </div>
-              {activeAttachment.name.match(/\.(jpg|jpeg|png|gif|webp)$/i) ? (
-                <img
-                  src={blobUrl}
-                  alt={activeAttachment.name}
-                  className="mx-auto max-h-[850px] w-auto object-contain rounded print:max-h-none print:w-full"
-                />
-              ) : (
+              {activeAttachment.name.match(/\.pdf$/i) ? (
                 <iframe
                   ref={iframeRef}
                   src={`${blobUrl}#toolbar=0`}
                   title={activeAttachment.name}
                   className="size-full min-h-[860px] w-full rounded border-0"
                 />
-              )}
+              ) : <ActualFilePreview url={blobUrl} fileName={activeAttachment.name} className="min-h-[860px] w-full rounded border-0 bg-white" />}
             </div>
           ) : activeAttachment ? (
             <p role="status" className="rounded-lg bg-white p-6 text-sm text-ink-700">{source && preview?.source !== source ? 'Loading attachment…' : 'The original attachment is unavailable for preview.'}</p>

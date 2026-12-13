@@ -2,6 +2,7 @@ import { AlertCircle, ClipboardList, Download, FileText, Plus, Upload } from 'lu
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
+import { ActualFilePreview } from '../../components/ActualFilePreview'
 import { Field, Input, Select } from '../../components/form'
 import { useToast } from '../../components/Toast'
 import { Badge, Button, Card, EmptyState, Spinner } from '../../components/ui'
@@ -211,26 +212,19 @@ function UploadDialog({ user, onClose, onSaved }: { user: User; onClose: () => v
 }
 
 function RecordDialog({ user, record, onClose }: { user: User; record: ClassRecord; onClose: () => void }) {
-  const [preview, setPreview] = useState<{ text: string; truncated: boolean } | { url: string } | null>(null)
+  const [previewUrl, setPreviewUrl] = useState<string>()
   const [previewError, setPreviewError] = useState('')
   const [downloadError, setDownloadError] = useState('')
   const [downloading, setDownloading] = useState(false)
 
   useEffect(() => {
-    if (record.format === 'xlsx') return
     let active = true
     let url: string | undefined
     async function load() {
       try {
         const file = await retrieveClassRecord(user, record.id)
-        if (record.format === 'csv') {
-          const maxPreviewBytes = 32000
-          const text = await file.slice(0, maxPreviewBytes).text()
-          if (active) setPreview({ text, truncated: file.size > maxPreviewBytes })
-        } else if (active) {
-          url = URL.createObjectURL(file.slice(0, file.size, 'application/pdf'))
-          setPreview({ url })
-        }
+        url = URL.createObjectURL(file)
+        if (active) setPreviewUrl(url)
       } catch (error) {
         if (active) setPreviewError(displayError(error, 'Could not load the preview.'))
       }
@@ -274,16 +268,9 @@ function RecordDialog({ user, record, onClose }: { user: User; record: ClassReco
           <div><dt className="text-xs text-ink-600">Uploaded by</dt><dd className="wrap-anywhere">{record.ownerName} · <time dateTime={record.uploadedAt}>{formatDateTime(record.uploadedAt)}</time></dd></div>
         </dl>
         {downloadError && <ErrorMessage message={downloadError} />}
-        {previewError ? <ErrorMessage message={previewError} /> : record.format === 'xlsx' ? (
-          <p className="text-sm text-ink-600">Download the Excel file to view the workbook.</p>
-        ) : !preview ? <Spinner label="Loading file preview…" /> : 'text' in preview ? (
-          <>
-            <pre className="max-h-80 overflow-auto rounded-lg border border-ink-200 bg-white p-3 text-xs" tabIndex={0} aria-label="CSV file preview">{preview.text}</pre>
-            {preview.truncated && <p className="text-xs text-ink-600">Download the original to view the remaining rows.</p>}
-          </>
-        ) : <object type="application/pdf" data={preview.url} aria-label="PDF file preview" className="h-80 w-full rounded-lg border border-ink-200">
-          <p className="p-3 text-sm text-ink-600">Download the PDF to view it in your PDF reader.</p>
-        </object>}
+        {previewError ? <ErrorMessage message={previewError} /> : !previewUrl ? <Spinner label="Loading file preview…" /> : (
+          <ActualFilePreview url={previewUrl} fileName={record.fileName} className="h-80 w-full rounded-lg border border-ink-200 bg-white" />
+        )}
       </div>
     </Dialog>
   )

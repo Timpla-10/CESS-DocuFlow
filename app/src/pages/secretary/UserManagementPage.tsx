@@ -884,8 +884,8 @@ export function UserManagementPage() {
           <Card>
             <CardHeader
               icon={UploadCloud}
-              title="Import Official Semester Masterlist (CSV / Excel)"
-              description="Upload enrolled students or faculty rosters. Whitelisted individuals can activate their accounts using Forgot Password and their university email."
+              title="Import Official Semester Masterlist (CSV)"
+              description="Upload a CSV roster of enrolled students or faculty. The preview below shows the rows DocuFlow will validate and import. Whitelisted individuals can activate their accounts using Forgot Password and their university email."
             />
             <div className="p-6 space-y-6">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">

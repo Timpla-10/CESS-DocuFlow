@@ -17,6 +17,7 @@ import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from '
 import { Navigate } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
+import { StoredFilePreview } from '../../components/ActualFilePreview'
 import { Field, Input, Select, Textarea } from '../../components/form'
 import { useToast } from '../../components/Toast'
 import {
@@ -1163,6 +1164,7 @@ export function TosManagementPage() {
           }
         >
           <div className="space-y-4">
+            <StoredFilePreview source={previewItem.fileUrl} fileName={previewItem.fileName} />
             <div className="rounded-xl bg-ink-50 p-4 border border-ink-200">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -1262,7 +1264,7 @@ export function TosManagementPage() {
           </div>
         }
       >
-        <p className="text-sm text-ink-700">{tosTemplate?.fileName}. Download the original template to view it.</p>
+        {tosTemplate?.fileName && <StoredFilePreview source={tosTemplate.fileUrl} fileName={tosTemplate.fileName} />}
       </Dialog>
 
       {/* Secretary Template Update Modal */}
