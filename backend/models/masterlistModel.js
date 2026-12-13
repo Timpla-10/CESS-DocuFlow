@@ -53,6 +53,7 @@ function normalizeEntry(row) {
     position: getRoleLabel(role, origin),
     academicTerm: row.academic_term || null,
     academic_term: row.academic_term || null,
+    term: row.academic_term || null,
     is_active: isActive,
     is_whitelisted: isActive,
     active: isActive,

@@ -3,6 +3,25 @@ const UserModel = require('../models/userModel');
 const { isHeaderAuthAllowed } = require('../middleware/authMiddleware');
 const { getRoleLabel, getDefaultRouteForRole } = require('../utils/roles');
 
+function sortByCreatedAt(items = [], sortParam = '', defaultOrder = 'newest') {
+  const norm = String(sortParam || defaultOrder || 'newest').trim().toLowerCase();
+  const ascending = norm === 'oldest' || norm === 'asc';
+  const getTime = (item) => {
+    const raw = item?.created_at || item?.createdAt || item?.updated_at || item?.updatedAt || null;
+    if (!raw) return null;
+    const ms = new Date(raw).getTime();
+    return Number.isFinite(ms) ? ms : null;
+  };
+  return [...items].sort((a, b) => {
+    const ta = getTime(a);
+    const tb = getTime(b);
+    if (ta === null && tb === null) return 0;
+    if (ta === null) return 1;
+    if (tb === null) return -1;
+    return ascending ? ta - tb : tb - ta;
+  });
+}
+
 function paginateArray(items = [], query = {}) {
   const total = items.length;
   const rawPage = query?.page;
@@ -193,13 +212,18 @@ const AuthController = {
     try {
       const includeInactive = req.query?.includeInactive === 'true';
       let list = await AuthService.getMergedMasterlist({ includeInactive });
-      const { role, origin, unit, status, search, registrationStatus } = req.query || {};
+      const { role, origin, unit, status, search, registrationStatus, term, academicTerm, sort } = req.query || {};
       const unitFilter = origin || unit;
+      const termFilter = term ?? academicTerm;
       if (role && role !== 'all') {
         list = list.filter((u) => u.role === String(role).toLowerCase());
       }
       if (unitFilter && unitFilter !== 'all') {
         list = list.filter((u) => String(u.origin || 'CESS').toUpperCase() === String(unitFilter).toUpperCase());
+      }
+      if (termFilter && String(termFilter).trim() && String(termFilter).trim().toLowerCase() !== 'all') {
+        const tq = String(termFilter).trim().toLowerCase();
+        list = list.filter((u) => String(u.academicTerm || u.term || '').toLowerCase().includes(tq));
       }
       if (status && status !== 'all') {
         const s = String(status).toLowerCase();
@@ -218,9 +242,11 @@ const AuthController = {
             String(u.name || '').toLowerCase().includes(q) ||
             String(u.email || '').toLowerCase().includes(q) ||
             String(u.idNumber || '').toLowerCase().includes(q) ||
-            String(u.department || '').toLowerCase().includes(q)
+            String(u.department || '').toLowerCase().includes(q) ||
+            String(u.academicTerm || u.term || '').toLowerCase().includes(q)
         );
       }
+      list = sortByCreatedAt(list, sort, 'newest');
       const paged = paginateArray(list, req.query);
       res.json({
         count: paged.count,
@@ -257,8 +283,9 @@ const AuthController = {
   /** POST /api/auth/whitelist/import — Import masterlist entries (Secretary only) */
   async importWhitelist(req, res, next) {
     try {
-      const { entries, term } = req.body;
-      const result = await AuthService.importWhitelist(req.user, entries, term);
+      const { entries, term, academicTerm } = req.body || {};
+      const resolvedTerm = term !== undefined && term !== null ? term : academicTerm;
+      const result = await AuthService.importWhitelist(req.user, entries, resolvedTerm);
       res.status(201).json(result);
     } catch (err) {
       next(err);
@@ -279,8 +306,8 @@ const AuthController = {
   /** GET /api/auth/pending — List pending registration requests (Secretary only) */
   async getPendingRegistrations(req, res, next) {
     try {
-      let pending = await UserModel.getAllPendingRegistrations();
-      const { search } = req.query || {};
+      let pending = await AuthService.listPendingRegistrations();
+      const { search, sort } = req.query || {};
       if (search && String(search).trim()) {
         const q = String(search).trim().toLowerCase();
         pending = pending.filter(
@@ -288,9 +315,12 @@ const AuthController = {
             String(u.name || '').toLowerCase().includes(q) ||
             String(u.email || '').toLowerCase().includes(q) ||
             String(u.idNumber || '').toLowerCase().includes(q) ||
-            String(u.department || '').toLowerCase().includes(q)
+            String(u.department || '').toLowerCase().includes(q) ||
+            String(u.requestedRole || '').toLowerCase().includes(q) ||
+            String(u.requestedRoleLabel || '').toLowerCase().includes(q)
         );
       }
+      pending = sortByCreatedAt(pending, sort, 'newest');
       const paged = paginateArray(pending, req.query);
       res.json({
         count: paged.count,
@@ -340,7 +370,7 @@ const AuthController = {
         roleLabel: getRoleLabel(u.role, u.origin),
       }));
 
-      const { role, origin, unit, status, search, includePending } = req.query || {};
+      const { role, origin, unit, status, search, includePending, sort } = req.query || {};
       const unitFilter = origin || unit;
       const statusNorm = status ? String(status).toLowerCase() : '';
       const explicitlyRequestedPending =
@@ -384,6 +414,7 @@ const AuthController = {
         );
       }
 
+      formatted = sortByCreatedAt(formatted, sort, 'newest');
       const paged = paginateArray(formatted, req.query);
       res.json({
         count: paged.count,

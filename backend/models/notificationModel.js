@@ -469,6 +469,66 @@ const NotificationModel = {
   },
 
   /**
+   * Syncs a notice's "Mark as Read" action with matching unread in-system bell alerts
+   * (`notification_type = 'Notice_Minutes_Alert'`) for that recipient.
+   */
+  async markNoticeAlertLogsAsRead(recipientId, noticeTitle, kind = 'notice') {
+    if (!recipientId || !noticeTitle) return 0;
+    const cleanTitle = String(noticeTitle).trim();
+    if (!cleanTitle) return 0;
+
+    const candidateTitles = Array.from(
+      new Set([
+        `${kind === 'minutes' ? 'Meeting Minutes' : 'Notice'}: ${cleanTitle}`.slice(0, 255),
+        `Notice: ${cleanTitle}`.slice(0, 255),
+        `Meeting Minutes: ${cleanTitle}`.slice(0, 255),
+        cleanTitle.slice(0, 255),
+      ])
+    );
+
+    try {
+      const { data, error } = await supabase
+        .from('notification_log')
+        .update({ is_read: true })
+        .eq('recipient_id', recipientId)
+        .eq('notification_type', 'Notice_Minutes_Alert')
+        .eq('is_read', false)
+        .in('title', candidateTitles)
+        .select('notification_id');
+
+      if (!error && Array.isArray(data)) {
+        return data.length;
+      }
+
+      // Fallback when `.in().select()` isn't supported in minimal mock clients
+      const { data: unreadList, error: listErr } = await supabase
+        .from('notification_log')
+        .select('notification_id, title')
+        .eq('recipient_id', recipientId)
+        .eq('notification_type', 'Notice_Minutes_Alert')
+        .eq('is_read', false);
+
+      if (listErr || !Array.isArray(unreadList)) return 0;
+      const matchingIds = unreadList
+        .filter((row) => candidateTitles.includes(String(row.title || '').trim()))
+        .map((row) => row.notification_id)
+        .filter(Boolean);
+
+      let synced = 0;
+      for (const nid of matchingIds) {
+        const { error: updErr } = await supabase
+          .from('notification_log')
+          .update({ is_read: true })
+          .eq('notification_id', nid);
+        if (!updErr) synced += 1;
+      }
+      return synced;
+    } catch {
+      return 0;
+    }
+  },
+
+  /**
    * PB-06: Clear a single notification from caller's inbox
    */
   async clearNotification(notificationId, recipientId) {

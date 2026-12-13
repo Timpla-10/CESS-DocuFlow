@@ -585,6 +585,7 @@ async function provisionVerifiedUser({
   idNumber,
   id_number,
   role,
+  requestedRole = undefined,
   origin = 'CESS',
   department = 'CESS',
   accountStatus = 'Active',
@@ -621,6 +622,7 @@ async function provisionVerifiedUser({
         department: safeDepartment,
         accountClaimed: accountClaimed !== undefined ? Boolean(accountClaimed) : true,
         ...(resolvedIdNumber ? { idNumber: resolvedIdNumber } : {}),
+        ...(requestedRole !== undefined ? { requestedRole: requestedRole || null } : {}),
       },
     });
     if (authErr) {
@@ -659,6 +661,9 @@ async function provisionVerifiedUser({
     };
     if (accountClaimed !== undefined) {
       nextMetadata.accountClaimed = Boolean(accountClaimed);
+    }
+    if (requestedRole !== undefined) {
+      nextMetadata.requestedRole = requestedRole || null;
     }
     if (hasExplicitIdNumber) {
       nextMetadata.idNumber = resolvedIdNumber;
@@ -1887,7 +1892,8 @@ const AuthService = {
 
     // 3. Not on Masterlist -> Queue safely in Pending_Verification for College Secretary review.
     // PB-43 Security Criterion: Unapproved users cannot self-assign privileged roles.
-    const claimedRole = String(input.requestedRole || input.role || ROLES.STUDENT).trim().toLowerCase();
+    const rawClaimedRole = String(input.requestedRole || input.role || ROLES.STUDENT).trim().toLowerCase();
+    const claimedRole = ALL_ROLES.includes(rawClaimedRole) ? rawClaimedRole : ROLES.STUDENT;
     const isPrivilegedClaim = PRIVILEGED_ROLES.has(claimedRole);
     const safePendingRole = claimedRole === ROLES.FACULTY ? ROLES.FACULTY : ROLES.STUDENT;
     pendingRequestedRoles.set(cleanEmail, claimedRole);
@@ -1900,6 +1906,7 @@ const AuthService = {
         name: cleanName,
         idNumber: cleanIdNumber || undefined,
         role: safePendingRole,
+        requestedRole: claimedRole,
         origin: input.origin === 'IDS' ? 'IDS' : 'CESS',
         department: cleanDepartment,
         accountStatus: 'Pending_Verification',
@@ -1987,6 +1994,7 @@ const AuthService = {
       name: reg.name,
       idNumber: verifiedIdNumber,
       role: verifiedRole,
+      requestedRole: null,
       origin: verifiedOrigin,
       department: verifiedDepartment,
       accountStatus: 'Active',
@@ -2201,6 +2209,7 @@ const AuthService = {
         claimedAt = claimedAt || new Date().toISOString();
       }
 
+      const resolvedEntryTerm = String(item.academicTerm || item.term || term || '').trim() || null;
       const savedEntry = await MasterlistModel.upsertEntry({
         email: cleanEmail,
         name: cleanName,
@@ -2208,7 +2217,7 @@ const AuthService = {
         role: candidateRole,
         origin: cleanOrigin,
         department: cleanDept,
-        academicTerm: term || null,
+        academicTerm: resolvedEntryTerm,
         claimedUserId,
         claimedAt,
         isActive: true,
@@ -2238,6 +2247,8 @@ const AuthService = {
     });
 
     return {
+      term: term || null,
+      academicTerm: term || null,
       importedCount: results.length,
       createdCount,
       updatedCount,
@@ -2416,6 +2427,64 @@ const AuthService = {
     return result;
   },
 
+  _resetPendingRequestedRolesCache() {
+    pendingRequestedRoles.clear();
+  },
+
+  /**
+   * Lists pending registration requests enriched with the applicant's original `requestedRole`
+   * (hydrated from in-memory cache or Supabase Auth `user_metadata.requestedRole` across cold starts)
+   * while keeping their database `role` strictly capped to `student` / `faculty` until Secretary approval.
+   */
+  async listPendingRegistrations() {
+    const pending = await UserModel.getAllPendingRegistrations();
+    if (!Array.isArray(pending) || pending.length === 0) return [];
+
+    const missingMetadata = pending.filter((u) => {
+      const emailKey = String(u?.email || '').trim().toLowerCase();
+      return u?.id && (!emailKey || !pendingRequestedRoles.has(emailKey));
+    });
+
+    if (missingMetadata.length > 0 && typeof supabase.auth?.admin?.getUserById === 'function') {
+      const CONCURRENCY = 5;
+      for (let i = 0; i < missingMetadata.length; i += CONCURRENCY) {
+        const batch = missingMetadata.slice(i, i + CONCURRENCY);
+        await Promise.all(
+          batch.map(async (u) => {
+            try {
+              const { data, error } = await supabase.auth.admin.getUserById(u.id);
+              if (error || !data?.user?.user_metadata) return;
+              const rawReqRole = String(data.user.user_metadata.requestedRole || '').trim().toLowerCase();
+              if (rawReqRole && ALL_ROLES.includes(rawReqRole)) {
+                const emailKey = String(u.email || '').trim().toLowerCase();
+                if (emailKey) pendingRequestedRoles.set(emailKey, rawReqRole);
+              }
+            } catch {
+              // Best-effort hydration; never fail pending listing when Auth Admin lookup is unavailable
+            }
+          })
+        );
+      }
+    }
+
+    return pending.map((u) => {
+      const emailKey = String(u.email || '').trim().toLowerCase();
+      const storedRequested = emailKey ? pendingRequestedRoles.get(emailKey) : null;
+      const requestedRole = storedRequested && ALL_ROLES.includes(storedRequested)
+        ? storedRequested
+        : (u.requestedRole && ALL_ROLES.includes(String(u.requestedRole).toLowerCase())
+          ? String(u.requestedRole).toLowerCase()
+          : u.role);
+      return {
+        ...u,
+        requestedRole,
+        requested_role: requestedRole,
+        requestedRoleLabel: getRoleLabel(requestedRole, u.origin),
+        roleClaimedRequiresVerification: Boolean(requestedRole && requestedRole !== u.role),
+      };
+    });
+  },
+
   /**
    * Returns merged official Masterlist + legacy whitelisted accounts for Secretary management UI.
    */
@@ -2434,6 +2503,8 @@ const AuthService = {
         isClaimed: true,
         registrationStatus: 'Registered',
         academicTerm: null,
+        academic_term: null,
+        term: null,
       });
     }
 
@@ -2441,18 +2512,26 @@ const AuthService = {
       const key = String(m.email || '').trim().toLowerCase();
       if (!key) continue;
       const existing = byEmail.get(key);
+      const resolvedTerm = m.academicTerm || m.term || null;
       if (existing) {
         byEmail.set(key, {
           ...existing,
           entry_id: m.entry_id,
           idNumber: existing.idNumber || m.idNumber || '',
           id_number: existing.idNumber || m.idNumber || '',
-          academicTerm: m.academicTerm || null,
+          academicTerm: resolvedTerm,
+          academic_term: resolvedTerm,
+          term: resolvedTerm,
           isClaimed: true,
           registrationStatus: 'Registered',
         });
       } else {
-        byEmail.set(key, m);
+        byEmail.set(key, {
+          ...m,
+          academicTerm: resolvedTerm,
+          academic_term: resolvedTerm,
+          term: resolvedTerm,
+        });
       }
     }
 

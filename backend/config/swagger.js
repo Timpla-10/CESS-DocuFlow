@@ -1748,17 +1748,19 @@ Mindanao State University at Naawan
     },
     '/api/auth/whitelist': {
       get: {
-        summary: 'List approved institutional whitelist entries with optional pagination (PB-43)',
+        summary: 'List approved institutional whitelist entries with optional term/search filters, sorting, and pagination (PB-43)',
         tags: ['User & Role Management'],
         security: [{ bearerAuth: [] }],
         parameters: [
           { name: 'role', in: 'query', schema: { type: 'string' } },
           { name: 'unit', in: 'query', schema: { type: 'string', enum: ['all', 'CESS', 'IDS'] } },
+          { name: 'term', in: 'query', schema: { type: 'string' }, description: 'Filter by academic term (alias: academicTerm)' },
           { name: 'search', in: 'query', schema: { type: 'string' } },
+          { name: 'sort', in: 'query', schema: { type: 'string', enum: ['newest', 'oldest'] } },
           { name: 'page', in: 'query', schema: { type: 'integer', minimum: 1 } },
           { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100 } },
         ],
-        responses: { 200: { description: 'Approved whitelist list with optional pagination metadata' }, 403: { description: 'Forbidden' } },
+        responses: { 200: { description: 'Approved whitelist list (including term & academicTerm) with optional pagination metadata' }, 403: { description: 'Forbidden' } },
       },
       post: {
         summary: 'Add single entry to approved whitelist with duplicate check (PB-43)',
@@ -1767,9 +1769,23 @@ Mindanao State University at Naawan
         responses: { 201: { description: 'Whitelist entry created' }, 409: { description: 'Duplicate entry prevented' } },
       },
     },
+    '/api/auth/pending': {
+      get: {
+        summary: 'List pending registration requests enriched with requestedRole & requestedRoleLabel (newest first by default)',
+        tags: ['User & Role Management'],
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'search', in: 'query', schema: { type: 'string' } },
+          { name: 'sort', in: 'query', schema: { type: 'string', enum: ['newest', 'oldest'] } },
+          { name: 'page', in: 'query', schema: { type: 'integer', minimum: 1 } },
+          { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100 } },
+        ],
+        responses: { 200: { description: 'Pending registrations with requestedRole, requestedRoleLabel, and optional pagination metadata' }, 403: { description: 'Forbidden' } },
+      },
+    },
     '/api/auth/users': {
       get: {
-        summary: 'List active user accounts with role/unit/status/search filters and optional pagination (PB-43)',
+        summary: 'List active user accounts with role/unit/status/search filters, newest-first sorting, and optional pagination (PB-43)',
         tags: ['User & Role Management'],
         security: [{ bearerAuth: [] }],
         parameters: [
@@ -1777,10 +1793,11 @@ Mindanao State University at Naawan
           { name: 'unit', in: 'query', schema: { type: 'string', enum: ['all', 'CESS', 'IDS'] } },
           { name: 'status', in: 'query', schema: { type: 'string', enum: ['all', 'active', 'inactive'] } },
           { name: 'search', in: 'query', schema: { type: 'string' } },
+          { name: 'sort', in: 'query', schema: { type: 'string', enum: ['newest', 'oldest'] } },
           { name: 'page', in: 'query', schema: { type: 'integer', minimum: 1 } },
           { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100 } },
         ],
-        responses: { 200: { description: 'Filtered user list with total and optional pagination metadata' }, 403: { description: 'Forbidden' } },
+        responses: { 200: { description: 'Filtered user list (newest first by default) with total and optional pagination metadata' }, 403: { description: 'Forbidden' } },
       },
     },
     '/api/auth/audit-logs': {
@@ -2118,11 +2135,11 @@ Mindanao State University at Naawan
     },
     '/api/notices/{id}/read': {
       post: {
-        summary: 'Mark a notice or announcement as read for the authenticated user',
+        summary: 'Mark a notice or announcement as read and sync matching unread bell alerts in Notification_Log',
         tags: ['Notifications & Email Logs'],
         security: [{ bearerAuth: [] }],
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
-        responses: { 200: { description: 'Notice marked read' } },
+        responses: { 200: { description: 'Notice marked read along with syncedNotificationsReadCount' } },
       },
     },
     '/api/notices/{id}/attachment/download': {

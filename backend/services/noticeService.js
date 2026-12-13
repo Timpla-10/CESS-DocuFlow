@@ -333,11 +333,16 @@ const NoticeService = {
   },
 
   async markNoticeRead(user, noticeId) {
-    await this.getNoticeForUser(user, noticeId);
+    const notice = await this.getNoticeForUser(user, noticeId);
     const updated = await NoticeModel.markRead(noticeId, user.id);
+    const syncedNotificationsReadCount =
+      typeof NotificationModel.markNoticeAlertLogsAsRead === 'function'
+        ? await NotificationModel.markNoticeAlertLogsAsRead(user.id, notice.title, notice.kind).catch(() => 0)
+        : 0;
     return {
       ...updated,
       isRead: true,
+      syncedNotificationsReadCount,
     };
   },
 
