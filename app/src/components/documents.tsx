@@ -266,8 +266,8 @@ export function FilterBar({
           </FilterSelect>
         )}
         <FilterSelect label="Order by Date" value={filters.sort} onChange={(v) => setFilters({ ...filters, sort: v as Filters['sort'] })}>
-          <option value="oldest">Oldest first (Default)</option>
-          <option value="newest">Newest first</option>
+          <option value="oldest">Oldest first</option>
+          <option value="newest">Newest first (Default)</option>
         </FilterSelect>
       </div>
 
