@@ -186,7 +186,7 @@ export function NoticesPage() {
     setIsPostOpen(true)
   }
 
-  const handleSaveNotice = async (e: FormEvent) => {
+  const handleSaveNotice = async (e: FormEvent, requestedStatus: NoticeStatus = status) => {
     e.preventDefault()
     setFormErrors({})
 
@@ -203,7 +203,7 @@ export function NoticesPage() {
     try {
       await api.postNotice(user, {
         kind,
-        status,
+        status: requestedStatus,
         targetAudience,
         publishDate,
         expiryDate: expiryDate || undefined,
@@ -213,7 +213,7 @@ export function NoticesPage() {
         fileName: fileName.trim() || `${title.replace(/\s+/g, '_')}.pdf`,
       })
 
-      if (status === 'draft') {
+      if (requestedStatus === 'draft') {
         toast.info(
           'Draft Saved',
           'Announcement saved as draft. It is hidden from recipients until published.',
@@ -635,7 +635,7 @@ export function NoticesPage() {
               variant="secondary"
               onClick={(e) => {
                 setStatus('draft')
-                handleSaveNotice(e)
+                void handleSaveNotice(e, 'draft')
               }}
               loading={isPosting && status === 'draft'}
               icon={FileText}
@@ -645,7 +645,7 @@ export function NoticesPage() {
             <Button
               onClick={(e) => {
                 setStatus('published')
-                handleSaveNotice(e)
+                void handleSaveNotice(e, 'published')
               }}
               loading={isPosting && status === 'published'}
               icon={Send}
