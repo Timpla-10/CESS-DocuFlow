@@ -202,8 +202,8 @@ export function FilterBar({
 
   return (
     <div className="w-full min-w-0 space-y-3.5 border-b border-ink-100 p-3 sm:px-6 sm:py-5">
-      <div className="flex w-full min-w-0 flex-wrap items-end gap-2.5 sm:gap-3.5">
-        <div className="relative w-full min-w-0 flex-1 sm:w-auto sm:min-w-[220px]">
+      <div className="grid w-full min-w-0 grid-cols-1 items-end gap-3 sm:grid-cols-2 2xl:grid-cols-7 2xl:gap-3.5">
+        <div className="relative w-full min-w-0 sm:col-span-2">
           <label htmlFor="doc-search" className="mb-1 block text-xs font-semibold text-ink-600">
             Search
           </label>
@@ -269,29 +269,29 @@ export function FilterBar({
           <option value="oldest">Oldest first</option>
           <option value="newest">Newest first (Default)</option>
         </FilterSelect>
-      </div>
-
-      {showDateRange && (
-        <div className="flex w-full min-w-0 flex-wrap items-end gap-2.5 pt-1 sm:gap-3.5">
-          <label className="block w-full min-w-0 sm:w-auto">
-            <span className="mb-1 block text-xs font-semibold text-ink-600">Submitted from date</span>
-            <Input
-              type="date"
-              value={filters.dateFrom}
-              onChange={(e) => setFilters({ ...filters, dateFrom: e.target.value })}
-              className="h-10 w-full min-w-0 text-sm sm:w-44"
-            />
-          </label>
-          <label className="block w-full min-w-0 sm:w-auto">
-            <span className="mb-1 block text-xs font-semibold text-ink-600">Submitted to date</span>
-            <Input
-              type="date"
-              value={filters.dateTo}
-              onChange={(e) => setFilters({ ...filters, dateTo: e.target.value })}
-              className="h-10 w-full min-w-0 text-sm sm:w-44"
-            />
-          </label>
-          {(filters.dateFrom || filters.dateTo || filters.office || filters.status || filters.type || filters.origin || filters.q) && (
+        {showDateRange && (
+          <>
+            <label className="block w-full min-w-0">
+              <span className="mb-1 block text-xs font-semibold text-ink-600">Submitted from date</span>
+              <Input
+                type="date"
+                value={filters.dateFrom}
+                onChange={(e) => setFilters({ ...filters, dateFrom: e.target.value })}
+                className="h-10 w-full min-w-0 text-sm"
+              />
+            </label>
+            <label className="block w-full min-w-0">
+              <span className="mb-1 block text-xs font-semibold text-ink-600">Submitted to date</span>
+              <Input
+                type="date"
+                value={filters.dateTo}
+                onChange={(e) => setFilters({ ...filters, dateTo: e.target.value })}
+                className="h-10 w-full min-w-0 text-sm"
+              />
+            </label>
+          </>
+        )}
+        {showDateRange && (filters.dateFrom || filters.dateTo || filters.office || filters.status || filters.type || filters.origin || filters.q) && (
             <button
               type="button"
               onClick={() =>
@@ -306,13 +306,12 @@ export function FilterBar({
                   dateTo: '',
                 })
               }
-              className="inline-flex h-10 items-center justify-center rounded-lg bg-brand-50/70 px-3.5 text-sm font-semibold text-brand-700 ring-1 ring-inset ring-brand-200 hover:bg-brand-100 transition-colors"
+              className="inline-flex h-10 w-full items-center justify-center rounded-lg bg-brand-50/70 px-3.5 text-sm font-semibold text-brand-700 ring-1 ring-inset ring-brand-200 transition-colors hover:bg-brand-100 sm:w-auto"
             >
               Reset filters
             </button>
-          )}
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Active Filter Chips with Individual Clear Controls across Queues and Repositories */}
       {activeCount > 0 && (
@@ -440,9 +439,9 @@ export function FilterBar({
 
 function FilterSelect({ label, value, onChange, children }: { label: string; value: string; onChange: (v: string) => void; children: ReactNode }) {
   return (
-    <label className="block w-full min-w-0 sm:w-auto">
+    <label className="block w-full min-w-0">
       <span className="mb-1 block text-xs font-semibold text-ink-600">{label}</span>
-      <Select value={value} onChange={(e) => onChange(e.target.value)} className="h-10 w-full min-w-0 sm:min-w-[150px]">
+      <Select value={value} onChange={(e) => onChange(e.target.value)} className="h-10 w-full min-w-0">
         {children}
       </Select>
     </label>
