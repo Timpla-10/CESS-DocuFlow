@@ -311,11 +311,29 @@ const AccessControlService = {
       }
     }
 
-    // PB-35: Filter by status (?status=Under_Review or ?status=Released,Archived)
+    // PB-35: Filter by status (?status=Under_Review, ?status=Released,Archived, or Frontend slugs with_office/with_external/ready)
     if (options.status) {
+      const STATUS_FILTER_ALIASES = {
+        submitted: 'submitted',
+        with_office: 'under_review',
+        in_review: 'under_review',
+        under_review: 'under_review',
+        returned: 'returned',
+        rejected: 'rejected',
+        with_external: 'with_external_office',
+        external: 'with_external_office',
+        with_external_office: 'with_external_office',
+        ready: 'ready_for_release',
+        ready_for_release: 'ready_for_release',
+        released: 'released',
+        archived: 'archived',
+      };
       const statuses = String(options.status)
         .split(',')
-        .map((s) => s.trim().toLowerCase())
+        .map((s) => {
+          const normalized = s.trim().toLowerCase();
+          return STATUS_FILTER_ALIASES[normalized] || normalized;
+        })
         .filter(Boolean);
       if (statuses.length > 0) {
         docs = docs.filter((d) => statuses.includes((d.current_status || '').toLowerCase()));
@@ -363,9 +381,13 @@ const AccessControlService = {
           d.typeName,
           d.document_type?.type_name,
           d.office?.office_name,
+          d.requester?.name,
+          d.requesterName,
           d.requester?.fullName,
           d.requester?.email,
+          d.requester?.department,
           d.current_status,
+          d.statusLabel,
         ]
           .filter(Boolean)
           .join(' ')

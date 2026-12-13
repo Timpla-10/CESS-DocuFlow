@@ -53,6 +53,50 @@ async function verifyDocumentTypeFileAccess(user, fileId) {
   return owner;
 }
 
+function paginateArray(items = [], query = {}) {
+  const total = items.length;
+  const rawPage = query?.page;
+  const rawLimit = query?.limit ?? query?.pageSize;
+  const hasPagination =
+    (rawPage !== undefined && rawPage !== null && String(rawPage).trim() !== '') ||
+    (rawLimit !== undefined && rawLimit !== null && String(rawLimit).trim() !== '');
+
+  if (!hasPagination) {
+    return {
+      items,
+      count: total,
+      total,
+      pagination: null,
+    };
+  }
+
+  const parsedLimit = Number(rawLimit);
+  const limit = Number.isFinite(parsedLimit) && parsedLimit >= 1
+    ? Math.min(100, Math.floor(parsedLimit))
+    : 15;
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const parsedPage = Number(rawPage);
+  const page = Number.isFinite(parsedPage) && parsedPage >= 1
+    ? Math.min(totalPages, Math.floor(parsedPage))
+    : 1;
+  const start = (page - 1) * limit;
+  const sliced = items.slice(start, start + limit);
+
+  return {
+    items: sliced,
+    count: sliced.length,
+    total,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages,
+      hasNextPage: page < totalPages,
+      hasPrevPage: page > 1,
+    },
+  };
+}
+
 const DocumentController = {
   /**
    * GET /api/documents/types or GET /api/document-types
@@ -61,13 +105,27 @@ const DocumentController = {
   async listDocumentTypes(req, res, next) {
     try {
       const includeInactive = req.query.includeInactive === 'true' || req.query.all === 'true';
-      const types = await DocumentTypeModel.findEligibleForRole(req.user.role, req.user.origin, { includeInactive });
+      let types = await DocumentTypeModel.findEligibleForRole(req.user.role, req.user.origin, { includeInactive });
+      const searchRaw = req.query.search || req.query.q;
+      if (searchRaw && String(searchRaw).trim()) {
+        const q = String(searchRaw).trim().toLowerCase();
+        types = types.filter((t) =>
+          [t.name, t.type_name, t.description, t.summary, t.category, t.origin, t.audience]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase()
+            .includes(q)
+        );
+      }
+      const paged = paginateArray(types, req.query);
       res.json({
         role: req.user.role,
         origin: req.user.origin,
         roleLabel: req.user.roleLabel,
-        count: types.length,
-        documentTypes: types,
+        count: paged.count,
+        total: paged.total,
+        pagination: paged.pagination,
+        documentTypes: paged.items,
       });
     } catch (err) {
       next(err);
@@ -472,18 +530,32 @@ const DocumentController = {
   async listFolders(req, res, next) {
     try {
       const includeInactive = req.query.includeInactive === 'true' || req.query.all === 'true';
-      const folders = await DocumentTypeModel.listFolders(req.user, {
+      let folders = await DocumentTypeModel.listFolders(req.user, {
         includeInactive,
         origin: req.query.origin,
         audience: req.query.audience,
         category: req.query.category,
       });
+      const searchRaw = req.query.search || req.query.q;
+      if (searchRaw && String(searchRaw).trim()) {
+        const q = String(searchRaw).trim().toLowerCase();
+        folders = folders.filter((f) =>
+          [f.name, f.description, f.purpose, f.category, f.origin, f.audience]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase()
+            .includes(q)
+        );
+      }
+      const paged = paginateArray(folders, req.query);
       res.json({
         role: req.user.role,
         origin: req.user.origin,
         roleLabel: req.user.roleLabel,
-        count: folders.length,
-        folders,
+        count: paged.count,
+        total: paged.total,
+        pagination: paged.pagination,
+        folders: paged.items,
       });
     } catch (err) {
       next(err);

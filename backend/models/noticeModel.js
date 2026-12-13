@@ -222,6 +222,16 @@ function serializeAttachmentsForDb(rawList = []) {
   return cleaned;
 }
 
+function isDocxNoticeFile(fileName = '', mimeType = '') {
+  const lowerName = String(fileName || '').toLowerCase();
+  const lowerMime = String(mimeType || '').toLowerCase();
+  return (
+    lowerName.endsWith('.docx') ||
+    lowerMime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+    lowerMime === 'application/docx'
+  );
+}
+
 function normalizeAttachmentRecord(item, noticeId, index = 0) {
   if (!item || typeof item !== 'object') return null;
   const storagePath = item.storagePath || item.storage_path || null;
@@ -243,7 +253,10 @@ function normalizeAttachmentRecord(item, noticeId, index = 0) {
       : null;
 
   const downloadUrl = `/api/notices/${noticeId}/attachments/${encodeURIComponent(id)}/download`;
-  const previewUrl = `/api/notices/${noticeId}/attachments/${encodeURIComponent(id)}/preview`;
+  const htmlPreviewUrl = `/api/notices/${noticeId}/attachments/${encodeURIComponent(id)}/preview`;
+  const previewUrl = isDocxNoticeFile(fileName, mimeType)
+    ? `${htmlPreviewUrl}?raw=true`
+    : htmlPreviewUrl;
   const fileUrl = explicitUrl || (storagePath ? downloadUrl : null);
 
   return {
@@ -262,6 +275,7 @@ function normalizeAttachmentRecord(item, noticeId, index = 0) {
     sizeKb,
     downloadUrl,
     previewUrl,
+    htmlPreviewUrl,
     hasStoredAttachment: Boolean(storagePath),
     uploadedAt: item.uploadedAt || item.uploaded_at || null,
   };
@@ -368,7 +382,12 @@ function normalizeNoticeRow(raw) {
     storage_path: storagePath,
     fileMimeType,
     attachmentDownloadUrl: hasAttachment ? `/api/notices/${id}/attachment/download` : null,
-    attachmentPreviewUrl: hasAttachment ? `/api/notices/${id}/attachment/preview` : null,
+    attachmentPreviewUrl: hasAttachment
+      ? isDocxNoticeFile(fileName, fileMimeType)
+        ? `/api/notices/${id}/attachment/preview?raw=true`
+        : `/api/notices/${id}/attachment/preview`
+      : null,
+    attachmentHtmlPreviewUrl: hasAttachment ? `/api/notices/${id}/attachment/preview` : null,
     hasStoredAttachment,
     attachmentCount: attachments.length,
     attachments,
