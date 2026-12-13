@@ -123,6 +123,7 @@ export function UserManagementPage() {
 
   const [whitelistSearch, setWhitelistSearch] = useState('')
   const [whitelistRoleFilter, setWhitelistRoleFilter] = useState('all')
+  const [whitelistTermFilter, setWhitelistTermFilter] = useState('all')
   const [deleteWhitelistTarget, setDeleteWhitelistTarget] = useState<WhitelistEntry | null>(null)
   const [deleteWhitelistBusy, setDeleteWhitelistBusy] = useState(false)
 
@@ -188,6 +189,11 @@ export function UserManagementPage() {
     setUserPage(1)
   }, [userSearch, roleFilter, originFilter, statusFilter])
 
+  const whitelistTerms = useMemo(() => {
+    return Array.from(new Set((db.whitelist ?? []).map((entry) => entry.term.trim()).filter(Boolean)))
+      .sort((a, b) => a.localeCompare(b))
+  }, [db.whitelist])
+
   const filteredWhitelist = useMemo(() => {
     const list = db.whitelist ?? []
     return list.filter((w) => {
@@ -201,9 +207,10 @@ export function UserManagementPage() {
         if (!matches) return false
       }
       if (whitelistRoleFilter !== 'all' && w.role !== whitelistRoleFilter) return false
+      if (whitelistTermFilter !== 'all' && w.term !== whitelistTermFilter) return false
       return true
     })
-  }, [db.whitelist, whitelistSearch, whitelistRoleFilter])
+  }, [db.whitelist, whitelistSearch, whitelistRoleFilter, whitelistTermFilter])
 
   // Metric counts
   const totalUsers = directoryUsers.length
@@ -493,6 +500,7 @@ export function UserManagementPage() {
         'Whitelist Imported',
         `Imported ${res.added} new records and updated ${res.updated} existing whitelist entries for ${importTerm}.`,
       )
+      setWhitelistTermFilter(importTerm.trim())
       setParsedRows([])
       setFileName('')
     } catch (err: unknown) {
@@ -1093,6 +1101,20 @@ export function UserManagementPage() {
                     <option value="all">All Roles</option>
                     <option value="student">Students</option>
                     <option value="faculty">Faculty</option>
+                  </Select>
+                </div>
+
+                <div>
+                  <Select
+                    value={whitelistTermFilter}
+                    onChange={(e) => setWhitelistTermFilter(e.target.value)}
+                    className="h-9 text-xs"
+                    aria-label="Filter whitelist by academic term"
+                  >
+                    <option value="all">All Academic Terms</option>
+                    {whitelistTerms.map((term) => (
+                      <option key={term} value={term}>{term}</option>
+                    ))}
                   </Select>
                 </div>
               </div>
