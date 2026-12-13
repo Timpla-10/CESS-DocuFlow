@@ -2,21 +2,30 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useNavigate } from 'react-router-dom'
 import { api, getDb, useActiveUser } from '../data/store'
 import type { User } from '../data/types'
-import { getAuthToken } from '../lib/authApi'
+import { getAuthToken, hasRememberedAuthToken } from '../lib/authApi'
 
-/** Sign out after this long without activity (REQ-AUTH-6; exact length TBD in the SRS). */
+/** Idle timeout for sessions without Remember me. */
 export const IDLE_LIMIT_MS = 30 * 60 * 1000
+/** Maximum lifetime for remembered sessions, matching the backend's seven-day expiry. */
+export const REMEMBERED_SESSION_LIMIT_MS = 7 * 24 * 60 * 60 * 1000
 const KEY = 'docuflow.session'
+
+interface PersistedSession {
+  userId: string
+  lastActive: number
+  rememberMe?: boolean
+  signedInAt?: number
+}
 
 interface SessionValue {
   user: User | null
-  signIn: (user: User) => void
+  signIn: (user: User, rememberMe: boolean) => void
   signOut: () => void
 }
 
 const SessionContext = createContext<SessionValue | null>(null)
 
-function readSession(): { userId: string; lastActive: number } | null {
+function readSession(): PersistedSession | null {
   try {
     const raw = localStorage.getItem(KEY)
     return raw ? JSON.parse(raw) : null
@@ -30,7 +39,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [userId, setUserId] = useState<string | null>(() => {
     const s = readSession()
     if (!s || !getAuthToken()) return null
-    if (Date.now() - s.lastActive > IDLE_LIMIT_MS) {
+    const now = Date.now()
+    const sessionAge = now - (s.signedInAt ?? s.lastActive)
+    const idleTime = now - s.lastActive
+    const rememberMe = s.rememberMe ?? hasRememberedAuthToken()
+    const expired = rememberMe
+      ? sessionAge > REMEMBERED_SESSION_LIMIT_MS || idleTime > REMEMBERED_SESSION_LIMIT_MS
+      : idleTime > IDLE_LIMIT_MS
+    if (expired) {
       localStorage.removeItem(KEY)
       return null
     }
@@ -39,9 +55,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const lastActive = useRef(Date.now())
   const user = useActiveUser(userId)
 
-  const signIn = useCallback((u: User) => {
+  const signIn = useCallback((u: User, rememberMe: boolean) => {
     lastActive.current = Date.now()
-    localStorage.setItem(KEY, JSON.stringify({ userId: u.id, lastActive: lastActive.current }))
+    localStorage.setItem(KEY, JSON.stringify({
+      userId: u.id,
+      lastActive: lastActive.current,
+      rememberMe,
+      signedInAt: lastActive.current,
+    }))
     setUserId(u.id)
   }, [])
 
@@ -66,13 +87,25 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     events.forEach((e) => window.addEventListener(e, touch, { passive: true }))
     const timer = window.setInterval(() => {
       const idle = Date.now() - lastActive.current
-      if (idle > IDLE_LIMIT_MS) {
+      const session = readSession()
+      const rememberMe = session?.userId === userId
+        ? session.rememberMe ?? hasRememberedAuthToken()
+        : false
+      const signedInAt = session?.userId === userId ? session.signedInAt ?? lastActive.current : lastActive.current
+      const limit = rememberMe ? REMEMBERED_SESSION_LIMIT_MS : IDLE_LIMIT_MS
+      const rememberedLifetimeExpired = rememberMe && Date.now() - signedInAt > REMEMBERED_SESSION_LIMIT_MS
+      if (idle > limit || rememberedLifetimeExpired) {
         void api.signOut()
         localStorage.removeItem(KEY)
         setUserId(null)
         navigate('/session-expired', { replace: true })
       } else {
-        localStorage.setItem(KEY, JSON.stringify({ userId, lastActive: lastActive.current }))
+        localStorage.setItem(KEY, JSON.stringify({
+          userId,
+          lastActive: lastActive.current,
+          rememberMe,
+          signedInAt,
+        }))
       }
     }, 15_000)
     return () => {

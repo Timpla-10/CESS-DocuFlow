@@ -27,6 +27,14 @@ export function getAuthToken(): string | null {
   }
 }
 
+export function hasRememberedAuthToken(): boolean {
+  try {
+    return Boolean(localStorage.getItem(TOKEN_KEY))
+  } catch {
+    return false
+  }
+}
+
 export function storeAuthToken(token: string | null, rememberMe = false) {
   sessionStorage.removeItem(TOKEN_KEY)
   localStorage.removeItem(TOKEN_KEY)

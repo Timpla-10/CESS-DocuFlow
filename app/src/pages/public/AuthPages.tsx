@@ -682,7 +682,7 @@ export function SignInPage() {
     setBusy(true)
     try {
       const u = await api.signIn(cleanEmail, password, rememberMe)
-      signIn(u)
+      signIn(u, rememberMe)
       navigate(homeFor(u.role), { replace: true })
     } catch (err) {
       setErrors({ form: friendlyError(err) })
