@@ -872,7 +872,7 @@ function validateRouteTransition(doc, actorRole, action, targetOfficeName, reque
         return { valid: true, targetOffice: 'College Secretary' };
       }
       const ALLOWED_DEAN_HIGHER_TARGETS = ['OVCAA', 'VCAF', 'OVCSAS'];
-      const deanIdx = assignedRoute.indexOf('College Dean');
+      const deanIdx = assignedRoute.findIndex((o) => normalizeOfficeNameAlias(o) === 'College Dean');
       const configuredNextAfterDean =
         deanIdx !== -1 && deanIdx + 1 < assignedRoute.length
           ? normalizeOfficeNameAlias(assignedRoute[deanIdx + 1])
@@ -916,8 +916,13 @@ function validateRouteTransition(doc, actorRole, action, targetOfficeName, reque
         }
         return { valid: true, targetOffice: 'College Secretary' };
       }
-      const offIdx = assignedRoute.indexOf(actorOffice);
-      const expectedNext = (offIdx !== -1 && offIdx + 1 < assignedRoute.length) ? assignedRoute[offIdx + 1] : 'Office of the Chancellor';
+      const normalizedActorOffice = normalizeOfficeNameAlias(actorOffice);
+      const offIdx = assignedRoute.findIndex((o) => normalizeOfficeNameAlias(o) === normalizedActorOffice);
+      const rawNext = offIdx !== -1 && offIdx + 1 < assignedRoute.length ? assignedRoute[offIdx + 1] : null;
+      const expectedNext =
+        rawNext && normalizeOfficeNameAlias(rawNext) !== 'College Secretary'
+          ? normalizeOfficeNameAlias(rawNext)
+          : 'Office of the Chancellor';
       if (normalizedTargetOffice && normalizedTargetOffice !== normalizeOfficeNameAlias(expectedNext)) {
         return {
           valid: false,
@@ -1314,6 +1319,7 @@ module.exports = {
   getRoleLabel,
   isInstitutionalEmail,
   getDefaultRouteForRole,
+  normalizeOfficeNameAlias,
   isCurrentHoldingOffice,
   hasParticipatedInDocument,
   canViewDocument,

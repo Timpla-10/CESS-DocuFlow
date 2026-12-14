@@ -11,6 +11,7 @@ const {
   REVIEWER_ROLES,
   FINAL_APPROVAL_ROLES,
   ROLE_TO_OFFICE_NAME,
+  normalizeOfficeNameAlias,
   canViewDocument,
   canPerformAction,
   getRoleLabel,
@@ -118,18 +119,19 @@ async function notifyOfficeUsers({
   if (!Array.isArray(allUsers) || allUsers.length === 0) return [];
 
   const excluded = new Set((excludeUserIds || []).filter(Boolean).map(String));
-  const targetNorm = String(officeName).trim().toLowerCase();
+  const targetCanonical = normalizeOfficeNameAlias(officeName);
+  const targetNorm = String(targetCanonical || officeName).trim().toLowerCase();
 
   const seenRecipientIds = new Set();
   const recipients = allUsers.filter((u) => {
     if (!u || !u.active || !u.id) return false;
     const uid = String(u.id);
     if (excluded.has(uid) || seenRecipientIds.has(uid)) return false;
-    const roleOffice = ROLE_TO_OFFICE_NAME[u.role];
+    const roleOffice = normalizeOfficeNameAlias(ROLE_TO_OFFICE_NAME[u.role]);
     const matchesRole = Boolean(roleOffice && roleOffice.toLowerCase() === targetNorm);
     const matchesOffice =
       Array.isArray(u.officeNames) &&
-      u.officeNames.some((n) => String(n || '').trim().toLowerCase() === targetNorm);
+      u.officeNames.some((n) => String(normalizeOfficeNameAlias(n) || n || '').trim().toLowerCase() === targetNorm);
     if (!matchesRole && !matchesOffice) return false;
     seenRecipientIds.add(uid);
     return true;
@@ -1502,7 +1504,9 @@ const AccessControlService = {
 
     const finalRemarks =
       cleanRemarks ||
-      `${dbAction} by ${getRoleLabel(user.role, user.origin)} (${actorOfficeName}).`;
+      (dbAction === 'Endorsed' && targetOffice
+        ? `Endorsed to ${targetOffice} by ${getRoleLabel(user.role, user.origin)} (${actorOfficeName}).`
+        : `${dbAction} by ${getRoleLabel(user.role, user.origin)} (${actorOfficeName}).`);
 
     // PB-24 Acceptance Criterion: Action, remarks, actor and timestamp are saved in Document_History
     const historyEntry = await DocumentModel.addHistory({
@@ -2275,21 +2279,49 @@ const AccessControlService = {
     const requesterRole = requesterUser?.role || null;
     const baseRoute = getApprovedRoute(doc.origin, doc.doc_type_id, requesterRole, doc);
 
-    // Check if higher approval (OVCAA / Chancellor) was invoked in history
+    // Check if higher approval (OVCAA / VCAF / OVCSAS / Office of the Chancellor) was invoked in history or current office
     const history = doc.document_history || [];
-    const hasHigherApproval = history.some(
-      (h) =>
-        h.action_remarks?.toLowerCase().includes('higher approval') ||
-        h.action_remarks?.toLowerCase().includes('ovcaa') ||
-        h.office?.office_name === 'OVCAA' ||
-        h.office?.office_name === 'Office of the Chancellor'
+    const HIGHER_OFFICES = ['OVCAA', 'VCAF', 'OVCSAS', 'Office of the Chancellor'];
+    const detectedHigher = [];
+    const addHigher = (name) => {
+      const canonical = normalizeOfficeNameAlias(name);
+      if (canonical && HIGHER_OFFICES.includes(canonical) && !detectedHigher.includes(canonical)) {
+        detectedHigher.push(canonical);
+      }
+    };
+
+    for (const h of history) {
+      addHigher(h.office?.office_name || h.office_name || (typeof h.office === 'string' ? h.office : null));
+      const remarkText = String(h.action_remarks || '');
+      if (/\bovcsas\b/i.test(remarkText)) addHigher('OVCSAS');
+      if (/\b(?:ovcaf|vcaf)\b/i.test(remarkText)) addHigher('VCAF');
+      if (/\bovcaa\b/i.test(remarkText)) addHigher('OVCAA');
+    }
+
+    const currentOfficeCanonical = normalizeOfficeNameAlias(doc.office?.office_name);
+    addHigher(currentOfficeCanonical);
+
+    const hasGenericHigherRemark = history.some((h) =>
+      String(h.action_remarks || '').toLowerCase().includes('higher approval')
     );
+    if (detectedHigher.length === 0 && hasGenericHigherRemark) {
+      addHigher('OVCAA');
+    }
+
+    if (
+      detectedHigher.some((o) => o === 'OVCAA' || o === 'VCAF' || o === 'OVCSAS') &&
+      !detectedHigher.includes('Office of the Chancellor')
+    ) {
+      detectedHigher.push('Office of the Chancellor');
+    }
 
     const fullRoute = [...baseRoute];
-    if (hasHigherApproval) {
+    if (detectedHigher.length > 0) {
       const releaseIdx = fullRoute.lastIndexOf('College Secretary');
-      if (releaseIdx !== -1 && !fullRoute.includes('OVCAA')) {
-        fullRoute.splice(releaseIdx, 0, 'OVCAA', 'Office of the Chancellor');
+      const existingCanonical = new Set(fullRoute.map((o) => normalizeOfficeNameAlias(o)));
+      const toInsert = detectedHigher.filter((o) => !existingCanonical.has(o));
+      if (releaseIdx !== -1 && toInsert.length > 0) {
+        fullRoute.splice(releaseIdx, 0, ...toInsert);
       }
     }
 
@@ -2299,9 +2331,9 @@ const AccessControlService = {
       currentStepIndex = 0; // Secretary completeness check
     } else if (doc.current_status === 'Ready_for_Release' || doc.current_status === 'Released') {
       currentStepIndex = fullRoute.length - 1;
-    } else if (doc.office?.office_name) {
+    } else if (currentOfficeCanonical) {
       const idx = fullRoute.findIndex(
-        (officeName, i) => i > 0 && officeName === doc.office.office_name
+        (officeName, i) => i > 0 && normalizeOfficeNameAlias(officeName) === currentOfficeCanonical
       );
       currentStepIndex = idx !== -1 ? idx : 1;
     }

@@ -1,5 +1,6 @@
 const supabase = require('../config/database');
 const NotificationModel = require('./notificationModel');
+const { normalizeOfficeNameAlias } = require('../utils/roles');
 
 const DOC_SELECT = `
   *,
@@ -158,6 +159,10 @@ async function ensureOfficesLoaded() {
           cachedOfficesList = data;
           for (const o of data) {
             officeLookupByName[o.office_name] = o;
+            const canonical = normalizeOfficeNameAlias(o.office_name);
+            if (canonical && !officeLookupByName[canonical]) {
+              officeLookupByName[canonical] = o;
+            }
             officeLookupById[o.office_id] = o;
           }
         }
@@ -169,22 +174,95 @@ async function ensureOfficesLoaded() {
   await officesLoadInflight;
 }
 
-function resolveNextOfficeFromDecision(actionType, actingOfficeName, origin = 'CESS', documentId = null) {
+function findOfficeInLookup(officeName) {
+  if (!officeName) return null;
+  if (officeLookupByName[officeName]) return officeLookupByName[officeName];
+  const canonical = normalizeOfficeNameAlias(officeName);
+  if (canonical && officeLookupByName[canonical]) return officeLookupByName[canonical];
+  if (canonical) {
+    for (const officeObj of Object.values(officeLookupById)) {
+      if (normalizeOfficeNameAlias(officeObj?.office_name) === canonical) {
+        return officeObj;
+      }
+    }
+  }
+  return null;
+}
+
+function extractHigherTargetFromRemarks(remarks = '') {
+  const text = String(remarks || '');
+  if (!text) return null;
+  if (/\bovcsas\b/i.test(text)) return 'OVCSAS';
+  if (/\b(?:ovcaf|vcaf)\b/i.test(text)) return 'VCAF';
+  if (/\bovcaa\b/i.test(text)) return 'OVCAA';
+  return null;
+}
+
+function isValidEndorsementTargetForActor(actingOfficeName, candidateOfficeName, origin = 'CESS', documentId = null) {
+  const acting = normalizeOfficeNameAlias(actingOfficeName);
+  const candidate = normalizeOfficeNameAlias(candidateOfficeName);
+  if (!acting || !candidate || acting === candidate) return false;
+  if (candidate === 'College Secretary') return false;
+
+  if (acting === 'College Dean') {
+    return ['OVCAA', 'VCAF', 'OVCSAS'].includes(candidate);
+  }
+  if (acting === 'OVCAA' || acting === 'VCAF' || acting === 'OVCSAS') {
+    return candidate === 'Office of the Chancellor';
+  }
+  if (acting === 'Department Chairperson') {
+    if (origin === 'IDS' && candidate === 'IDS Principal') return true;
+    if (candidate === 'College Dean') return true;
+  }
+  if (acting === 'IDS Principal' && candidate === 'College Dean') {
+    return true;
+  }
+
+  if (documentId) {
+    try {
+      const WorkflowRouteModel = require('./workflowRouteModel');
+      const route = WorkflowRouteModel.getRouteForDocument({ document_id: documentId, origin });
+      if (Array.isArray(route) && route.length > 0) {
+        const normalizedRoute = route.map((o) => normalizeOfficeNameAlias(o));
+        const actIdx = normalizedRoute.indexOf(acting);
+        const candIdx = normalizedRoute.indexOf(candidate);
+        if (actIdx !== -1 && candIdx > actIdx) {
+          return true;
+        }
+      }
+    } catch {
+      // Ignore fallback route errors
+    }
+  }
+
+  return false;
+}
+
+function resolveNextOfficeFromDecision(actionType, actingOfficeName, origin = 'CESS', documentId = null, latestRemarks = '') {
+  const canonicalActing = normalizeOfficeNameAlias(actingOfficeName);
   if (actionType === 'Approved') {
-    return officeLookupByName['College Secretary'] || null;
+    return findOfficeInLookup('College Secretary');
   }
   if (actionType === 'Endorsed') {
+    if (canonicalActing === 'College Dean') {
+      const explicitHigher = extractHigherTargetFromRemarks(latestRemarks);
+      if (explicitHigher) {
+        const matchedHigher = findOfficeInLookup(explicitHigher);
+        if (matchedHigher) return matchedHigher;
+      }
+    }
     if (documentId) {
       try {
         const WorkflowRouteModel = require('./workflowRouteModel');
         const route = WorkflowRouteModel.getRouteForDocument({ document_id: documentId, origin });
         if (Array.isArray(route) && route.length > 0) {
-          const normActing = WorkflowRouteModel.normalizeOfficeName(actingOfficeName);
-          const idx = route.findIndex((o) => o === normActing);
+          const normActing = normalizeOfficeNameAlias(WorkflowRouteModel.normalizeOfficeName(canonicalActing));
+          const idx = route.findIndex((o) => normalizeOfficeNameAlias(o) === normActing);
           if (idx !== -1 && idx < route.length - 1) {
-            const nextName = route[idx + 1];
-            if (officeLookupByName[nextName]) {
-              return officeLookupByName[nextName];
+            const nextName = normalizeOfficeNameAlias(route[idx + 1]);
+            if (nextName && nextName !== 'College Secretary') {
+              const foundNext = findOfficeInLookup(nextName);
+              if (foundNext) return foundNext;
             }
           }
         }
@@ -192,18 +270,18 @@ function resolveNextOfficeFromDecision(actionType, actingOfficeName, origin = 'C
         // Fallback to static sequence below
       }
     }
-    if (actingOfficeName === 'Department Chairperson') {
+    if (canonicalActing === 'Department Chairperson') {
       const targetName = origin === 'IDS' ? 'IDS Principal' : 'College Dean';
-      return officeLookupByName[targetName] || null;
+      return findOfficeInLookup(targetName);
     }
-    if (actingOfficeName === 'IDS Principal') {
-      return officeLookupByName['College Dean'] || null;
+    if (canonicalActing === 'IDS Principal') {
+      return findOfficeInLookup('College Dean');
     }
-    if (actingOfficeName === 'College Dean') {
-      return officeLookupByName['OVCAA'] || null;
+    if (canonicalActing === 'College Dean') {
+      return findOfficeInLookup('OVCAA');
     }
-    if (actingOfficeName === 'OVCAA' || actingOfficeName === 'VCAF' || actingOfficeName === 'OVCSAS') {
-      return officeLookupByName['Office of the Chancellor'] || null;
+    if (canonicalActing === 'OVCAA' || canonicalActing === 'VCAF' || canonicalActing === 'OVCSAS') {
+      return findOfficeInLookup('Office of the Chancellor');
     }
   }
   return null;
@@ -245,14 +323,37 @@ function normalizeDoc(raw) {
       current_office_id = null;
       office = null;
     } else if (latest.action_type === 'Endorsed' || latest.action_type === 'Approved') {
-      const actingName = latest.office?.office_name || officeLookupById[latest.action_office_id]?.office_name;
-      const nextOfficeObj = resolveNextOfficeFromDecision(latest.action_type, actingName, raw.origin, raw.document_id);
-      if (nextOfficeObj) {
-        current_office_id = nextOfficeObj.office_id;
-        office = nextOfficeObj;
-      } else if (latest.action_office_id) {
-        current_office_id = latest.action_office_id;
-        office = latest.office || office;
+      const actingName = normalizeOfficeNameAlias(
+        latest.office?.office_name || officeLookupById[latest.action_office_id]?.office_name
+      );
+      const persistedOfficeObj =
+        raw.office || (raw.current_office_id ? officeLookupById[raw.current_office_id] : null);
+      const persistedOfficeName = normalizeOfficeNameAlias(persistedOfficeObj?.office_name);
+      const dbAlreadyMovedToTarget =
+        raw.current_status === 'Under_Review' &&
+        Boolean(raw.current_office_id) &&
+        (latest.action_type === 'Approved'
+          ? persistedOfficeName === 'College Secretary'
+          : isValidEndorsementTargetForActor(actingName, persistedOfficeName, raw.origin, raw.document_id));
+
+      if (dbAlreadyMovedToTarget) {
+        current_office_id = raw.current_office_id;
+        office = persistedOfficeObj || office;
+      } else {
+        const nextOfficeObj = resolveNextOfficeFromDecision(
+          latest.action_type,
+          actingName,
+          raw.origin,
+          raw.document_id,
+          latest.action_remarks || ''
+        );
+        if (nextOfficeObj) {
+          current_office_id = nextOfficeObj.office_id;
+          office = nextOfficeObj;
+        } else if (latest.action_office_id) {
+          current_office_id = latest.action_office_id;
+          office = latest.office || office;
+        }
       }
     } else if (latest.action_office_id) {
       current_office_id = latest.action_office_id;
@@ -849,6 +950,12 @@ const DocumentModel = {
         return applyCacheOverride(current, nextCache);
       }
       throw error;
+    }
+    const existingCache = docCache.get(id);
+    if (existingCache) {
+      const { current_office_id: _co, office: _o, current_status: _cs, ...rest } = existingCache;
+      if (Object.keys(rest).length > 0) docCache.set(id, rest);
+      else docCache.delete(id);
     }
     return normalizeDoc(data);
   },
