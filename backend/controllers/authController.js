@@ -454,7 +454,16 @@ const AuthController = {
   async saveUser(req, res, next) {
     try {
       const saved = await AuthService.saveUserAccount(req.user, req.body);
-      res.status(201).json({ user: saved });
+      res.status(201).json({
+        user: saved,
+        ...(saved?.accountClaimed !== undefined ? { accountClaimed: saved.accountClaimed } : {}),
+        ...(saved?.requiresPasswordSetup !== undefined
+          ? { requiresPasswordSetup: saved.requiresPasswordSetup }
+          : {}),
+        ...(saved?.onboardingEmailSent !== undefined
+          ? { onboardingEmailSent: saved.onboardingEmailSent }
+          : {}),
+      });
     } catch (err) {
       next(err);
     }

@@ -266,6 +266,15 @@ const UserModel = {
   _normalizeUserRow: normalizeUserRow,
   _hydrateSingleUserIdNumberFromAuth: hydrateSingleUserIdNumberFromAuth,
 
+  invalidateCache(userId = null) {
+    inflightFindAllFull = null;
+    inflightFindAllLite = null;
+    if (userId) {
+      AUTH_ID_NEGATIVE_CACHE.delete(userId);
+      inflightSingleAuthLookups.delete(userId);
+    }
+  },
+
   setCachedIdNumber(userId, idNumber) {
     if (!userId) return;
     const clean = String(idNumber || '').trim().slice(0, 50);
@@ -464,13 +473,25 @@ const UserModel = {
   },
 
   async getRoleIdByName(dbRoleName) {
+    if (!dbRoleName) return null;
     const { data, error } = await supabase
       .from('role')
       .select('role_id')
       .eq('role_name', dbRoleName)
       .maybeSingle();
     if (error) throw error;
-    return data?.role_id || null;
+    if (data?.role_id) return data.role_id;
+
+    // Case-insensitive fallback if role_name casing differs across environments
+    const escaped = String(dbRoleName).trim().replace(/[\\%_]/g, '\\$&');
+    const query = supabase.from('role').select('role_id');
+    if (typeof query?.ilike === 'function') {
+      const { data: ilikeData, error: ilikeErr } = await query
+        .ilike('role_name', escaped)
+        .maybeSingle();
+      if (!ilikeErr && ilikeData?.role_id) return ilikeData.role_id;
+    }
+    return null;
   },
 
   async getOfficeIdByName(officeName) {

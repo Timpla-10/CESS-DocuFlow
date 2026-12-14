@@ -938,6 +938,43 @@ const DirectoryModel = {
       }
     }
 
+    // Surface newly created/approved active Faculty accounts even before they create a faculty_profile row
+    for (const user of users || []) {
+      if (!user || !user.active || user.role !== 'faculty') continue;
+      const emailLower = String(user.email || '').trim().toLowerCase();
+      const alreadyPresent = catalog.some(
+        (c) =>
+          (c.userId && user.id && String(c.userId) === String(user.id)) ||
+          (c.email && emailLower && String(c.email).trim().toLowerCase() === emailLower)
+      );
+      if (alreadyPresent) continue;
+
+      const unit = getFacultyUnit({
+        origin: user.origin,
+        department: user.department,
+      });
+      catalog.push({
+        id: user.id,
+        profileId: user.id,
+        userId: user.id,
+        name: user.name || user.email || 'Faculty Member',
+        email: user.email || null,
+        department:
+          user.department ||
+          (unit === 'IDS'
+            ? 'Integrated Developmental School'
+            : 'Department of Secondary and Elementary Education'),
+        unit,
+        origin: unit,
+        position: user.position || (unit === 'IDS' ? 'IDS Faculty' : 'CESS Faculty'),
+        biography: null,
+        consultationHours: null,
+        displayPictureUrl: user.avatarUrl || user.avatar_url || null,
+        source: 'database',
+        subjects: [],
+      });
+    }
+
     // Apply Secretary-managed faculty deletions & overrides / additions (PB-40)
     const filteredCatalog = [];
     const presentFacultyIds = new Set();

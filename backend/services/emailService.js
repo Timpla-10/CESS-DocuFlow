@@ -388,6 +388,75 @@ const EmailService = {
   },
 
   /**
+   * PB-43: Account Created by College Secretary (Admin Provisioning Onboarding Email)
+   * Guides the user on how to claim/set their password via Create Account or Forgot Password (OTP).
+   * Never includes or logs plaintext passwords (PB-03).
+   */
+  async sendAccountCreatedByAdminEmail({
+    to,
+    name = 'University Member',
+    role,
+    department,
+    requiresPasswordSetup = true,
+    frontendUrl,
+  }) {
+    const signInUrl = `${resolveFrontendBaseUrl({ origin: frontendUrl })}/sign-in`;
+    const setupStepsHtml = requiresPasswordSetup
+      ? `
+      <div style="background-color: #FAF5FF; border: 1px solid #DDD6FE; border-radius: 12px; padding: 16px; margin: 20px 0;">
+        <div style="font-size: 13px; font-weight: 700; color: #5B21B6;">How to Set Your Password &amp; Sign In:</div>
+        <ol style="font-size: 13px; color: #4C1D95; margin: 8px 0 0 0; padding-left: 18px; line-height: 1.6;">
+          <li>Open <strong>CESS DocuFlow</strong> and select <strong>Create Account</strong> using <code>${to}</code> to set your own password and activate immediately, <strong>or</strong></li>
+          <li>Click <strong>Forgot Password</strong> on the Sign-In page to receive a 6-digit verification code (OTP) and set a new password.</li>
+        </ol>
+      </div>`
+      : `
+      <p style="margin: 0 0 16px 0; font-size: 14px; line-height: 1.6; color: #4B5563;">
+        Your account is active and ready to use. Sign in with your institutional email and the password set during provisioning (or use <strong>Forgot Password</strong> anytime to set a new password).
+      </p>`;
+
+    const contentHtml = `
+      <h2 style="margin: 0 0 12px 0; font-size: 20px; font-weight: 700; color: #047857;">
+        Your CESS DocuFlow Account Is Ready
+      </h2>
+      <p style="margin: 0 0 16px 0; font-size: 14px; line-height: 1.6; color: #4B5563;">
+        Hello <strong>${name}</strong>,<br>
+        The College Secretary has created and verified your institutional account on <strong>CESS DocuFlow</strong>.
+      </p>
+
+      <div style="background-color: #ECFDF5; border: 1px solid #A7F3D0; border-radius: 12px; padding: 16px; margin: 20px 0;">
+        <div style="font-size: 13px; font-weight: 700; color: #065F46;">Account Details:</div>
+        <div style="font-size: 13px; color: #047857; margin-top: 4px;">
+          • Email: <strong>${to}</strong><br>
+          • Assigned Role: <strong>${role || 'University Member'}</strong><br>
+          • Department / Unit: <strong>${department || 'CESS'}</strong>
+        </div>
+      </div>
+
+      ${setupStepsHtml}
+
+      <div style="text-align: center; margin: 24px 0;">
+        <a href="${signInUrl}" style="display: inline-block; background: linear-gradient(135deg, #4C2882 0%, #3B1D6A 100%); color: #FFFFFF; font-size: 14px; font-weight: 700; text-decoration: none; padding: 12px 28px; border-radius: 9999px; box-shadow: 0 4px 12px rgba(76, 40, 130, 0.35);">
+          Open CESS DocuFlow
+        </a>
+      </div>
+    `;
+
+    const text = requiresPasswordSetup
+      ? `Hello ${name},\n\nThe College Secretary has created and verified your CESS DocuFlow account (${to}).\n\nRole: ${role}\nDepartment: ${department}\n\nTo set your password and sign in:\n1. Open ${signInUrl} and select Create Account using ${to} to set your own password immediately, OR\n2. Click Forgot Password on the Sign-In page to receive a 6-digit OTP code and create your password.`
+      : `Hello ${name},\n\nThe College Secretary has created and verified your CESS DocuFlow account (${to}).\n\nRole: ${role}\nDepartment: ${department}\n\nSign in at: ${signInUrl}`;
+
+    return this.sendMail({
+      to,
+      subject: '[CESS DocuFlow] Your Institutional Account Has Been Created',
+      html: wrapHtmlLayout('Account Created', contentHtml),
+      text,
+      notificationType: 'Status_Update',
+      eventCategory: 'system_email',
+    });
+  },
+
+  /**
    * PB-02: Account Registration Rejected Notification
    */
   async sendRegistrationRejectedEmail({ to, name = 'Applicant', reason }) {

@@ -379,6 +379,26 @@ function getPasswordsForRole(role, origin, email = '') {
   };
 }
 
+function generateStrongInitialPassword() {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const digits = '23456789';
+  const all = upper + lower + digits;
+  const bytes = crypto.randomBytes(16);
+  const chars = [
+    upper[bytes[0] % upper.length],
+    lower[bytes[1] % lower.length],
+    digits[bytes[2] % digits.length],
+    upper[bytes[3] % upper.length],
+    lower[bytes[4] % lower.length],
+    digits[bytes[5] % digits.length],
+  ];
+  for (let i = 6; i < 14; i += 1) {
+    chars.push(all[bytes[i] % all.length]);
+  }
+  return chars.join('');
+}
+
 function splitFullName(fullName) {
   const clean = (fullName || 'University User').trim();
   const parts = clean.split(/\s+/);
@@ -619,42 +639,77 @@ async function provisionVerifiedUser({
     : normalizeIdNumber(existingAuthUser?.user_metadata?.idNumber ?? existingAuthUser?.user_metadata?.id_number);
 
   if (!authUserId) {
-    const initialPassword = hasExplicitPassword ? password : rolePassword;
+    const initialPassword = hasExplicitPassword
+      ? password
+      : isDemoAuthEnabled()
+      ? rolePassword
+      : generateStrongInitialPassword();
+    const initialMetadata = {
+      name,
+      role: safeRole,
+      department: safeDepartment,
+      accountClaimed: accountClaimed !== undefined ? Boolean(accountClaimed) : true,
+      ...(resolvedIdNumber ? { idNumber: resolvedIdNumber } : {}),
+      ...(requestedRole !== undefined ? { requestedRole: requestedRole || null } : {}),
+      ...(requestedOrigin !== undefined ? { requestedOrigin: requestedOrigin || null } : {}),
+    };
     const { data: createdAuth, error: authErr } = await supabase.auth.admin.createUser({
       email: cleanEmail,
       password: initialPassword,
       email_confirm: true,
-      user_metadata: {
-        name,
-        role: safeRole,
-        department: safeDepartment,
-        accountClaimed: accountClaimed !== undefined ? Boolean(accountClaimed) : true,
-        ...(resolvedIdNumber ? { idNumber: resolvedIdNumber } : {}),
-        ...(requestedRole !== undefined ? { requestedRole: requestedRole || null } : {}),
-        ...(requestedOrigin !== undefined ? { requestedOrigin: requestedOrigin || null } : {}),
-      },
+      user_metadata: initialMetadata,
     });
     if (authErr) {
       const msg = String(authErr.message || 'Unable to create authentication account.');
       const isDuplicateAuthEmail = /already been registered|already exists/i.test(msg);
-      const err = new Error(
-        isDuplicateAuthEmail
-          ? 'Unable to complete registration for this institutional email. Please check your details or contact the College Secretary.'
-          : /password/i.test(msg)
-          ? 'Your password does not meet account security requirements. Please choose a stronger password.'
-          : `Account provisioning failed: ${msg}`
-      );
-      if (isDuplicateAuthEmail) {
-        err.code = 'EMAIL_ALREADY_REGISTERED';
+
+      // Orphan recovery: if an Auth user exists without any matching public."User" row
+      // (e.g., after a partial table reset or pagination race), adopt & resync that Auth row
+      // instead of failing with 409 and leaving the applicant invisible.
+      let adoptedOrphanAuth = null;
+      if (isDuplicateAuthEmail && !existingUserId) {
+        const dbExistingOwner = await UserModel.findByEmail(cleanEmail).catch(() => null);
+        if (!dbExistingOwner) {
+          const orphanCandidate = await findSupabaseAuthUser({ email: cleanEmail }).catch(() => null);
+          if (orphanCandidate?.id && typeof supabase.auth?.admin?.updateUserById === 'function') {
+            const { error: adoptErr } = await supabase.auth.admin.updateUserById(orphanCandidate.id, {
+              email_confirm: true,
+              password: initialPassword,
+              user_metadata: {
+                ...(orphanCandidate.user_metadata || {}),
+                ...initialMetadata,
+              },
+            });
+            if (!adoptErr) {
+              adoptedOrphanAuth = orphanCandidate;
+            }
+          }
+        }
       }
-      err.status = isDuplicateAuthEmail
-        ? 409
-        : /password|email|invalid/i.test(msg)
-        ? 400
-        : 503;
-      throw err;
+
+      if (adoptedOrphanAuth?.id) {
+        authUserId = adoptedOrphanAuth.id;
+      } else {
+        const err = new Error(
+          isDuplicateAuthEmail
+            ? 'Unable to complete registration for this institutional email. Please check your details or contact the College Secretary.'
+            : /password/i.test(msg)
+            ? 'Your password does not meet account security requirements. Please choose a stronger password.'
+            : `Account provisioning failed: ${msg}`
+        );
+        if (isDuplicateAuthEmail) {
+          err.code = 'EMAIL_ALREADY_REGISTERED';
+        }
+        err.status = isDuplicateAuthEmail
+          ? 409
+          : /password|email|invalid/i.test(msg)
+          ? 400
+          : 503;
+        throw err;
+      }
+    } else {
+      authUserId = createdAuth.user.id;
     }
-    authUserId = createdAuth.user.id;
 
     if (validSet.has(initialPassword)) {
       customPasswordHashes.delete(cleanEmail);
@@ -777,6 +832,25 @@ async function provisionVerifiedUser({
       .from('user_role')
       .insert({ user_id: authUserId, role_id: roleId });
     if (urErr) throw new Error(`user_role insert failed: ${urErr.message}`);
+  } else if (dbRoleName) {
+    let roleTablePopulated = false;
+    try {
+      const roleCheckQuery = supabase.from('role').select('role_id');
+      if (typeof roleCheckQuery?.limit === 'function') {
+        const { data: anyRoles, error: roleCheckErr } = await roleCheckQuery.limit(1);
+        roleTablePopulated = !roleCheckErr && Array.isArray(anyRoles) && anyRoles.length > 0;
+      }
+    } catch {
+      roleTablePopulated = false;
+    }
+    if (roleTablePopulated) {
+      const err = new Error(
+        `Role '${dbRoleName}' is missing from the database Role table. Please apply pending SQL role migrations before assigning this role.`
+      );
+      err.status = 500;
+      err.code = 'MISSING_DB_ROLE';
+      throw err;
+    }
   }
 
   // 4. Assign office in `user_office` junction table ONLY when account is verified/active & whitelisted
@@ -793,6 +867,9 @@ async function provisionVerifiedUser({
     }
   }
 
+  if (typeof UserModel.invalidateCache === 'function') {
+    UserModel.invalidateCache(authUserId);
+  }
   return UserModel.findById(authUserId);
 }
 
@@ -2005,14 +2082,41 @@ const AuthService = {
       throw err;
     }
 
-    const verifiedRole = overrides.role ? assertValidRole(overrides.role) : reg.role;
-    const verifiedDepartment = overrides.department || reg.department;
+    const regEmailKey = String(reg.email || '').trim().toLowerCase();
     const rawOriginOverride = overrides.origin ?? overrides.unit;
     const hasExplicitOriginOverride =
       rawOriginOverride !== undefined && rawOriginOverride !== null && String(rawOriginOverride).trim() !== '';
+
+    // Hydrate requestedRole & requestedOrigin across cold starts if Secretary approves without explicit overrides
+    let hydratedRequestedRole = regEmailKey ? pendingRequestedRoles.get(regEmailKey) || null : null;
+    let hydratedRequestedOrigin = regEmailKey ? pendingRequestedOrigins.get(regEmailKey) || null : null;
+    if ((!overrides.role && !hydratedRequestedRole) || (!hasExplicitOriginOverride && !hydratedRequestedOrigin)) {
+      if (reg.id && typeof supabase.auth?.admin?.getUserById === 'function') {
+        try {
+          const { data: authData, error: authMetaErr } = await supabase.auth.admin.getUserById(reg.id);
+          if (!authMetaErr && authData?.user?.user_metadata) {
+            const metaRole = normalizeRoleAlias(authData.user.user_metadata.requestedRole);
+            if (metaRole && ALL_ROLES.includes(metaRole)) {
+              hydratedRequestedRole = metaRole;
+            }
+            const metaOrigin = normalizeOriginInput(authData.user.user_metadata.requestedOrigin);
+            if (metaOrigin === 'CESS' || metaOrigin === 'IDS') {
+              hydratedRequestedOrigin = metaOrigin;
+            }
+          }
+        } catch {
+          // Best-effort hydration; fall back cleanly to reg.role / reg.origin
+        }
+      }
+    }
+
+    const verifiedRole = overrides.role
+      ? assertValidRole(overrides.role)
+      : (hydratedRequestedRole || reg.role);
+    const verifiedDepartment = overrides.department || reg.department;
     const verifiedOrigin = resolveOriginForRole(
       verifiedRole,
-      hasExplicitOriginOverride ? rawOriginOverride : reg.origin,
+      hasExplicitOriginOverride ? rawOriginOverride : (hydratedRequestedOrigin || reg.origin),
       { strict: hasExplicitOriginOverride }
     );
 
@@ -2034,9 +2138,9 @@ const AuthService = {
       department: verifiedDepartment,
       accountStatus: 'Active',
       isWhitelisted: true,
+      accountClaimed: true,
     });
 
-    const regEmailKey = String(reg.email || '').toLowerCase();
     pendingRequestedRoles.delete(regEmailKey);
     pendingRequestedOrigins.delete(regEmailKey);
 
@@ -2098,6 +2202,9 @@ const AuthService = {
     const rejEmailKey = String(reg.email || '').toLowerCase();
     pendingRequestedRoles.delete(rejEmailKey);
     pendingRequestedOrigins.delete(rejEmailKey);
+    if (typeof UserModel.invalidateCache === 'function') {
+      UserModel.invalidateCache(registrationId);
+    }
 
     const updated = await UserModel.findById(registrationId);
 
@@ -2752,10 +2859,27 @@ const AuthService = {
       });
     }
 
+    const hasExplicitPassword =
+      typeof input.password === 'string' && input.password.length > 0;
+    if (hasExplicitPassword) {
+      validatePasswordPolicy(input.password, {
+        confirmPassword: input.confirmPassword,
+        email: cleanEmail,
+        fieldLabel: 'password',
+      });
+    }
+
+    const isNewAccount = !before;
+    const accountClaimedFlag = isNewAccount
+      ? hasExplicitPassword
+      : hasExplicitPassword
+      ? true
+      : undefined;
+
     const saved = await provisionVerifiedUser({
       existingUserId: before?.id || null,
       email: cleanEmail,
-      password: input.password,
+      password: hasExplicitPassword ? input.password : undefined,
       name: input.name || before?.name || 'University User',
       idNumber: nextIdNumber,
       role: verifiedRole,
@@ -2763,10 +2887,26 @@ const AuthService = {
       department: input.department || before?.department || 'CESS',
       accountStatus,
       isWhitelisted,
+      accountClaimed: accountClaimedFlag,
     });
 
     if (accountStatus !== 'Active' || (before && before.role !== saved.role)) {
       await SessionModel.revokeAllUserSessions(saved.id);
+    }
+
+    let onboardingEmailSent = false;
+    if (isNewAccount && accountStatus === 'Active' && typeof EmailService.sendAccountCreatedByAdminEmail === 'function') {
+      const mailRes = await EmailService.sendAccountCreatedByAdminEmail({
+        to: cleanEmail,
+        name: saved.name || input.name || cleanEmail,
+        role: getRoleLabel(saved.role, saved.origin),
+        department: saved.department || input.department || 'CESS',
+        requiresPasswordSetup: !hasExplicitPassword,
+      }).catch((mailErr) => {
+        console.warn(`[Nodemailer] Warning: Could not deliver admin onboarding email to ${cleanEmail}:`, mailErr.message);
+        return { success: false };
+      });
+      onboardingEmailSent = Boolean(mailRes && mailRes.success);
     }
 
     recordUserManagementEvent({
@@ -2777,6 +2917,15 @@ const AuthService = {
       after: summarizeUserSnapshot(saved),
       reason: input.reason || (before ? 'Account updated by College Secretary.' : 'Account created by College Secretary.'),
     });
+
+    if (isNewAccount) {
+      return {
+        ...saved,
+        accountClaimed: hasExplicitPassword,
+        requiresPasswordSetup: !hasExplicitPassword,
+        onboardingEmailSent,
+      };
+    }
 
     return saved;
   },
@@ -3050,6 +3199,9 @@ const AuthService = {
       await SessionModel.revokeAllUserSessions(userId);
     }
 
+    if (typeof UserModel.invalidateCache === 'function') {
+      UserModel.invalidateCache(userId);
+    }
     const updated = await UserModel.findById(userId);
 
     recordUserManagementEvent({
@@ -3178,6 +3330,9 @@ const AuthService = {
 
     // 5. Clear runtime caches
     UserModel.setCachedIdNumber(userId, '');
+    if (typeof UserModel.invalidateCache === 'function') {
+      UserModel.invalidateCache(userId);
+    }
     const cleanEmail = String(existing.email || '').trim().toLowerCase();
     if (cleanEmail) {
       pendingRequestedRoles.delete(cleanEmail);
