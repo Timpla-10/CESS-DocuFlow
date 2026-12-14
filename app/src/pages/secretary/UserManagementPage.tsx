@@ -23,25 +23,21 @@ import {
 } from '../../components/SearchFilterBar'
 import { useToast } from '../../components/Toast'
 import { Badge, Button, Card, CardHeader, EmptyState, PageHeader, Pagination, Segmented, cn } from '../../components/ui'
-import { ROLE_LABEL } from '../../content/language'
+import {
+  IDS_PRINCIPAL_DEPARTMENT,
+  IDS_PRINCIPAL_ORIGIN,
+  REGISTRATION_DEPARTMENT_OPTIONS,
+  ROLE_LABEL,
+  UNIT_SCHOOL_LABEL,
+  formatUnitLabel,
+} from '../../content/language'
 import { api, useDb } from '../../data/store'
 import type { NotificationPreference, Origin, PendingRegistration, Role, User, WhitelistEntry } from '../../data/types'
 import { formatDate } from '../../lib/time'
 
 const ALL_ROLES: Role[] = ['student', 'faculty', 'secretary', 'chairperson', 'ids_principal', 'dean', 'ovcaa', 'vcaf', 'ovcsas', 'chancellor']
 
-const STUDENT_PROGRAMS = [
-  'BSEd English',
-  'BSEd Filipino',
-  'BSEd Mathematics',
-  'BSEd Science',
-  'BSEd Social Studies',
-  'BEEd General Curriculum',
-  'BA Social Sciences',
-  'IDS Senior High School - STEM',
-  'IDS Senior High School - HUMSS',
-  'IDS Junior High School',
-] as const
+const STUDENT_PROGRAMS = REGISTRATION_DEPARTMENT_OPTIONS
 
 const STUDENT_YEAR_LEVELS = [
   '1st Year',
@@ -247,8 +243,8 @@ export function UserManagementPage() {
     setUEmail(u.email)
     setUPassword('')
     setURole(u.role)
-    setUOrigin(u.origin ?? 'CESS')
-    setUDept(u.department)
+    setUOrigin(u.role === 'ids_principal' ? IDS_PRINCIPAL_ORIGIN : u.origin ?? 'CESS')
+    setUDept(u.role === 'ids_principal' ? IDS_PRINCIPAL_DEPARTMENT : u.department)
 
     if (u.role === 'student') {
       const parts = u.department.split(',').map((s) => s.trim())
@@ -277,7 +273,21 @@ export function UserManagementPage() {
   }
 
   const handleRoleChange = (newRole: Role) => {
+    const prevRole = uRole
     setURole(newRole)
+    if (newRole === 'ids_principal') {
+      setUOrigin(IDS_PRINCIPAL_ORIGIN)
+      setUDept(IDS_PRINCIPAL_DEPARTMENT)
+      setUserErrors((prev) => {
+        const next = { ...prev }
+        delete next.department
+        return next
+      })
+    } else if (prevRole === 'ids_principal') {
+      if (uDept === IDS_PRINCIPAL_DEPARTMENT) {
+        setUDept('')
+      }
+    }
     if (newRole === 'student') {
       setUPos('Student')
     } else if (newRole === 'faculty') {
@@ -299,16 +309,8 @@ export function UserManagementPage() {
   }
 
   const handleOriginChange = (newOrigin: Origin) => {
+    if (uRole === 'ids_principal') return
     setUOrigin(newOrigin)
-    if (uRole === 'student') {
-      if (newOrigin === 'IDS' && !uProgram.startsWith('IDS')) {
-        setUProgram('IDS Senior High School - STEM')
-        setUYear('Grade 11')
-      } else if (newOrigin === 'CESS' && uProgram.startsWith('IDS')) {
-        setUProgram('BSEd English')
-        setUYear('1st Year')
-      }
-    }
   }
 
   const handleSaveUser = async (e: FormEvent) => {
@@ -331,7 +333,9 @@ export function UserManagementPage() {
     }
 
     let finalDepartment = uDept.trim()
-    if (uRole === 'student') {
+    if (uRole === 'ids_principal') {
+      finalDepartment = IDS_PRINCIPAL_DEPARTMENT
+    } else if (uRole === 'student') {
       if (!uProgram) {
         errors.program = 'Academic program is required.'
       }
@@ -382,7 +386,7 @@ export function UserManagementPage() {
         email: trimmedEmail,
         ...(!editingUserId && uPassword ? { password: uPassword } : {}),
         role: uRole,
-        origin: uRole === 'student' || uRole === 'faculty' ? uOrigin : undefined,
+        origin: uRole === 'ids_principal' ? IDS_PRINCIPAL_ORIGIN : uRole === 'student' || uRole === 'faculty' ? uOrigin : undefined,
         department: finalDepartment,
         position: finalPosition,
         notificationPreference: uNotifPref,
@@ -586,8 +590,19 @@ export function UserManagementPage() {
   const openApproveModal = (reg: PendingRegistration) => {
     setApproveDialogReg(reg)
     setAppRole(reg.requestedRole)
-    setAppDept(reg.department)
-    setAppOrigin(reg.origin ?? 'CESS')
+    setAppDept(reg.requestedRole === 'ids_principal' ? IDS_PRINCIPAL_DEPARTMENT : reg.department)
+    setAppOrigin(reg.requestedRole === 'ids_principal' ? IDS_PRINCIPAL_ORIGIN : reg.origin ?? 'CESS')
+  }
+
+  const handleApproveRoleChange = (nextRole: Role) => {
+    const prevRole = appRole
+    setAppRole(nextRole)
+    if (nextRole === 'ids_principal') {
+      setAppOrigin(IDS_PRINCIPAL_ORIGIN)
+      setAppDept(IDS_PRINCIPAL_DEPARTMENT)
+    } else if (prevRole === 'ids_principal' && appDept === IDS_PRINCIPAL_DEPARTMENT) {
+      setAppDept('')
+    }
   }
 
   const handleConfirmApproval = async () => {
@@ -596,8 +611,8 @@ export function UserManagementPage() {
     try {
       const created = await api.approvePendingRegistration(currentUser, approveDialogReg.id, {
         role: appRole,
-        department: appDept,
-        origin: appRole === 'student' || appRole === 'faculty' ? appOrigin : undefined,
+        department: appRole === 'ids_principal' ? IDS_PRINCIPAL_DEPARTMENT : appDept,
+        origin: appRole === 'ids_principal' ? IDS_PRINCIPAL_ORIGIN : appRole === 'student' || appRole === 'faculty' ? appOrigin : undefined,
       })
       toast.success(
         'Account Approved & Verified',
@@ -778,8 +793,8 @@ export function UserManagementPage() {
               onChange={setOriginFilter}
             >
               <option value="all">All Units (CESS &amp; IDS)</option>
-              <option value="CESS">CESS Main Campus</option>
-              <option value="IDS">Integrated Developmental School (IDS)</option>
+              <option value="CESS">{UNIT_SCHOOL_LABEL.CESS}</option>
+              <option value="IDS">{UNIT_SCHOOL_LABEL.IDS}</option>
             </FilterSelectField>
             <FilterSelectField
               label="Status"
@@ -834,11 +849,11 @@ export function UserManagementPage() {
 
                         {/* Role & Unit */}
                         <td className="px-5 py-3.5 text-ink-700">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="font-semibold text-ink-800">{ROLE_LABEL[u.role]}</span>
-                            {u.origin && (
-                              <Badge tone={u.origin === 'IDS' ? 'ids' : 'brand'} dot={false}>
-                                {u.origin}
+                            {(u.origin || u.role === 'ids_principal') && (
+                              <Badge tone={(u.origin ?? (u.role === 'ids_principal' ? IDS_PRINCIPAL_ORIGIN : 'CESS')) === 'IDS' ? 'ids' : 'brand'} dot={false}>
+                                {formatUnitLabel(u.origin ?? (u.role === 'ids_principal' ? IDS_PRINCIPAL_ORIGIN : undefined))}
                               </Badge>
                             )}
                           </div>
@@ -1173,9 +1188,13 @@ export function UserManagementPage() {
                           <div className="text-xs text-ink-500">{w.department}</div>
                         </td>
                         <td className="px-5 py-3.5 text-ink-700">
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <span className="font-medium text-xs text-ink-900">{ROLE_LABEL[w.role]}</span>
-                            {w.origin && <Badge tone="neutral">{w.origin}</Badge>}
+                            {(w.origin || w.role === 'ids_principal') && (
+                              <Badge tone={(w.origin ?? (w.role === 'ids_principal' ? IDS_PRINCIPAL_ORIGIN : 'CESS')) === 'IDS' ? 'ids' : 'neutral'}>
+                                {formatUnitLabel(w.origin ?? (w.role === 'ids_principal' ? IDS_PRINCIPAL_ORIGIN : undefined))}
+                              </Badge>
+                            )}
                           </div>
                         </td>
                         <td className="px-5 py-3.5 font-mono text-xs text-ink-600">{w.email}</td>
@@ -1257,9 +1276,13 @@ export function UserManagementPage() {
                         </div>
                       </td>
                       <td className="px-5 py-4 text-ink-700">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="font-semibold text-ink-800">{ROLE_LABEL[p.requestedRole]}</span>
-                          {p.origin && <Badge tone="neutral">{p.origin}</Badge>}
+                          {(p.origin || p.requestedRole === 'ids_principal') && (
+                            <Badge tone={(p.origin ?? (p.requestedRole === 'ids_principal' ? IDS_PRINCIPAL_ORIGIN : 'CESS')) === 'IDS' ? 'ids' : 'neutral'}>
+                              {formatUnitLabel(p.origin ?? (p.requestedRole === 'ids_principal' ? IDS_PRINCIPAL_ORIGIN : undefined))}
+                            </Badge>
+                          )}
                         </div>
                         <div className="mt-0.5 text-xs text-ink-500">{p.department}</div>
                       </td>
@@ -1365,11 +1388,23 @@ export function UserManagementPage() {
               </Select>
             </Field>
 
-            {uRole === 'student' || uRole === 'faculty' ? (
-              <Field label="Unit / Origin" hint="Designate campus affiliation for document routing." required>
-                <Select value={uOrigin} onChange={(e) => handleOriginChange(e.target.value as Origin)}>
-                  <option value="CESS">CESS Main Campus</option>
-                  <option value="IDS">Integrated Developmental School (IDS)</option>
+            {uRole === 'student' || uRole === 'faculty' || uRole === 'ids_principal' ? (
+              <Field
+                label="Unit / School"
+                hint={
+                  uRole === 'ids_principal'
+                    ? 'Automatically assigned for IDS Principal.'
+                    : 'Designate campus affiliation for document routing.'
+                }
+                required
+              >
+                <Select
+                  value={uRole === 'ids_principal' ? IDS_PRINCIPAL_ORIGIN : uOrigin}
+                  disabled={uRole === 'ids_principal'}
+                  onChange={(e) => handleOriginChange(e.target.value as Origin)}
+                >
+                  <option value="CESS">{UNIT_SCHOOL_LABEL.CESS}</option>
+                  <option value="IDS">{UNIT_SCHOOL_LABEL.IDS}</option>
                 </Select>
               </Field>
             ) : (
@@ -1384,7 +1419,7 @@ export function UserManagementPage() {
           {/* Conditional Dropdowns: Program and Year appear ONLY when Student is selected */}
           {uRole === 'student' ? (
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-              <Field label="Academic Program" required error={userErrors.program}>
+              <Field label="Department / Degree Program" required error={userErrors.program}>
                 <Select
                   value={uProgram}
                   onChange={(e) => {
@@ -1392,23 +1427,14 @@ export function UserManagementPage() {
                     if (userErrors.program) setUserErrors((prev) => ({ ...prev, program: '' }))
                   }}
                 >
-                  {!STUDENT_PROGRAMS.includes(uProgram as any) && uProgram && (
+                  {!(STUDENT_PROGRAMS as readonly string[]).includes(uProgram) && uProgram && (
                     <option value={uProgram}>{uProgram}</option>
                   )}
-                  <optgroup label="CESS College Degree Programs">
-                    <option value="BSEd English">BSEd English</option>
-                    <option value="BSEd Filipino">BSEd Filipino</option>
-                    <option value="BSEd Mathematics">BSEd Mathematics</option>
-                    <option value="BSEd Science">BSEd Science</option>
-                    <option value="BSEd Social Studies">BSEd Social Studies</option>
-                    <option value="BEEd General Curriculum">BEEd General Curriculum</option>
-                    <option value="BA Social Sciences">BA Social Sciences</option>
-                  </optgroup>
-                  <optgroup label="Integrated Developmental School (IDS)">
-                    <option value="IDS Senior High School - STEM">IDS Senior High School - STEM</option>
-                    <option value="IDS Senior High School - HUMSS">IDS Senior High School - HUMSS</option>
-                    <option value="IDS Junior High School">IDS Junior High School</option>
-                  </optgroup>
+                  {STUDENT_PROGRAMS.map((program) => (
+                    <option key={program} value={program}>
+                      {program}
+                    </option>
+                  ))}
                 </Select>
               </Field>
 
@@ -1442,17 +1468,20 @@ export function UserManagementPage() {
             </div>
           ) : (
             <Field
-              label="Department / Academic Unit"
+              label="Department / Degree Program"
+              hint={uRole === 'ids_principal' ? 'Automatically assigned for IDS Principal.' : undefined}
               required
               error={userErrors.department}
             >
               <Input
-                value={uDept}
+                value={uRole === 'ids_principal' ? IDS_PRINCIPAL_DEPARTMENT : uDept}
+                disabled={uRole === 'ids_principal'}
+                readOnly={uRole === 'ids_principal'}
                 onChange={(e) => {
                   setUDept(e.target.value)
                   if (userErrors.department) setUserErrors((prev) => ({ ...prev, department: '' }))
                 }}
-                placeholder="e.g. Department of Secondary and Elementary Education"
+                placeholder="e.g. BSEd English or Department of Secondary and Elementary Education"
                 required
               />
             </Field>
@@ -1579,7 +1608,7 @@ export function UserManagementPage() {
             </div>
 
             <Field label="Assigned Role">
-              <Select value={appRole} onChange={(e) => setAppRole(e.target.value as Role)}>
+              <Select value={appRole} onChange={(e) => handleApproveRoleChange(e.target.value as Role)}>
                 {ALL_ROLES.map((r) => (
                   <option key={r} value={r}>
                     {ROLE_LABEL[r]}
@@ -1588,15 +1617,30 @@ export function UserManagementPage() {
               </Select>
             </Field>
 
-            <Field label="Department / Program">
-              <Input value={appDept} onChange={(e) => setAppDept(e.target.value)} />
+            <Field
+              label="Department / Degree Program"
+              hint={appRole === 'ids_principal' ? 'Automatically assigned for IDS Principal.' : undefined}
+            >
+              <Input
+                value={appRole === 'ids_principal' ? IDS_PRINCIPAL_DEPARTMENT : appDept}
+                disabled={appRole === 'ids_principal'}
+                readOnly={appRole === 'ids_principal'}
+                onChange={(e) => setAppDept(e.target.value)}
+              />
             </Field>
 
-            {(appRole === 'student' || appRole === 'faculty') && (
-              <Field label="Unit / Origin">
-                <Select value={appOrigin} onChange={(e) => setAppOrigin(e.target.value as Origin)}>
-                  <option value="CESS">CESS Main Campus</option>
-                  <option value="IDS">Integrated Developmental School (IDS)</option>
+            {(appRole === 'student' || appRole === 'faculty' || appRole === 'ids_principal') && (
+              <Field
+                label="Unit / School"
+                hint={appRole === 'ids_principal' ? 'Automatically assigned for IDS Principal.' : undefined}
+              >
+                <Select
+                  value={appRole === 'ids_principal' ? IDS_PRINCIPAL_ORIGIN : appOrigin}
+                  disabled={appRole === 'ids_principal'}
+                  onChange={(e) => setAppOrigin(e.target.value as Origin)}
+                >
+                  <option value="CESS">{UNIT_SCHOOL_LABEL.CESS}</option>
+                  <option value="IDS">{UNIT_SCHOOL_LABEL.IDS}</option>
                 </Select>
               </Field>
             )}

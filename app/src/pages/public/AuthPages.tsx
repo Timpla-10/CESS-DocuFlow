@@ -20,7 +20,15 @@ import { useSession } from '../../app/session'
 import { Logo } from '../../components/Logo'
 import { useToast } from '../../components/Toast'
 import { ButtonLink, Callout, cn } from '../../components/ui'
-import { MESSAGES, friendlyError } from '../../content/language'
+import {
+  IDS_PRINCIPAL_DEPARTMENT,
+  IDS_PRINCIPAL_ORIGIN,
+  MESSAGES,
+  REGISTRATION_DEPARTMENT_OPTIONS,
+  REGISTRATION_ROLES,
+  UNIT_SCHOOL_LABEL,
+  friendlyError,
+} from '../../content/language'
 import { api } from '../../data/store'
 import type { Origin, Role } from '../../data/types'
 
@@ -577,15 +585,8 @@ function RegistrationFeedbackBanner({
   )
 }
 
-function defaultDeptForRole(role: Role, origin: Origin): string {
-  if (role === 'dean') return 'Office of the College Dean'
-  if (role === 'ids_principal') return 'Integrated Developmental School'
-  if (role === 'vcaf') return 'Office of the Vice Chancellor for Administration and Finance (OVCAF)'
-  if (role === 'ovcsas') return 'Office of the Vice Chancellor for Student Affairs and Services (OVCSAS)'
-  if (origin === 'IDS') {
-    return role === 'student' ? 'IDS Grade 12 - STEM' : 'Integrated Developmental School'
-  }
-  return role === 'student' ? 'BSEd English' : 'Department of Secondary and Elementary Education'
+function isStandardRegistrationDepartment(value: string): boolean {
+  return (REGISTRATION_DEPARTMENT_OPTIONS as readonly string[]).includes(value)
 }
 
 export function SignInPage() {
@@ -619,16 +620,20 @@ export function SignInPage() {
   const regConfirmPasswordId = useId()
   const [regIdNumber, setRegIdNumber] = useState('')
   const [regRole, setRegRole] = useState<Role>('student')
-  const [regOrigin, setRegOrigin] = useState<'CESS' | 'IDS'>('CESS')
-  const [regDept, setRegDept] = useState('BSEd English')
+  const [regOrigin, setRegOrigin] = useState<Origin | ''>('')
+  const [regDept, setRegDept] = useState('')
+  const [savedManualOrigin, setSavedManualOrigin] = useState<Origin | ''>('')
+  const [savedManualDept, setSavedManualDept] = useState('')
   const [regErrors, setRegErrors] = useState<{
     name?: string
     email?: string
     idNumber?: string
+    origin?: string
     dept?: string
     password?: string
     confirmPassword?: string
   }>({})
+  const isIdsPrincipal = regRole === 'ids_principal'
   const [roleFocused, setRoleFocused] = useState(false)
   const [originFocused, setOriginFocused] = useState(false)
   const [deptFocused, setDeptFocused] = useState(false)
@@ -651,13 +656,37 @@ export function SignInPage() {
     setRegEmail('')
     setRegIdNumber('')
     setRegRole('student')
-    setRegOrigin('CESS')
-    setRegDept(defaultDeptForRole('student', 'CESS'))
+    setRegOrigin('')
+    setRegDept('')
+    setSavedManualOrigin('')
+    setSavedManualDept('')
     setRegPassword('')
     setRegConfirmPassword('')
     setShowRegPassword(false)
     setShowRegConfirmPassword(false)
     setRegErrors({})
+  }
+
+  const handleRegRoleChange = (nextRole: Role) => {
+    const prevRole = regRole
+    setRegRole(nextRole)
+    if (nextRole === 'ids_principal') {
+      if (prevRole !== 'ids_principal') {
+        setSavedManualOrigin(regOrigin)
+        setSavedManualDept(isStandardRegistrationDepartment(regDept) ? regDept : '')
+      }
+      setRegOrigin(IDS_PRINCIPAL_ORIGIN)
+      setRegDept(IDS_PRINCIPAL_DEPARTMENT)
+      setOriginFocused(false)
+      setDeptFocused(false)
+      setRegErrors((prev) => ({ ...prev, origin: undefined, dept: undefined }))
+      return
+    }
+    if (prevRole === 'ids_principal') {
+      setRegOrigin(savedManualOrigin)
+      setRegDept(isStandardRegistrationDepartment(savedManualDept) ? savedManualDept : '')
+      setRegErrors((prev) => ({ ...prev, origin: undefined, dept: undefined }))
+    }
   }
 
   const handleEmailChange = (nextEmail: string) => {
@@ -711,7 +740,10 @@ export function SignInPage() {
     }
     if (!regConfirmPassword) errs.confirmPassword = 'Please confirm your password.'
     else if (regConfirmPassword !== regPassword) errs.confirmPassword = 'Passwords do not match.'
-    if (!regDept.trim()) errs.dept = 'Please specify your department or degree program.'
+    const effectiveOrigin = isIdsPrincipal ? IDS_PRINCIPAL_ORIGIN : regOrigin
+    const effectiveDept = isIdsPrincipal ? IDS_PRINCIPAL_DEPARTMENT : regDept.trim()
+    if (!effectiveOrigin) errs.origin = 'Please select your Unit / School.'
+    if (!effectiveDept) errs.dept = 'Please select your Department / Degree Program.'
     setRegErrors(errs)
     if (Object.keys(errs).length) {
       return
@@ -727,29 +759,29 @@ export function SignInPage() {
         confirmPassword: regConfirmPassword,
         idNumber: cleanIdNumber,
         requestedRole: regRole,
-        department: regDept,
-        origin: regOrigin,
+        department: effectiveDept,
+        origin: effectiveOrigin as Origin,
       })
 
       const isVerified = Boolean(
         result.verified ||
-          result.status === 'approved' ||
-          result.status === 'verified' ||
-          result.status === 'activated',
+        result.status === 'approved' ||
+        result.status === 'verified' ||
+        result.status === 'activated',
       )
 
       const notice: RegistrationFeedback = isVerified
         ? {
-            type: 'success',
-            title: 'Account Created & Verified',
-            message: result.message || 'Your account is verified. You can now sign in with your credentials.',
-          }
+          type: 'success',
+          title: 'Account Created & Verified',
+          message: result.message || 'Your account is verified. You can now sign in with your credentials.',
+        }
         : {
-            type: 'pending',
-            title: 'Account Created - Pending Verification',
-            message:
-              'Your registration has been submitted to the College Secretary. Account verification is required before you can log in.',
-          }
+          type: 'pending',
+          title: 'Account Created - Pending Verification',
+          message:
+            'Your registration has been submitted to the College Secretary. Account verification is required before you can log in.',
+        }
 
       resetRegisterForm()
       setErrors({})
@@ -843,105 +875,105 @@ export function SignInPage() {
             )}
 
             <form onSubmit={submit} noValidate className="mt-6 sm:mt-7 space-y-4">
-          {/* Field 1: University Gmail Account */}
-          <div>
-            <div className="mb-1.5 flex items-center justify-between">
-              <label htmlFor={emailId} className="block text-xs font-semibold text-[#1E1035]">
-                University Gmail Account
-              </label>
-              <span className="text-[11px] font-medium text-purple-700">@msunaawan.edu.ph only</span>
-            </div>
-            <div className="relative">
-              <Mail
-                className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-purple-800/80"
-                aria-hidden="true"
-              />
-              <input
-                id={emailId}
-                type="email"
-                autoComplete="email"
-                value={email}
-                onChange={(e) => handleEmailChange(e.target.value)}
-                placeholder="username@msunaawan.edu.ph"
-                aria-invalid={!!errors.email}
-                aria-describedby={errors.email ? `${emailId}-error` : undefined}
-                className={cn(
-                  'h-11 w-full rounded-full bg-[#F1ECF9] pl-11 pr-4 text-sm text-[#1E1035] ring-1 ring-inset ring-purple-300/85 transition-all',
-                  'placeholder:text-[#6B7280]/75 hover:ring-purple-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-700',
-                  errors.email && 'bg-danger-50/50 ring-danger-500 focus:ring-danger-500',
+              {/* Field 1: University Gmail Account */}
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label htmlFor={emailId} className="block text-xs font-semibold text-[#1E1035]">
+                    University Gmail Account
+                  </label>
+                  <span className="text-[11px] font-medium text-purple-700">@msunaawan.edu.ph only</span>
+                </div>
+                <div className="relative">
+                  <Mail
+                    className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-purple-800/80"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id={emailId}
+                    type="email"
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => handleEmailChange(e.target.value)}
+                    placeholder="username@msunaawan.edu.ph"
+                    aria-invalid={!!errors.email}
+                    aria-describedby={errors.email ? `${emailId}-error` : undefined}
+                    className={cn(
+                      'h-11 w-full rounded-full bg-[#F1ECF9] pl-11 pr-4 text-sm text-[#1E1035] ring-1 ring-inset ring-purple-300/85 transition-all',
+                      'placeholder:text-[#6B7280]/75 hover:ring-purple-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-700',
+                      errors.email && 'bg-danger-50/50 ring-danger-500 focus:ring-danger-500',
+                    )}
+                  />
+                </div>
+                {errors.email && (
+                  <p id={`${emailId}-error`} role="alert" className="mt-1.5 flex items-center gap-1.5 pl-3 text-xs font-medium text-danger-700">
+                    <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
+                    {errors.email}
+                  </p>
                 )}
-              />
-            </div>
-            {errors.email && (
-              <p id={`${emailId}-error`} role="alert" className="mt-1.5 flex items-center gap-1.5 pl-3 text-xs font-medium text-danger-700">
-                <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
-                {errors.email}
-              </p>
-            )}
-          </div>
+              </div>
 
-          {/* Field 2: Password */}
-          <div>
-            <label htmlFor={passwordId} className="mb-1.5 block text-xs font-semibold text-[#1E1035]">
-              Password
-            </label>
-            <div className="relative">
-              <Lock
-                className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-purple-800/80"
-                aria-hidden="true"
-              />
-              <input
-                id={passwordId}
-                type={showPassword ? 'text' : 'password'}
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter your password"
-                aria-invalid={!!errors.password}
-                aria-describedby={errors.password ? `${passwordId}-error` : undefined}
-                className={cn(
-                  'h-11 w-full rounded-full bg-[#F1ECF9] pl-11 pr-11 text-sm text-[#1E1035] ring-1 ring-inset ring-purple-300/85 transition-all',
-                  'placeholder:text-[#6B7280]/75 hover:ring-purple-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-700',
-                  errors.password && 'bg-danger-50/50 ring-danger-500 focus:ring-danger-500',
+              {/* Field 2: Password */}
+              <div>
+                <label htmlFor={passwordId} className="mb-1.5 block text-xs font-semibold text-[#1E1035]">
+                  Password
+                </label>
+                <div className="relative">
+                  <Lock
+                    className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-purple-800/80"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id={passwordId}
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Enter your password"
+                    aria-invalid={!!errors.password}
+                    aria-describedby={errors.password ? `${passwordId}-error` : undefined}
+                    className={cn(
+                      'h-11 w-full rounded-full bg-[#F1ECF9] pl-11 pr-11 text-sm text-[#1E1035] ring-1 ring-inset ring-purple-300/85 transition-all',
+                      'placeholder:text-[#6B7280]/75 hover:ring-purple-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-700',
+                      errors.password && 'bg-danger-50/50 ring-danger-500 focus:ring-danger-500',
+                    )}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    aria-pressed={showPassword}
+                    className="absolute right-3 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-full text-[#6B7280] transition-colors hover:bg-purple-200/60 hover:text-purple-900"
+                  >
+                    {showPassword ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
+                  </button>
+                </div>
+                {errors.password && (
+                  <p id={`${passwordId}-error`} role="alert" className="mt-1.5 flex items-center gap-1.5 pl-3 text-xs font-medium text-danger-700">
+                    <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
+                    {errors.password}
+                  </p>
                 )}
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((prev) => !prev)}
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
-                aria-pressed={showPassword}
-                className="absolute right-3 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-full text-[#6B7280] transition-colors hover:bg-purple-200/60 hover:text-purple-900"
-              >
-                {showPassword ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
-              </button>
-            </div>
-            {errors.password && (
-              <p id={`${passwordId}-error`} role="alert" className="mt-1.5 flex items-center gap-1.5 pl-3 text-xs font-medium text-danger-700">
-                <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
-                {errors.password}
-              </p>
-            )}
-          </div>
+              </div>
 
-          {/* Controls & Links: Remember me + Forgot Password? */}
-          <div className="flex items-center justify-between pt-0.5 text-xs">
-            <label htmlFor={rememberId} className="inline-flex cursor-pointer items-center gap-2 text-[#6B7280] select-none hover:text-[#1E1035]">
-              <input
-                id={rememberId}
-                type="checkbox"
-                checked={rememberMe}
-                onChange={(e) => setRememberMe(e.target.checked)}
-                className="size-3.5 cursor-pointer rounded border-purple-400 accent-purple-800"
-              />
-              <span className="font-medium">Remember me</span>
-            </label>
-            <Link
-              to="/forgot-password"
-              className="font-semibold text-purple-800 transition-colors hover:text-purple-950 hover:underline"
-            >
-              Forgot Password?
-            </Link>
-          </div>
+              {/* Controls & Links: Remember me + Forgot Password? */}
+              <div className="flex items-center justify-between pt-0.5 text-xs">
+                <label htmlFor={rememberId} className="inline-flex cursor-pointer items-center gap-2 text-[#6B7280] select-none hover:text-[#1E1035]">
+                  <input
+                    id={rememberId}
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(e) => setRememberMe(e.target.checked)}
+                    className="size-3.5 cursor-pointer rounded border-purple-400 accent-purple-800"
+                  />
+                  <span className="font-medium">Remember me</span>
+                </label>
+                <Link
+                  to="/forgot-password"
+                  className="font-semibold text-purple-800 transition-colors hover:text-purple-950 hover:underline"
+                >
+                  Forgot Password?
+                </Link>
+              </div>
 
               {/* Primary Sign In Button */}
               <div className="pt-2">
@@ -1091,30 +1123,22 @@ export function SignInPage() {
                   <label className="mb-1 block text-xs font-semibold text-[#1E1035]">Role</label>
                   <div className="group relative">
                     <select
+                      aria-label="Role"
                       value={regRole}
                       onChange={(e) => {
                         setRoleFocused(false)
                         e.currentTarget.blur()
-                        const nextRole = e.target.value as Role
-                        setRegRole(nextRole)
-                        setRegDept(defaultDeptForRole(nextRole, regOrigin))
+                        handleRegRoleChange(e.target.value as Role)
                       }}
                       onFocus={() => setRoleFocused(true)}
                       onBlur={() => setRoleFocused(false)}
                       className="h-10 w-full appearance-none rounded-full bg-[#F1ECF9] pl-3.5 pr-8 text-xs text-[#1E1035] ring-1 ring-inset ring-purple-300/85 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-700 cursor-pointer"
                     >
-                      <option value="student">Student</option>
-                      <option value="faculty">Faculty Member</option>
-                      {regOrigin === 'CESS' && <option value="chairperson">Department Chairperson</option>}
-                      {regOrigin === 'CESS' ? (
-                        <option value="dean">College Dean</option>
-                      ) : (
-                        <option value="ids_principal">IDS Principal</option>
-                      )}
-                      {regOrigin === 'CESS' && <>
-                        <option value="vcaf">OVCAF</option>
-                        <option value="ovcsas">OVCSAS</option>
-                      </>}
+                      {REGISTRATION_ROLES.map((item) => (
+                        <option key={item.value} value={item.value}>
+                          {item.label}
+                        </option>
+                      ))}
                     </select>
                     <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-3">
                       <ChevronDown
@@ -1136,40 +1160,54 @@ export function SignInPage() {
                   <label className="mb-1 block text-xs font-semibold text-[#1E1035]">Unit / School</label>
                   <div className="group relative">
                     <select
+                      aria-label="Unit / School"
                       value={regOrigin}
+                      disabled={isIdsPrincipal}
+                      aria-readonly={isIdsPrincipal}
+                      aria-invalid={!!regErrors.origin}
                       onChange={(e) => {
                         setOriginFocused(false)
                         e.currentTarget.blur()
-                        const nextOrigin = e.target.value as Origin
+                        const nextOrigin = e.target.value as Origin | ''
                         setRegOrigin(nextOrigin)
-                        const roleUnavailableAtUnit =
-                          (nextOrigin === 'IDS' && ['chairperson', 'dean', 'vcaf', 'ovcsas'].includes(regRole)) ||
-                          (nextOrigin === 'CESS' && regRole === 'ids_principal')
-                        const nextRole = roleUnavailableAtUnit ? 'student' : regRole
-                        if (roleUnavailableAtUnit) setRegRole(nextRole)
-                        setRegDept(defaultDeptForRole(nextRole, nextOrigin))
+                        setSavedManualOrigin(nextOrigin)
+                        if (regErrors.origin) setRegErrors((prev) => ({ ...prev, origin: undefined }))
                       }}
                       onFocus={() => setOriginFocused(true)}
                       onBlur={() => setOriginFocused(false)}
-                      className="h-10 w-full appearance-none rounded-full bg-[#F1ECF9] pl-3.5 pr-8 text-xs text-[#1E1035] ring-1 ring-inset ring-purple-300/85 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-700 cursor-pointer"
+                      className={cn(
+                        'h-10 w-full appearance-none rounded-full bg-[#F1ECF9] pl-3.5 pr-8 text-xs text-[#1E1035] ring-1 ring-inset ring-purple-300/85 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-700 transition-all',
+                        isIdsPrincipal
+                          ? 'cursor-not-allowed bg-[#EAE3F6] text-[#3B2660] ring-purple-300/70 opacity-90'
+                          : 'cursor-pointer',
+                        !regOrigin && !isIdsPrincipal && 'text-[#6B7280]',
+                        regErrors.origin && 'bg-danger-50/50 ring-danger-500 focus:ring-danger-500',
+                      )}
                     >
-                      <option value="CESS">CESS Main Campus</option>
-                      <option value="IDS">Integrated Developmental School</option>
+                      {!isIdsPrincipal && <option value="">Select Unit / School</option>}
+                      <option value="CESS">{UNIT_SCHOOL_LABEL.CESS}</option>
+                      <option value="IDS">{UNIT_SCHOOL_LABEL.IDS}</option>
                     </select>
                     <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-3">
                       <ChevronDown
                         className={cn(
                           'size-3.5 text-purple-700 transform-gpu transition-all duration-300 [transition-timing-function:cubic-bezier(0.16,1,0.3,1)]',
-                          !originFocused && 'group-hover:translate-y-0.5',
+                          isIdsPrincipal ? 'opacity-45' : !originFocused && 'group-hover:translate-y-0.5',
                         )}
                         style={{
-                          transform: originFocused ? 'rotate(180deg)' : 'rotate(0deg)',
+                          transform: originFocused && !isIdsPrincipal ? 'rotate(180deg)' : 'rotate(0deg)',
                           transformOrigin: 'center',
                         }}
                         aria-hidden="true"
                       />
                     </div>
                   </div>
+                  {regErrors.origin && (
+                    <p role="alert" className="mt-1 flex items-center gap-1.5 pl-3 text-xs font-medium text-danger-700">
+                      <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
+                      {regErrors.origin}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -1177,64 +1215,40 @@ export function SignInPage() {
                 <label className="mb-1 block text-xs font-semibold text-[#1E1035]">Department / Degree Program</label>
                 <div className="group relative">
                   <select
+                    aria-label="Department / Degree Program"
                     value={regDept}
+                    disabled={isIdsPrincipal}
+                    aria-readonly={isIdsPrincipal}
+                    aria-invalid={!!regErrors.dept}
                     onChange={(e) => {
                       setDeptFocused(false)
                       e.currentTarget.blur()
-                      setRegDept(e.target.value)
+                      const nextDept = e.target.value
+                      setRegDept(nextDept)
+                      setSavedManualDept(nextDept)
                       if (regErrors.dept) setRegErrors((prev) => ({ ...prev, dept: undefined }))
                     }}
                     onFocus={() => setDeptFocused(true)}
                     onBlur={() => setDeptFocused(false)}
                     className={cn(
-                      'h-10 w-full appearance-none rounded-full bg-[#F1ECF9] pl-3.5 pr-8 text-xs text-[#1E1035] ring-1 ring-inset ring-purple-300/85 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-700 cursor-pointer transition-all',
+                      'h-10 w-full appearance-none rounded-full bg-[#F1ECF9] pl-3.5 pr-8 text-xs text-[#1E1035] ring-1 ring-inset ring-purple-300/85 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-700 transition-all',
+                      isIdsPrincipal
+                        ? 'cursor-not-allowed bg-[#EAE3F6] text-[#3B2660] ring-purple-300/70 opacity-90'
+                        : 'cursor-pointer',
+                      !regDept && !isIdsPrincipal && 'text-[#6B7280]',
                       regErrors.dept && 'bg-danger-50/50 ring-danger-500 focus:ring-danger-500',
                     )}
                   >
-                    {regRole === 'dean' ? (
-                      <option value="Office of the College Dean">Office of the College Dean</option>
-                    ) : regRole === 'ids_principal' ? (
-                      <option value="Integrated Developmental School">Integrated Developmental School (IDS Principal)</option>
-                    ) : regRole === 'vcaf' ? (
-                      <option value="Office of the Vice Chancellor for Administration and Finance (OVCAF)">
-                        Office of the Vice Chancellor for Administration and Finance (OVCAF)
-                      </option>
-                    ) : regRole === 'ovcsas' ? (
-                      <option value="Office of the Vice Chancellor for Student Affairs and Services (OVCSAS)">
-                        Office of the Vice Chancellor for Student Affairs and Services (OVCSAS)
-                      </option>
-                    ) : regOrigin === 'CESS' ? (
-                      regRole === 'faculty' || regRole === 'chairperson' ? (
-                        <>
-                          <option value="Department of Secondary and Elementary Education">
-                            Department of Secondary and Elementary Education (DSEE)
-                          </option>
-                          <option value="Department of Social Sciences and Humanities">
-                            Department of Social Sciences and Humanities (DSSH)
-                          </option>
-                        </>
-                      ) : (
-                        <>
-                          <option value="BSEd English">BSEd English</option>
-                          <option value="BSEd Filipino">BSEd Filipino</option>
-                          <option value="BSEd Social Studies">BSEd Social Studies</option>
-                          <option value="BSEd Science">BSEd Science</option>
-                          <option value="BSEd Mathematics">BSEd Mathematics</option>
-                          <option value="BEEd General Curriculum">BEEd General Curriculum</option>
-                          <option value="BA Social Sciences">BA Social Sciences</option>
-                        </>
-                      )
-                    ) : regRole === 'faculty' || regRole === 'chairperson' ? (
-                      <>
-                        <option value="Integrated Developmental School">Integrated Developmental School (IDS Faculty)</option>
-                      </>
+                    {isIdsPrincipal ? (
+                      <option value={IDS_PRINCIPAL_DEPARTMENT}>{IDS_PRINCIPAL_DEPARTMENT}</option>
                     ) : (
                       <>
-                        <option value="IDS Grade 12 - STEM">IDS Grade 12 - STEM</option>
-                        <option value="IDS Grade 12 - HUMSS">IDS Grade 12 - HUMSS</option>
-                        <option value="IDS Grade 12 - TVL / GAS">IDS Grade 12 - TVL / GAS</option>
-                        <option value="IDS Grade 11 - Senior High School">IDS Grade 11 - Senior High School</option>
-                        <option value="IDS Grade 7-10 - Junior High School">IDS Grade 7-10 - Junior High School</option>
+                        <option value="">Select Department / Degree Program</option>
+                        {REGISTRATION_DEPARTMENT_OPTIONS.map((program) => (
+                          <option key={program} value={program}>
+                            {program}
+                          </option>
+                        ))}
                       </>
                     )}
                   </select>
@@ -1242,16 +1256,21 @@ export function SignInPage() {
                     <ChevronDown
                       className={cn(
                         'size-3.5 text-purple-700 transform-gpu transition-all duration-300 [transition-timing-function:cubic-bezier(0.16,1,0.3,1)]',
-                        !deptFocused && 'group-hover:translate-y-0.5',
+                        isIdsPrincipal ? 'opacity-45' : !deptFocused && 'group-hover:translate-y-0.5',
                       )}
                       style={{
-                        transform: deptFocused ? 'rotate(180deg)' : 'rotate(0deg)',
+                        transform: deptFocused && !isIdsPrincipal ? 'rotate(180deg)' : 'rotate(0deg)',
                         transformOrigin: 'center',
                       }}
                       aria-hidden="true"
                     />
                   </div>
                 </div>
+                {isIdsPrincipal && (
+                  <p className="mt-1 pl-3 text-[11px] font-medium text-purple-800">
+                    Unit / School and Department are automatically assigned for IDS Principal.
+                  </p>
+                )}
                 {regErrors.dept && (
                   <p role="alert" className="mt-1 flex items-center gap-1.5 pl-3 text-xs font-medium text-danger-700">
                     <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />

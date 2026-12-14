@@ -72,7 +72,7 @@ export function externalOfficeShort(id: ExternalOfficeId, db?: Pick<Database, 'e
 
 export const ROLE_LABEL: Record<Role, string> = {
   student: 'Student',
-  faculty: 'Faculty',
+  faculty: 'Faculty Member',
   secretary: 'College Secretary',
   chairperson: 'Department Chairperson',
   ids_principal: 'IDS Principal',
@@ -80,7 +80,40 @@ export const ROLE_LABEL: Record<Role, string> = {
   ovcaa: 'OVCAA',
   vcaf: 'OVCAF',
   ovcsas: 'OVCSAS',
-  chancellor: 'Office of the Chancellor (OC)',
+  chancellor: 'Chancellor',
+}
+
+export const REGISTRATION_ROLES: readonly { value: Role; label: string }[] = [
+  { value: 'student', label: 'Student' },
+  { value: 'faculty', label: 'Faculty Member' },
+  { value: 'ids_principal', label: 'IDS Principal' },
+  { value: 'chairperson', label: 'Department Chairperson' },
+  { value: 'dean', label: 'College Dean' },
+  { value: 'vcaf', label: 'OVCAF' },
+  { value: 'ovcsas', label: 'OVCSAS' },
+  { value: 'chancellor', label: 'Chancellor' },
+]
+
+export const REGISTRATION_DEPARTMENT_OPTIONS = [
+  'BSEd English',
+  'BSEd Mathematics',
+  'MSEd Sciences',
+  'BEED General Curriculum',
+  'Master of Secondary Mathematics',
+  'Master of General Science',
+] as const
+
+export const UNIT_SCHOOL_LABEL: Record<Origin, string> = {
+  CESS: 'CESS Main Campus',
+  IDS: 'Integrated Development School',
+}
+
+export const IDS_PRINCIPAL_ORIGIN: Origin = 'IDS'
+export const IDS_PRINCIPAL_UNIT_LABEL = UNIT_SCHOOL_LABEL.IDS
+export const IDS_PRINCIPAL_DEPARTMENT = 'Integrated Development School (IDS Principal)'
+
+export function formatUnitLabel(origin?: Origin): string {
+  return origin === 'IDS' ? UNIT_SCHOOL_LABEL.IDS : UNIT_SCHOOL_LABEL.CESS
 }
 
 export function formatRoleTitle(user: { role: Role; origin?: Origin }): string {
