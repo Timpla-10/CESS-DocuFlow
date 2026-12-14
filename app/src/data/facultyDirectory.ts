@@ -22,9 +22,9 @@ export function facultyDirectoryEntries(db: Database): FacultyEntry[] {
   }
   for (const entry of db.faculty) {
     const account = facultyAccount(entry, db.users)
-    if (account && (!account.active || account.role !== 'faculty')) continue
-    const key = account?.id ?? entry.userId ?? entry.id
-    const member = entries.get(key) ?? { ...entry, subjects: [] }
+    if (!account || !account.active || account.role !== 'faculty') continue
+    const key = account.id
+    const member = entries.get(key) ?? { ...entry, id: account.id, userId: account.id, subjects: [] }
     for (const subject of entry.subjects) {
       if (!member.subjects.some((item) => item.code === subject.code)) member.subjects.push({ ...subject })
     }

@@ -185,6 +185,8 @@ function load(): Database {
         if (!Array.isArray(parsed.users)) parsed.users = []
         if (!Array.isArray(parsed.documents)) parsed.documents = []
         if (!Array.isArray(parsed.faculty)) parsed.faculty = []
+        // Strip legacy unlinked/demo faculty entries (e.g. backend baseline fac-1..fac-5 without a registered userId)
+        parsed.faculty = parsed.faculty.filter((f) => Boolean(f.userId))
         if (!Array.isArray(parsed.documentTypes)) parsed.documentTypes = createCustomDocumentTypes()
         if (!Array.isArray(parsed.whitelist)) parsed.whitelist = []
         if (!Array.isArray(parsed.pendingRegistrations)) parsed.pendingRegistrations = []
@@ -1216,6 +1218,7 @@ export const api = {
       draft.pendingRegistrations = draft.pendingRegistrations.filter(
         (item) => item.id !== userId && item.email.toLowerCase() !== emailLower,
       )
+      draft.faculty = draft.faculty.filter((item) => item.id !== userId && item.userId !== userId)
     })
     invalidateSyncCache('accountManagement', 'directory', 'facultyDirectory')
   },
@@ -1797,7 +1800,13 @@ export const api = {
                 applyDirectoryUsersToDraft(d, incomingUsers, removed)
               }
               if (incomingFaculty) {
+                // Keep only faculty entries linked to registered user accounts (never backend demo baseline fac-1..fac-5)
+                d.faculty = d.faculty.filter((f) => Boolean(f.userId))
                 for (const entry of incomingFaculty) {
+                  if (!entry.userId) continue
+                  const matchedAccount = d.users.find((u) => u.id === entry.userId)
+                  if (matchedAccount && (!matchedAccount.active || matchedAccount.role !== 'faculty')) continue
+                  const entryId = String(entry.id)
                   const incomingSubjects = (entry.subjects ?? []).map((s) => ({
                     code: s.code,
                     title: s.title,
@@ -1808,7 +1817,7 @@ export const api = {
                     syllabusPreviewUrl: s.syllabus?.previewUrl,
                   }))
                   const idx = d.faculty.findIndex(
-                    (f) => f.id === entry.id || (entry.userId && f.userId === entry.userId) || f.name.toLowerCase() === entry.name.toLowerCase(),
+                    (f) => f.id === entryId || f.userId === entry.userId || f.name.toLowerCase() === entry.name.toLowerCase(),
                   )
                   if (idx >= 0) {
                     const existing = d.faculty[idx]
@@ -1818,10 +1827,10 @@ export const api = {
                       if (subjectIndex < 0) merged.push(sub)
                       else merged[subjectIndex] = { ...merged[subjectIndex], ...sub }
                     }
-                    d.faculty[idx] = { ...existing, department: entry.department || existing.department, subjects: merged }
+                    d.faculty[idx] = { ...existing, userId: entry.userId, department: entry.department || existing.department, subjects: merged }
                   } else {
                     d.faculty.push({
-                      id: entry.id,
+                      id: entryId,
                       userId: entry.userId,
                       name: entry.name,
                       department: entry.department,

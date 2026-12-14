@@ -362,9 +362,15 @@ export function FacultyDirectory({ profiles }: {
         <Card className="p-8">
           <EmptyState
             icon={BookOpen}
-            title="No faculty or subjects match your search"
+            title={
+              search.trim() || (isSecretary && secretaryUnit !== 'all')
+                ? 'No faculty or subjects match your search'
+                : 'No registered faculty members yet'
+            }
           >
-            Try searching with a different instructor name or subject code.
+            {search.trim() || (isSecretary && secretaryUnit !== 'all')
+              ? 'Try searching with a different instructor name or subject code.'
+              : 'Registered and active faculty accounts will appear here automatically.'}
           </EmptyState>
         </Card>
       ) : (
