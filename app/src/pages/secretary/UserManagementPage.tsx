@@ -26,6 +26,7 @@ import { Badge, Button, Card, CardHeader, EmptyState, PageHeader, Pagination, Se
 import {
   IDS_PRINCIPAL_DEPARTMENT,
   IDS_PRINCIPAL_ORIGIN,
+  REGISTRATION_DEPARTMENT_LABELS,
   REGISTRATION_DEPARTMENT_OPTIONS,
   ROLE_LABEL,
   UNIT_SCHOOL_LABEL,
@@ -1432,7 +1433,7 @@ export function UserManagementPage() {
                   )}
                   {STUDENT_PROGRAMS.map((program) => (
                     <option key={program} value={program}>
-                      {program}
+                      {REGISTRATION_DEPARTMENT_LABELS[program] ?? program}
                     </option>
                   ))}
                 </Select>

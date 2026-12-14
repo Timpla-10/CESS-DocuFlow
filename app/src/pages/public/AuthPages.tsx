@@ -24,6 +24,7 @@ import {
   IDS_PRINCIPAL_DEPARTMENT,
   IDS_PRINCIPAL_ORIGIN,
   MESSAGES,
+  REGISTRATION_DEPARTMENT_LABELS,
   REGISTRATION_DEPARTMENT_OPTIONS,
   REGISTRATION_ROLES,
   UNIT_SCHOOL_LABEL,
@@ -1246,7 +1247,7 @@ export function SignInPage() {
                         <option value="">Select Department / Degree Program</option>
                         {REGISTRATION_DEPARTMENT_OPTIONS.map((program) => (
                           <option key={program} value={program}>
-                            {program}
+                            {REGISTRATION_DEPARTMENT_LABELS[program] ?? program}
                           </option>
                         ))}
                       </>

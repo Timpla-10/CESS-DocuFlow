@@ -101,8 +101,19 @@ export const REGISTRATION_DEPARTMENT_OPTIONS = [
   'BEED General Curriculum',
   'Master of Secondary Mathematics',
   'Master of General Science',
+  'Department of Secondary and Elementary Education',
+  'Department of Social Sciences and Humanities',
   'Integrated Development School (Faculty)',
 ] as const
+
+export const REGISTRATION_DEPARTMENT_LABELS: Partial<
+  Record<(typeof REGISTRATION_DEPARTMENT_OPTIONS)[number], string>
+> = {
+  'Department of Secondary and Elementary Education':
+    '(DSEE) Department of Secondary and Elementary Education',
+  'Department of Social Sciences and Humanities':
+    '(DSSH) Department of Social Sciences and Humanities',
+}
 
 export const UNIT_SCHOOL_LABEL: Record<Origin, string> = {
   CESS: 'CESS Main Campus',
