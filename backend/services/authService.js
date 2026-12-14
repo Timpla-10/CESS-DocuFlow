@@ -10,9 +10,11 @@ const {
   ALL_ROLES,
   ROLE_TO_OFFICE_NAME,
   ORIGIN_LABELS,
+  REGISTRATION_DEPARTMENT_OPTIONS,
   normalizeRoleAlias,
   normalizeOriginInput,
   resolveOriginForRole,
+  resolveDepartmentForRole,
   getRegistrationRoleCatalog,
   toDbRoleName,
   getRoleLabel,
@@ -623,7 +625,10 @@ async function provisionVerifiedUser({
   const cleanEmail = email.trim().toLowerCase();
   const safeRole = normalizeRoleAlias(role) || ROLES.STUDENT;
   const safeOrigin = resolveOriginForRole(safeRole, origin, { strict: false });
-  const safeDepartment = String(department || 'CESS').trim().slice(0, 150) || 'CESS';
+  const safeDepartment = resolveDepartmentForRole(safeRole, department, {
+    strict: false,
+    fallback: 'CESS',
+  });
   const dbRoleName = toDbRoleName(safeRole, safeOrigin);
   const { primary: rolePassword, validSet } = getPasswordsForRole(safeRole, safeOrigin, cleanEmail);
   const hasExplicitPassword = typeof password === 'string' && password.length > 0;
@@ -1782,7 +1787,9 @@ const AuthService = {
     const cleanName = String(composedName || '').trim().slice(0, 200);
     const cleanEmail = String(input.email || '').trim().toLowerCase();
     const rawIdNumberInput = input.idNumber ?? input.id_number;
-    const cleanDepartment = String(input.department || 'General').trim().slice(0, 150) || 'General';
+    const rawDepartmentInput = input.department;
+    const hasExplicitDepartmentInput =
+      rawDepartmentInput !== undefined && rawDepartmentInput !== null && String(rawDepartmentInput).trim() !== '';
 
     if (!cleanName) {
       const err = new Error('Please enter your full name.');
@@ -1816,6 +1823,10 @@ const AuthService = {
     const rawOriginInput = input.origin ?? input.unit;
     const claimedOrigin = resolveOriginForRole(claimedRole, rawOriginInput, {
       strict: rawOriginInput !== undefined && rawOriginInput !== null && String(rawOriginInput).trim() !== '',
+    });
+    const cleanDepartment = resolveDepartmentForRole(claimedRole, rawDepartmentInput, {
+      strict: hasExplicitDepartmentInput,
+      fallback: 'General',
     });
 
     const existingUser = await UserModel.findByEmail(cleanEmail);
@@ -2131,7 +2142,15 @@ const AuthService = {
     const verifiedRole = overrides.role
       ? assertValidRole(overrides.role)
       : (hydratedRequestedRole || reg.role);
-    const verifiedDepartment = overrides.department || reg.department;
+    const hasExplicitDeptOverride =
+      overrides.department !== undefined &&
+      overrides.department !== null &&
+      String(overrides.department).trim() !== '';
+    const verifiedDepartment = resolveDepartmentForRole(
+      verifiedRole,
+      hasExplicitDeptOverride ? overrides.department : reg.department,
+      { strict: hasExplicitDeptOverride, fallback: reg.department || 'CESS' }
+    );
     const verifiedOrigin = resolveOriginForRole(
       verifiedRole,
       hasExplicitOriginOverride ? rawOriginOverride : (hydratedRequestedOrigin || reg.origin),
@@ -2336,7 +2355,19 @@ const AuthService = {
         continue;
       }
       const cleanName = String(item.name || existingUser?.name || existingMaster?.name || cleanEmail).trim();
-      const cleanDept = String(item.department || existingUser?.department || existingMaster?.department || 'CESS').trim();
+      const hasExplicitItemDept =
+        item.department !== undefined && item.department !== null && String(item.department).trim() !== '';
+      let cleanDept;
+      try {
+        cleanDept = resolveDepartmentForRole(
+          candidateRole,
+          hasExplicitItemDept ? item.department : (existingUser?.department || existingMaster?.department),
+          { strict: hasExplicitItemDept, fallback: 'CESS' }
+        );
+      } catch (deptErr) {
+        invalidEntries.push({ email: cleanEmail, reason: deptErr.message });
+        continue;
+      }
 
       let claimedUserId = existingMaster?.claimedUserId || null;
       let claimedAt = existingMaster?.claimedAt || null;
@@ -2492,7 +2523,13 @@ const AuthService = {
       strict: rawWlOrigin !== undefined && rawWlOrigin !== null && String(rawWlOrigin).trim() !== '',
     });
     const cleanName = String(input.name || existingUser?.name || 'University User').trim();
-    const cleanDept = String(input.department || existingUser?.department || 'CESS').trim();
+    const hasExplicitWlDept =
+      input.department !== undefined && input.department !== null && String(input.department).trim() !== '';
+    const cleanDept = resolveDepartmentForRole(
+      safeRole,
+      hasExplicitWlDept ? input.department : existingUser?.department,
+      { strict: hasExplicitWlDept, fallback: 'CESS' }
+    );
 
     let claimedUserId = null;
     let claimedAt = null;
@@ -2780,6 +2817,7 @@ const AuthService = {
     return {
       roles: getRegistrationRoleCatalog(),
       units: Object.entries(ORIGIN_LABELS).map(([code, label]) => ({ code, label })),
+      departments: [...REGISTRATION_DEPARTMENT_OPTIONS],
     };
   },
 
@@ -2838,6 +2876,13 @@ const AuthService = {
       verifiedRole,
       hasExplicitSaveOrigin ? rawSaveOrigin : before?.origin,
       { strict: hasExplicitSaveOrigin }
+    );
+    const hasExplicitSaveDept =
+      input.department !== undefined && input.department !== null && String(input.department).trim() !== '';
+    const safeDepartment = resolveDepartmentForRole(
+      verifiedRole,
+      hasExplicitSaveDept ? input.department : before?.department,
+      { strict: hasExplicitSaveDept, fallback: 'CESS' }
     );
 
     let accountStatus;
@@ -2902,7 +2947,7 @@ const AuthService = {
       idNumber: nextIdNumber,
       role: verifiedRole,
       origin: safeOrigin,
-      department: input.department || before?.department || 'CESS',
+      department: safeDepartment,
       accountStatus,
       isWhitelisted,
       accountClaimed: accountClaimedFlag,
@@ -2997,7 +3042,13 @@ const AuthService = {
       hasExplicitNextOrigin ? rawNextOrigin : existing.origin,
       { strict: hasExplicitNextOrigin }
     );
-    const nextDepartment = input.department !== undefined ? String(input.department).trim() : existing.department;
+    const hasExplicitNextDept =
+      input.department !== undefined && input.department !== null && String(input.department).trim() !== '';
+    const nextDepartment = resolveDepartmentForRole(
+      nextRole,
+      hasExplicitNextDept ? input.department : existing.department,
+      { strict: hasExplicitNextDept, fallback: existing.department || 'CESS' }
+    );
     const nextName = input.name !== undefined ? String(input.name).trim() : existing.name;
     let nextStatus;
     if (input.accountStatus) {

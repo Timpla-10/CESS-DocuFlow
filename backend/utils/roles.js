@@ -45,8 +45,26 @@ const ENDORSE_ONLY_REVIEWER_ROLES = [
 
 const ORIGIN_LABELS = {
   CESS: 'CESS Main Campus',
-  IDS: 'Integrated Developmental School',
+  IDS: 'Integrated Development School',
 };
+
+const IDS_PRINCIPAL_UNIT_LABEL = ORIGIN_LABELS.IDS;
+const IDS_PRINCIPAL_DEPARTMENT = 'Integrated Development School (IDS Principal)';
+const REGISTRATION_DEPARTMENT_OPTIONS = [
+  'BSEd English',
+  'BSEd Mathematics',
+  'MSEd Sciences',
+  'BEED General Curriculum',
+  'Master of Secondary Mathematics',
+  'Master of General Science',
+];
+
+const IDS_PRINCIPAL_ACCEPTED_DEPARTMENTS = new Set([
+  'integrated development school (ids principal)',
+  'integrated developmental school (ids principal)',
+  'integrated development school',
+  'integrated developmental school',
+]);
 
 /**
  * Institutional Role <-> Unit/School (`origin`) constraints:
@@ -71,6 +89,8 @@ const ROLE_ALLOWED_ORIGINS = {
 const ROLE_ALIASES = {
   student: ROLES.STUDENT,
   faculty: ROLES.FACULTY,
+  'faculty member': ROLES.FACULTY,
+  faculty_member: ROLES.FACULTY,
   cess_faculty: ROLES.FACULTY,
   'cess faculty': ROLES.FACULTY,
   ids_faculty: ROLES.FACULTY,
@@ -128,6 +148,7 @@ function normalizeOriginInput(origin) {
   const upper = raw.toUpperCase();
   if (
     upper === 'IDS' ||
+    upper === 'INTEGRATED DEVELOPMENT SCHOOL' ||
     upper === 'INTEGRATED DEVELOPMENTAL SCHOOL' ||
     upper === 'IDS CAMPUS'
   ) {
@@ -191,7 +212,7 @@ function resolveOriginForRole(role, requestedOrigin, { strict = true } = {}) {
           'College Dean is only available under CESS Main Campus (CESS). Integrated Developmental School (IDS) does not have a College Dean.';
       } else if (canonical === ROLES.IDS_PRINCIPAL && normalizedOrigin === 'CESS') {
         message =
-          'IDS Principal must be assigned to Integrated Developmental School (IDS), not CESS.';
+          'IDS Principal must be assigned to Integrated Development School (IDS), not CESS.';
       } else {
         const roleName = getRoleLabel(canonical, allowed[0]);
         const allowedText = allowed.map((u) => `${ORIGIN_LABELS[u]} (${u})`).join(' or ');
@@ -206,6 +227,42 @@ function resolveOriginForRole(role, requestedOrigin, { strict = true } = {}) {
   }
 
   return normalizedOrigin;
+}
+
+/**
+ * Validates and resolves Department / Degree Program for a role.
+ * - For IDS Principal, automatically assigns `'Integrated Development School (IDS Principal)'`
+ *   when omitted or given a legacy IDS variant, and rejects mismatched departments with 400
+ *   (`INVALID_ROLE_DEPARTMENT`) when `strict` is true.
+ * - Preserves requested department values for all other roles.
+ */
+function resolveDepartmentForRole(role, requestedDepartment, { strict = true, fallback = 'CESS' } = {}) {
+  const canonical = normalizeRoleAlias(role) || ROLES.STUDENT;
+  const raw =
+    requestedDepartment !== undefined && requestedDepartment !== null
+      ? String(requestedDepartment).trim().slice(0, 150)
+      : '';
+
+  if (canonical === ROLES.IDS_PRINCIPAL) {
+    if (!raw) {
+      return IDS_PRINCIPAL_DEPARTMENT;
+    }
+    const normalized = raw.toLowerCase().replace(/\s+/g, ' ');
+    if (IDS_PRINCIPAL_ACCEPTED_DEPARTMENTS.has(normalized)) {
+      return IDS_PRINCIPAL_DEPARTMENT;
+    }
+    if (strict) {
+      const err = new Error(
+        `IDS Principal must be assigned to '${IDS_PRINCIPAL_DEPARTMENT}', not '${raw}'.`
+      );
+      err.status = 400;
+      err.code = 'INVALID_ROLE_DEPARTMENT';
+      throw err;
+    }
+    return IDS_PRINCIPAL_DEPARTMENT;
+  }
+
+  return raw || fallback;
 }
 
 /** Maps app role + origin to supabase_schema.sql `user_role_name` enum */
@@ -340,6 +397,13 @@ function getRegistrationRoleCatalog() {
         code,
         label: ORIGIN_LABELS[code] || code,
       })),
+      ...(role === ROLES.IDS_PRINCIPAL
+        ? {
+            autoAssignedUnit: 'IDS',
+            autoAssignedUnitLabel: IDS_PRINCIPAL_UNIT_LABEL,
+            autoAssignedDepartment: IDS_PRINCIPAL_DEPARTMENT,
+          }
+        : {}),
       requiresSecretaryVerification: !REQUESTER_ROLES.includes(role),
     };
   });
@@ -1160,6 +1224,9 @@ module.exports = {
   ROLE_OFFICE,
   ROLE_TO_OFFICE_NAME,
   ORIGIN_LABELS,
+  IDS_PRINCIPAL_UNIT_LABEL,
+  IDS_PRINCIPAL_DEPARTMENT,
+  REGISTRATION_DEPARTMENT_OPTIONS,
   ROLE_ALLOWED_ORIGINS,
   CESS_BASE_ROUTE,
   IDS_BASE_ROUTE,
@@ -1169,6 +1236,7 @@ module.exports = {
   getAllowedOriginsForRole,
   getDefaultOriginForRole,
   resolveOriginForRole,
+  resolveDepartmentForRole,
   getRegistrationRoleCatalog,
   toDbRoleName,
   fromDbRoleName,
