@@ -101,6 +101,7 @@ export const REGISTRATION_DEPARTMENT_OPTIONS = [
   'BEED General Curriculum',
   'Master of Secondary Mathematics',
   'Master of General Science',
+  'Integrated Development School (Faculty)',
 ] as const
 
 export const UNIT_SCHOOL_LABEL: Record<Origin, string> = {
