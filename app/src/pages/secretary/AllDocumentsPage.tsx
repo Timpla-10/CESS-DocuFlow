@@ -10,7 +10,6 @@ import {
   Edit3,
   FilePlus2,
   FileText,
-  Files,
   Folder,
   FolderOpen,
   FolderPlus,
@@ -30,12 +29,8 @@ import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import {
   DelayedBadge,
-  DocumentList,
-  FilterBar,
   StatusBadge,
   WaitingTime,
-  useDocumentFilters,
-  type Filters,
 } from '../../components/documents'
 import { Field, Input, Select, Textarea } from '../../components/form'
 import { useToast } from '../../components/Toast'
@@ -86,13 +81,8 @@ export function AllDocumentsPage() {
   const [unitTab, setUnitTab] = useState<'CESS' | 'IDS'>('CESS')
   const unitDocs = allActiveDocs.filter((d) => (d.origin ?? 'CESS') === unitTab)
 
-  // Secondary view: Folders vs Table
-  const [viewMode, setViewMode] = useState<'folders' | 'table'>('folders')
   const [selectedFolderTypeId, setSelectedFolderTypeId] = useState<string | null>(null)
   const [folderDetailTab, setFolderDetailTab] = useState<'submissions' | 'setup'>('submissions')
-
-  // FilterBar state for Table View
-  const { filters, setFilters, result, active, clear } = useDocumentFilters(db, unitDocs, 'oldest')
 
   const unitTypes = db.documentTypes.filter((type) => availableInUnit(type, unitTab))
 
@@ -417,7 +407,6 @@ export function AllDocumentsPage() {
           value={unitTab}
           onChange={(newUnit) => {
             setUnitTab(newUnit)
-            setFilters({ ...filters, type: '' })
             setSelectedFolderTypeId(null) // reset folder drill-down when switching unit
             setSelectedCustomFolderId(null)
             setIsFolderSelectMode(false)
@@ -438,18 +427,6 @@ export function AllDocumentsPage() {
             },
           ]}
         />
-
-        {!selectedFolderTypeId && !selectedCustomFolderId && (
-          <Segmented<'folders' | 'table'>
-            label="Repository Layout"
-            value={viewMode}
-            onChange={setViewMode}
-            options={[
-              { value: 'folders', label: 'Folders & Repositories', count: unitTypes.length + customFolders.length },
-              { value: 'table', label: 'Full Registry Table', count: unitDocs.length },
-            ]}
-          />
-        )}
       </div>
 
       {/* ------------------------------------------------------------------ */}
@@ -1081,12 +1058,10 @@ export function AllDocumentsPage() {
         </div>
       ) : (
         /* ------------------------------------------------------------------ */
-        /* CASE B: Main Unit Repository (Folders vs Table View)               */
+        /* CASE B: Main Unit Repository (Folders View)                        */
         /* ------------------------------------------------------------------ */
         <div className="space-y-6">
-          {/* VIEW 1: CATEGORY FOLDERS vs CUSTOM FOLDERS */}
-          {viewMode === 'folders' && (
-            <div className="space-y-4">
+          <div className="space-y-4">
               {/* Secondary Sub-Navigation for Folders: Student vs Faculty Folders (Requested by College Secretary) */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink-100 pb-3">
                 <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-ink-100/70 p-1 text-xs">
@@ -1592,78 +1567,7 @@ export function AllDocumentsPage() {
                   )}
                 </div>
               )}
-            </div>
-          )}
-
-          {/* VIEW 2: FLAT TABLE SEARCH & EXPORT */}
-          {viewMode === 'table' && (
-            <Card>
-              <div className="border-b border-ink-100 bg-ink-50/50 p-3.5">
-                <Segmented<string>
-                  label="Quick Status Queue"
-                  value={filters.status || 'all'}
-                  onChange={(val) => {
-                    setFilters({ ...filters, status: val === 'all' ? '' : (val as Filters['status']) })
-                  }}
-                  options={[
-                    { value: 'all', label: 'All Records', count: unitDocs.length },
-                    {
-                      value: 'submitted',
-                      label: 'Verify Content',
-                      count: unitDocs.filter((d) => d.status === 'submitted').length,
-                    },
-                    {
-                      value: 'with_office',
-                      label: 'In Review',
-                      count: unitDocs.filter((d) => d.status === 'with_office').length,
-                    },
-                    {
-                      value: 'ready',
-                      label: 'Ready for Release',
-                      count: unitDocs.filter((d) => d.status === 'ready').length,
-                    },
-                    {
-                      value: 'returned',
-                      label: 'Returned for Revision',
-                      count: unitDocs.filter((d) => d.status === 'returned').length,
-                    },
-                    {
-                      value: 'rejected',
-                      label: 'Disapproved / Rejected',
-                      count: unitDocs.filter((d) => d.status === 'rejected').length,
-                    },
-                  ]}
-                />
-              </div>
-
-              <FilterBar
-                db={db}
-                documentTypes={unitTypes}
-                filters={filters}
-                setFilters={setFilters}
-                showOffice
-                audience="all"
-                searchLabel={`Search ${unitTab} records by title, control number, or requester…`}
-              />
-
-              <DocumentList
-                db={db}
-                docs={result}
-                audience="staff"
-                showRequester
-                showWaiting
-                filteredEmpty={active ? { onClear: clear } : null}
-                empty={
-                  <EmptyState
-                    icon={Files}
-                    title={`No active ${unitTab} documents in the repository`}
-                  >
-                    Document requests submitted for {unitTab} will appear here.
-                  </EmptyState>
-                }
-              />
-            </Card>
-          )}
+          </div>
         </div>
       )}
 
@@ -1841,7 +1745,6 @@ export function AllDocumentsPage() {
         onClose={() => setIsCreateDocFolderOpen(false)}
         onCreated={(type, unit) => {
           setUnitTab(unit)
-          setViewMode('folders')
           setFolderSubTab('categories')
           setFolderAudienceTab(type.audience)
           setSelectedCustomFolderId(null)

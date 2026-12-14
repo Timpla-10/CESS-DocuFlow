@@ -3,7 +3,6 @@ import {
   CheckCircle2,
   CheckSquare,
   Clock,
-  Inbox,
   Lock,
   PackageCheck,
   RotateCcw,
@@ -184,19 +183,12 @@ export function OverviewPage() {
       )}
 
       {/* Key Metric StatCards (PM-FEEDBACK-2) */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
           label="Pending Document Verification"
           value={queues.toCheck.length}
           hint="Submitted documents to verify"
           icon={CheckSquare}
-          tone="brand"
-        />
-        <StatCard
-          label="In Office Review"
-          value={allDocs.filter((d) => d.status === 'with_office').length}
-          hint="Under review across offices"
-          icon={Inbox}
           tone="brand"
         />
         <StatCard

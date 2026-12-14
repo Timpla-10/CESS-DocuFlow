@@ -1,20 +1,17 @@
 import { saveUploadedFile } from '../../lib/storedFiles'
 import {
   Bell,
-  Building2,
   Check,
   CheckCircle2,
   CheckSquare,
   ChevronDown,
   ChevronRight,
   Clock,
-  Edit3,
   FileText,
   Plus,
   RotateCcw,
   Save,
   Settings2,
-  Trash2,
   UploadCloud,
   Users,
   X,
@@ -25,11 +22,11 @@ import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { Field, Input, Select, Textarea } from '../../components/form'
 import { useToast } from '../../components/Toast'
-import { Badge, Button, Card, CardHeader, PageHeader, Pagination, cn } from '../../components/ui'
+import { Button, Card, CardHeader, PageHeader, Pagination, cn } from '../../components/ui'
 import { OFFICE_LABEL, SHORT_OFFICE_LABEL } from '../../content/language'
 import { api, useDb } from '../../data/store'
 import { documentTypeUnit } from '../../data/documentTypeUnit'
-import type { DocumentType, ExternalOfficeItem, OfficeId, Requirement } from '../../data/types'
+import type { DocumentType, OfficeId, Requirement } from '../../data/types'
 
 const REVIEW_OFFICE_CHOICES: OfficeId[] = ['chairperson', 'ids_principal', 'dean', 'ovcaa', 'vcaf', 'ovcsas', 'chancellor']
 const HIGHER_OFFICE_CHOICES: OfficeId[] = ['ovcaa', 'vcaf', 'ovcsas', 'chancellor']
@@ -55,17 +52,6 @@ export function SettingsPage() {
   const [isDocTypeModalOpen, setIsDocTypeModalOpen] = useState(false)
   const [dtDraft, setDtDraft] = useState<DocumentType | null>(null)
   const [dtBusy, setDtBusy] = useState(false)
-
-  // 4. External Offices Editor State (REQ-EXT-1)
-  const [extLabel, setExtLabel] = useState('')
-  const [extShort, setExtShort] = useState('')
-  const [editingExtId, setEditingExtId] = useState<string | null>(null)
-  const [extBusy, setExtBusy] = useState(false)
-  const [extErrors, setExtErrors] = useState<{ label?: string; short?: string }>({})
-
-  // Confirmation Dialog States
-  const [deleteExtTarget, setDeleteExtTarget] = useState<ExternalOfficeItem | null>(null)
-  const [deleteExtBusy, setDeleteExtBusy] = useState(false)
 
   const totalDocumentTypePages = Math.max(1, Math.ceil(db.documentTypes.length / documentTypePageSize))
   const validDocumentTypePage = Math.min(documentTypePage, totalDocumentTypePages)
@@ -175,78 +161,12 @@ export function SettingsPage() {
     }
   }
 
-  // External Office Handlers
-  const handleSaveExternalOffice = async (e: FormEvent) => {
-    e.preventDefault()
-    const errs: { label?: string; short?: string } = {}
-    if (!extLabel.trim()) {
-      errs.label = 'Please enter the full office name.'
-    }
-    if (!extShort.trim()) {
-      errs.short = 'Please enter a short label or code.'
-    }
-    if (Object.keys(errs).length > 0) {
-      setExtErrors(errs)
-      toast.error('Validation Error', Object.values(errs)[0])
-      return
-    }
-
-    setExtErrors({})
-    setExtBusy(true)
-    try {
-      await api.saveExternalOffice(user, {
-        id: editingExtId ?? '',
-        label: extLabel,
-        shortLabel: extShort,
-      })
-      toast.success(
-        editingExtId ? 'External Office Updated' : 'External Office Added',
-        `Saved ${extShort || extLabel} in external office list.`,
-      )
-      setEditingExtId(null)
-      setExtLabel('')
-      setExtShort('')
-      setExtErrors({})
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Unable to save external office.'
-      toast.error('Save Failed', msg)
-    } finally {
-      setExtBusy(false)
-    }
-  }
-
-  const handleEditExternal = (item: ExternalOfficeItem) => {
-    setEditingExtId(item.id)
-    setExtLabel(item.label)
-    setExtShort(item.shortLabel)
-    setExtErrors({})
-  }
-
-  const handleOpenDeleteExternal = (item: ExternalOfficeItem) => {
-    setDeleteExtTarget(item)
-  }
-
-  const handleConfirmDeleteExternal = async () => {
-    if (!deleteExtTarget) return
-    setDeleteExtBusy(true)
-    try {
-      await api.deleteExternalOffice(user, deleteExtTarget.id)
-      toast.info('External Office Removed', `${deleteExtTarget.shortLabel} was removed from external offices.`)
-      setDeleteExtTarget(null)
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Unable to remove external office.'
-      toast.error('Remove Failed', msg)
-    } finally {
-      setDeleteExtBusy(false)
-    }
-  }
-
   return (
     <div className="space-y-8">
       <PageHeader
         eyebrow="System Administrator Controls (College Secretary)"
         title="System Settings & Configuration"
-        description="Manage document types, required checklists, downloadable templates, CESS/IDS routes, turnaround times, external offices, reminder intervals, and user accounts without changing code."
+        description="Manage document types, required checklists, downloadable templates, CESS/IDS routes, turnaround times, reminder intervals, and user accounts without changing code."
       />
 
       {/* 1. Document Types, Checklists, Templates, Routes & Turnaround Times */}
@@ -446,93 +366,7 @@ export function SettingsPage() {
         </div>
       </Card>
 
-      {/* 3. External University Offices Management */}
-      <Card>
-        <CardHeader
-          icon={Building2}
-          title="External University Offices"
-          description="Manage the list of external university offices (such as HRMO, Registrar, and Budget & Accounting) to which the College Secretary records transfers."
-        />
-        <div className="p-6">
-          <div className="grid gap-6 lg:grid-cols-[1.2fr_1fr]">
-            <ul className="divide-y divide-ink-100 rounded-xl ring-1 ring-ink-100">
-              {db.externalOffices.map((ext) => (
-                <li key={ext.id} className="flex items-center justify-between gap-3 bg-white px-4 py-3 text-sm">
-                  <div>
-                    <p className="font-semibold text-ink-900">{ext.label}</p>
-                    <p className="text-xs text-ink-500">Short badge label: {ext.shortLabel}</p>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <Button size="sm" variant="ghost" icon={Edit3} onClick={() => handleEditExternal(ext)}>
-                      Edit
-                    </Button>
-                    {db.externalOffices.length > 1 && (
-                      <Button
-                        size="sm"
-                        variant="danger-soft"
-                        icon={Trash2}
-                        onClick={() => handleOpenDeleteExternal(ext)}
-                      >
-                        Remove
-                      </Button>
-                    )}
-                  </div>
-                </li>
-              ))}
-            </ul>
-
-            <form onSubmit={handleSaveExternalOffice} className="space-y-3 rounded-xl bg-ink-50/50 p-4 ring-1 ring-inset ring-ink-100">
-              <p className="text-xs font-bold uppercase tracking-wider text-ink-600">
-                {editingExtId ? 'Edit External Office' : 'Add External Office'}
-              </p>
-              <Field label="Full Office Name" required error={extErrors.label}>
-                <Input
-                  type="text"
-                  value={extLabel}
-                  onChange={(e) => {
-                    setExtLabel(e.target.value)
-                    if (extErrors.label) setExtErrors((p) => ({ ...p, label: undefined }))
-                  }}
-                  placeholder="e.g. Cashier's Office"
-                />
-              </Field>
-              <Field label="Short Label" required error={extErrors.short}>
-                <Input
-                  type="text"
-                  value={extShort}
-                  onChange={(e) => {
-                    setExtShort(e.target.value)
-                    if (extErrors.short) setExtErrors((p) => ({ ...p, short: undefined }))
-                  }}
-                  placeholder="e.g. Cashier"
-                />
-              </Field>
-              <div className="flex items-center gap-2 pt-1">
-                <Button type="submit" size="sm" loading={extBusy} icon={Save}>
-                  {editingExtId ? 'Update Office' : 'Add Office'}
-                </Button>
-                {editingExtId && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      setEditingExtId(null)
-                      setExtLabel('')
-                      setExtShort('')
-                      setExtErrors({})
-                    }}
-                  >
-                    Cancel
-                  </Button>
-                )}
-              </div>
-            </form>
-          </div>
-        </div>
-      </Card>
-
-      {/* 4. User Accounts & Masterlist Migration Link Card */}
+      {/* 3. User Accounts & Masterlist Migration Link Card */}
       <Card className="border-brand-200 bg-brand-50/20">
         <CardHeader
           icon={Users}
@@ -1014,50 +848,6 @@ export function SettingsPage() {
               ))}
             </div>
           </form>
-        )}
-      </Dialog>
-
-      {/* ========================================================================= */}
-      {/* DIALOG 2: CONFIRM REMOVE EXTERNAL UNIVERSITY OFFICE                       */}
-      {/* ========================================================================= */}
-      <Dialog
-        open={!!deleteExtTarget}
-        onClose={() => setDeleteExtTarget(null)}
-        size="md"
-        title="Remove External Office"
-        description="Are you sure you want to remove this office from the external routing list?"
-        busy={deleteExtBusy}
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setDeleteExtTarget(null)} disabled={deleteExtBusy}>
-              Cancel
-            </Button>
-            <Button
-              variant="danger"
-              onClick={handleConfirmDeleteExternal}
-              loading={deleteExtBusy}
-              icon={Trash2}
-            >
-              Remove Office
-            </Button>
-          </>
-        }
-      >
-        {deleteExtTarget && (
-          <div className="space-y-4">
-            <div className="rounded-xl border border-ink-200 bg-ink-50/70 p-3.5 space-y-1 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-ink-900 text-sm">{deleteExtTarget.label}</span>
-                <Badge tone="neutral">{deleteExtTarget.shortLabel}</Badge>
-              </div>
-              <p className="text-ink-500">
-                Offices listed here appear when the College Secretary dispatches documents to external university units.
-              </p>
-            </div>
-            <p className="text-xs text-ink-600 leading-relaxed">
-              Removing <strong className="text-ink-900">{deleteExtTarget.label}</strong> will prevent selecting it for future document dispatches. Existing records and history will remain intact.
-            </p>
-          </div>
         )}
       </Dialog>
 

@@ -265,12 +265,6 @@ export function ArchivePage() {
     [allArchivedDocs],
   )
 
-  const signedRecordsCount = useMemo(
-    () =>
-      allArchivedDocs.filter((d) => d.attachments.some((a) => a.isSignedCopy)).length,
-    [allArchivedDocs],
-  )
-
   const clearAllFilters = () => {
     setSearchQuery('')
     setOriginFilter('')
@@ -326,63 +320,6 @@ export function ArchivePage() {
         title="College Document Archive"
         description="Completed and released documents permanently retained for institutional auditing, accreditation compliance, and academic records."
       />
-
-      {/* Vault Quick Metrics Strip */}
-      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="flex items-center gap-3.5 rounded-2xl bg-white p-4 shadow-card ring-1 ring-ink-100">
-          <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-brand-50 text-brand-700 ring-1 ring-inset ring-brand-100">
-            <Archive className="size-5" aria-hidden />
-          </span>
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-ink-500">Retained Records</p>
-            <p className="text-xl font-extrabold tracking-tight text-ink-900 tabular-nums">
-              {allArchivedDocs.length}{' '}
-              <span className="text-xs font-medium text-ink-500">files</span>
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-3.5 rounded-2xl bg-white p-4 shadow-card ring-1 ring-ink-100">
-          <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-amber-100/70 text-warning-700 ring-1 ring-inset ring-amber-200">
-            <FolderOpen className="size-5" aria-hidden />
-          </span>
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-ink-500">Category Folders</p>
-            <p className="text-xl font-extrabold tracking-tight text-ink-900 tabular-nums">
-              {populatedFolderCount}{' '}
-              <span className="text-xs font-medium text-ink-500">
-                of {categoryFolders.length} active
-              </span>
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-3.5 rounded-2xl bg-white p-4 shadow-card ring-1 ring-ink-100">
-          <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-success-50 text-success-600 ring-1 ring-inset ring-success-100">
-            <FileCheck2 className="size-5" aria-hidden />
-          </span>
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-ink-500">Signed Release Scans</p>
-            <p className="text-xl font-extrabold tracking-tight text-ink-900 tabular-nums">
-              {signedRecordsCount}{' '}
-              <span className="text-xs font-medium text-success-700">verified</span>
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-3.5 rounded-2xl bg-white p-4 shadow-card ring-1 ring-ink-100">
-          <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-dsee-50 text-dsee-700 ring-1 ring-inset ring-dsee-200">
-            <HardDrive className="size-5" aria-hidden />
-          </span>
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-ink-500">Vault Storage Used</p>
-            <p className="text-xl font-extrabold tracking-tight text-ink-900 tabular-nums">
-              {totalVaultSizeKb > 0 ? formatSize(totalVaultSizeKb) : '0 KB'}{' '}
-              <span className="text-xs font-medium text-ink-500">permanent</span>
-            </p>
-          </div>
-        </div>
-      </div>
 
       <Callout
         tone="brand"
