@@ -291,6 +291,36 @@ export function FilterDateField({
   )
 }
 
+export function FilterTextField({
+  label,
+  value,
+  onChange,
+  placeholder,
+  id,
+  className,
+}: {
+  label: string
+  value: string
+  onChange: (value: string) => void
+  placeholder?: string
+  id?: string
+  className?: string
+}) {
+  return (
+    <label className={cn('block w-full min-w-0 lg:min-w-[180px] lg:flex-[1.15_1_190px]', className)}>
+      <span className={FILTER_LABEL_CLASS}>{label}</span>
+      <Input
+        id={id}
+        type="text"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        className="h-10 w-full min-w-0 text-sm"
+      />
+    </label>
+  )
+}
+
 export function FilterResetButton({
   onClick,
   children = 'Reset',

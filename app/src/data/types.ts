@@ -239,6 +239,10 @@ export interface DocRecord {
   encodedBySecretary?: boolean
   /** PB-58: Custom folder assignment in the document repository. */
   folderId?: string
+  /** Optional hydrated requester metadata returned by backend queries. */
+  requesterName?: string
+  requesterDepartment?: string
+  requesterRole?: Role
   release?: {
     receivedBy: string
     at: string
@@ -246,6 +250,8 @@ export interface DocRecord {
     signedFileName?: string
   }
   archived: boolean
+  archivedAt?: string
+  archivedBy?: string
 }
 
 export interface DocumentSignature {

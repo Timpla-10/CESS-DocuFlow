@@ -56,7 +56,27 @@ export interface SupabaseDocumentRequest {
   folder_id?: string | null
   academic_year?: string | null
   is_archived?: boolean
+  archived?: boolean
   archived_at?: string | null
+  archived_by?: string | null
+  archiveInfo?: {
+    archivedAt?: string | null
+    archivedBy?: string | null
+    remarks?: string | null
+  } | null
+  releaseInfo?: {
+    receivedBy?: string | null
+    releasedAt?: string | null
+    recordedBy?: string | null
+    signedFileName?: string | null
+  } | null
+  requester?: {
+    id?: string
+    name?: string | null
+    email?: string | null
+    department?: string | null
+    role?: Role | null
+  } | null
   title: string
   description: string | null
   origin: 'CESS' | 'IDS'
@@ -97,6 +117,7 @@ export interface SupabaseDocumentRequest {
     downloadUrl?: string
     previewUrl?: string
     file_size_kb?: number
+    sizeKb?: number
     uploaded_at?: string
     uploaded_by?: string
     is_signed_copy?: boolean
@@ -222,7 +243,7 @@ export function mapSupabaseToDocRecord(
     fileUrl: attachment.previewUrl ?? attachment.file_url,
     downloadUrl: attachment.downloadUrl,
     previewUrl: attachment.previewUrl,
-    sizeKb: Number(attachment.file_size_kb ?? 0),
+    sizeKb: Number(attachment.file_size_kb ?? attachment.sizeKb ?? 0),
     revision: Number(attachment.revision_no ?? raw.current_revision_no ?? 1),
     uploadedAt: attachment.uploaded_at ?? raw.submitted_at,
     uploadedBy: attachment.uploaded_by ?? 'Requester',
@@ -254,15 +275,50 @@ export function mapSupabaseToDocRecord(
     }
   })
 
+  const rawArchiveEntry = Array.isArray(raw.document_history)
+    ? [...raw.document_history].reverse().find((h) => h.action_type === 'Archived')
+    : undefined
+  const rawArchiveActor = rawArchiveEntry?.actor ?? rawArchiveEntry?.user
+  const archiveHistoryActorName = [rawArchiveActor?.first_name, rawArchiveActor?.last_name]
+    .filter(Boolean)
+    .join(' ')
+    .trim()
+  const archived = Boolean(
+    raw.is_archived || raw.archived || raw.is_deleted || raw.current_status === 'Archived',
+  )
+  const archivedAt =
+    raw.archived_at ??
+    raw.archiveInfo?.archivedAt ??
+    rawArchiveEntry?.action_timestamp ??
+    undefined
+  const archivedBy =
+    raw.archiveInfo?.archivedBy ??
+    raw.archived_by ??
+    (archiveHistoryActorName || undefined) ??
+    raw.releaseInfo?.recordedBy ??
+    undefined
+  const release = raw.releaseInfo?.releasedAt
+    ? {
+        receivedBy: raw.releaseInfo.receivedBy || raw.requester?.name || 'Requester',
+        at: raw.releaseInfo.releasedAt,
+        recordedBy: raw.releaseInfo.recordedBy || 'College Secretary',
+        signedFileName: raw.releaseInfo.signedFileName || undefined,
+      }
+    : undefined
+
   return {
     id: raw.document_id,
     controlBase,
     revision: raw.current_revision_no || 0,
     typeId: matchedType ? matchedType.id : typeId,
+    academicYear: raw.academic_year || undefined,
     title: raw.title,
     description: raw.description || '',
     origin: raw.origin,
     requesterId: raw.requester_id,
+    requesterName: raw.requester?.name || undefined,
+    requesterDepartment: raw.requester?.department || undefined,
+    requesterRole: raw.requester?.role || undefined,
     status,
     currentOffice,
     route,
@@ -273,7 +329,10 @@ export function mapSupabaseToDocRecord(
     attachments,
     history,
     returnInfo,
-    archived: raw.is_deleted || false,
+    release,
+    archived,
+    archivedAt,
+    archivedBy,
   }
 }
 
