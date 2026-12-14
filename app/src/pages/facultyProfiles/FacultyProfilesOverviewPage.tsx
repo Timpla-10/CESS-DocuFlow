@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import {
-  FilterResetButton,
   FilterSearchInput,
   FilterSelectField,
   SearchFilterBar,
@@ -74,7 +73,14 @@ export function FacultyProfilesOverviewPage() {
         <>
           <div className={cn('grid items-start gap-5', !!ownerId && 'xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]')}>
             <Card className={cn('min-w-0', !!ownerId && 'hidden xl:block')}>
-              <SearchFilterBar variant="embedded">
+              <SearchFilterBar
+                variant="embedded"
+                hasActiveFilters={Boolean(search.trim() || department)}
+                onReset={() => {
+                  setSearch('')
+                  setDepartment('')
+                }}
+              >
                 <FilterSearchInput
                   label="Search faculty profiles"
                   value={search}
@@ -91,14 +97,6 @@ export function FacultyProfilesOverviewPage() {
                     <option key={item}>{item}</option>
                   ))}
                 </FilterSelectField>
-                {(search.trim() || department) && (
-                  <FilterResetButton
-                    onClick={() => {
-                      setSearch('')
-                      setDepartment('')
-                    }}
-                  />
-                )}
               </SearchFilterBar>
               {visible.length ? <>
                 <p role="status" className="px-4 pt-3 text-sm text-ink-600 sm:px-5">{visible.length} {visible.length === 1 ? 'profile' : 'profiles'}</p>

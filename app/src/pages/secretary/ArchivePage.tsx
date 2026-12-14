@@ -29,7 +29,6 @@ import {
 } from '../../components/documents'
 import {
   FilterDateField,
-  FilterResetButton,
   FilterSearchInput,
   FilterSelectField,
   SearchFilterBar,
@@ -518,9 +517,67 @@ export function ArchivePage() {
           </div>
         </div>
 
-        {/* Standardized Search & Filter Toolbar */}
+        {/* Compact Search & Quick Filter Toolbar with Expandable Advanced Filters */}
         <SearchFilterBar
           variant="embedded"
+          advancedActiveCount={
+            (hasDateFilter ? 1 : 0) +
+            (sortOrder !== 'newest' ? 1 : 0) +
+            (groupMode === 'all' && selectedAcademicYear && selectedAcademicYear !== 'all' ? 1 : 0)
+          }
+          onClearAdvanced={() => {
+            setDateFrom('')
+            setDateTo('')
+            setSortOrder('newest')
+            if (groupMode === 'all') {
+              setSelectedAcademicYear('all')
+            }
+          }}
+          hasActiveFilters={Boolean(hasSearchOrFilter || selectedTypeId || sortOrder !== 'newest')}
+          onReset={() => {
+            clearAllFilters()
+            setSelectedTypeId(null)
+          }}
+          advancedFilters={
+            <>
+              {groupMode === 'all' && (
+                <FilterSelectField
+                  label="Academic Year"
+                  value={selectedAcademicYear ?? 'all'}
+                  onChange={setSelectedAcademicYear}
+                >
+                  <option value="all">All Academic Years</option>
+                  {availableAcademicYears.map((ay) => (
+                    <option key={ay} value={ay}>
+                      AY {ay}
+                    </option>
+                  ))}
+                </FilterSelectField>
+              )}
+
+              <FilterSelectField
+                label="Order by Date"
+                value={sortOrder}
+                onChange={(val) => setSortOrder(val as ArchiveSortMode)}
+              >
+                <option value="newest">Newest first</option>
+                <option value="oldest">Oldest first</option>
+                <option value="alpha">Alphabetical (A–Z)</option>
+              </FilterSelectField>
+
+              <FilterDateField
+                label="From date"
+                value={dateFrom}
+                onChange={setDateFrom}
+              />
+
+              <FilterDateField
+                label="To date"
+                value={dateTo}
+                onChange={setDateTo}
+              />
+            </>
+          }
           footer={
             <p className="border-t border-ink-100 pt-2.5 text-xs font-medium text-ink-500">
               Showing{' '}
@@ -552,21 +609,6 @@ export function ArchivePage() {
             ))}
           </FilterSelectField>
 
-          {groupMode === 'all' && (
-            <FilterSelectField
-              label="Academic Year"
-              value={selectedAcademicYear ?? 'all'}
-              onChange={setSelectedAcademicYear}
-            >
-              <option value="all">All Academic Years</option>
-              {availableAcademicYears.map((ay) => (
-                <option key={ay} value={ay}>
-                  AY {ay}
-                </option>
-              ))}
-            </FilterSelectField>
-          )}
-
           <FilterSelectField
             label="Origin / Unit"
             size="sm"
@@ -587,37 +629,6 @@ export function ArchivePage() {
             <option value="released">Released &amp; Audited</option>
             <option value="rejected">Disapproved / Rejected</option>
           </FilterSelectField>
-
-          <FilterSelectField
-            label="Order by Date"
-            value={sortOrder}
-            onChange={(val) => setSortOrder(val as ArchiveSortMode)}
-          >
-            <option value="newest">Newest first</option>
-            <option value="oldest">Oldest first</option>
-            <option value="alpha">Alphabetical (A–Z)</option>
-          </FilterSelectField>
-
-          <FilterDateField
-            label="From date"
-            value={dateFrom}
-            onChange={setDateFrom}
-          />
-
-          <FilterDateField
-            label="To date"
-            value={dateTo}
-            onChange={setDateTo}
-          />
-
-          {(hasSearchOrFilter || selectedTypeId) && (
-            <FilterResetButton
-              onClick={() => {
-                clearAllFilters()
-                setSelectedTypeId(null)
-              }}
-            />
-          )}
         </SearchFilterBar>
 
         {/* ================================================================ */}

@@ -45,7 +45,6 @@ import type { Attachment, Database, DocRecord, HistoryEntry, OfficeId, RouteStep
 import { formatDate, formatDateTime, plural, timeAgo } from '../lib/time'
 import {
   FilterDateField,
-  FilterResetButton,
   FilterSearchInput,
   FilterSelectField,
   SearchFilterBar,
@@ -205,6 +204,11 @@ export function FilterBar({
     !!(filters.dateFrom || filters.dateTo),
   ].filter(Boolean).length
 
+  const advancedActiveCount = [
+    Boolean(showOffice && filters.office),
+    Boolean(showDateRange && (filters.dateFrom || filters.dateTo)),
+  ].filter(Boolean).length
+
   const clearAll = () =>
     setFilters({
       ...filters,
@@ -217,9 +221,72 @@ export function FilterBar({
       dateTo: '',
     })
 
+  const clearAdvanced = () =>
+    setFilters({
+      ...filters,
+      office: '',
+      dateFrom: '',
+      dateTo: '',
+    })
+
   return (
     <SearchFilterBar
       variant="embedded"
+      advancedActiveCount={advancedActiveCount}
+      onClearAdvanced={clearAdvanced}
+      hasActiveFilters={activeCount > 0}
+      onReset={clearAll}
+      advancedFilters={
+        <>
+          {showOffice && (
+            <FilterSelectField
+              label="Holding office"
+              value={filters.office}
+              onChange={(office) => setFilters({ ...filters, office })}
+            >
+              <option value="">All offices</option>
+              <optgroup label="College & Reviewing Offices">
+                {ALL_INTERNAL_OFFICES.map((off) => (
+                  <option key={off} value={off}>
+                    {OFFICE_LABEL[off]}
+                  </option>
+                ))}
+              </optgroup>
+              {db.externalOffices.length > 0 && (
+                <optgroup label="External Offices">
+                  {db.externalOffices.map((ext) => (
+                    <option key={ext.id} value={`ext:${ext.id}`}>
+                      {ext.shortLabel}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </FilterSelectField>
+          )}
+          <FilterSelectField
+            label="Order by Date"
+            value={filters.sort}
+            onChange={(v) => setFilters({ ...filters, sort: v as Filters['sort'] })}
+          >
+            <option value="oldest">Oldest first</option>
+            <option value="newest">Newest first (Default)</option>
+          </FilterSelectField>
+          {showDateRange && (
+            <>
+              <FilterDateField
+                label="Submitted from date"
+                value={filters.dateFrom}
+                onChange={(dateFrom) => setFilters({ ...filters, dateFrom })}
+              />
+              <FilterDateField
+                label="Submitted to date"
+                value={filters.dateTo}
+                onChange={(dateTo) => setFilters({ ...filters, dateTo })}
+              />
+            </>
+          )}
+        </>
+      }
       footer={
         activeCount > 0 ? (
           <div className="flex flex-wrap items-center gap-2 border-t border-ink-100 pt-2.5 text-xs">
@@ -362,31 +429,6 @@ export function FilterBar({
           <option value="IDS">IDS</option>
         </FilterSelectField>
       )}
-      {showOffice && (
-        <FilterSelectField
-          label="Holding office"
-          value={filters.office}
-          onChange={(office) => setFilters({ ...filters, office })}
-        >
-          <option value="">All offices</option>
-          <optgroup label="College & Reviewing Offices">
-            {ALL_INTERNAL_OFFICES.map((off) => (
-              <option key={off} value={off}>
-                {OFFICE_LABEL[off]}
-              </option>
-            ))}
-          </optgroup>
-          {db.externalOffices.length > 0 && (
-            <optgroup label="External Offices">
-              {db.externalOffices.map((ext) => (
-                <option key={ext.id} value={`ext:${ext.id}`}>
-                  {ext.shortLabel}
-                </option>
-              ))}
-            </optgroup>
-          )}
-        </FilterSelectField>
-      )}
       {statusList.length > 1 && (
         <FilterSelectField
           label="Status"
@@ -401,29 +443,6 @@ export function FilterBar({
           ))}
         </FilterSelectField>
       )}
-      <FilterSelectField
-        label="Order by Date"
-        value={filters.sort}
-        onChange={(v) => setFilters({ ...filters, sort: v as Filters['sort'] })}
-      >
-        <option value="oldest">Oldest first</option>
-        <option value="newest">Newest first (Default)</option>
-      </FilterSelectField>
-      {showDateRange && (
-        <>
-          <FilterDateField
-            label="Submitted from date"
-            value={filters.dateFrom}
-            onChange={(dateFrom) => setFilters({ ...filters, dateFrom })}
-          />
-          <FilterDateField
-            label="Submitted to date"
-            value={filters.dateTo}
-            onChange={(dateTo) => setFilters({ ...filters, dateTo })}
-          />
-        </>
-      )}
-      {activeCount > 0 && <FilterResetButton onClick={clearAll} />}
     </SearchFilterBar>
   )
 }

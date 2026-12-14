@@ -18,7 +18,6 @@ import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { Field, Input, Select, Textarea } from '../../components/form'
 import {
-  FilterResetButton,
   FilterSearchInput,
   SearchFilterBar,
 } from '../../components/SearchFilterBar'
@@ -416,7 +415,14 @@ export function NoticesPage() {
           />
         ) : null}
 
-        <SearchFilterBar variant="card" role="search" aria-label="Announcements">
+        <SearchFilterBar
+          variant="card"
+          role="search"
+          aria-label="Announcements"
+          hasActiveFilters={Boolean(searchQuery.trim())}
+          onReset={() => setSearchQuery('')}
+          resetLabel="Clear search"
+        >
           <FilterSearchInput
             id="announcement-search"
             label="Search announcements"
@@ -424,11 +430,6 @@ export function NoticesPage() {
             onChange={setSearchQuery}
             placeholder="Search by keyword, author, or office"
           />
-          {searchQuery.trim() && (
-            <FilterResetButton onClick={() => setSearchQuery('')}>
-              Clear search
-            </FilterResetButton>
-          )}
         </SearchFilterBar>
       </div>
 

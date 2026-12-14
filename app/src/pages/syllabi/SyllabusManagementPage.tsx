@@ -22,7 +22,6 @@ import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { Field, Input, Select, Textarea } from '../../components/form'
 import {
-  FilterResetButton,
   FilterSearchInput,
   FilterSelectField,
   SearchFilterBar,
@@ -547,9 +546,59 @@ export function SyllabusManagementPage() {
           </div>
         </div>
 
-        {/* Standardized Search & Filter Bar (Shown for catalog and my courses tabs) */}
+        {/* Compact Search & Filter Toolbar with Expandable Term Filters */}
         {activeTab !== 'template' && (
-          <SearchFilterBar variant="embedded">
+          <SearchFilterBar
+            variant="embedded"
+            advancedActiveCount={
+              (selectedAy !== ACADEMIC_YEARS[0] ? 1 : 0) +
+              (selectedSem !== SEMESTERS[0] ? 1 : 0)
+            }
+            onClearAdvanced={() => {
+              setSelectedAy(ACADEMIC_YEARS[0])
+              setSelectedSem(SEMESTERS[0])
+            }}
+            hasActiveFilters={Boolean(
+              searchQuery.trim() ||
+                selectedDept !== 'All Departments' ||
+                statusFilter !== 'all' ||
+                selectedAy !== ACADEMIC_YEARS[0] ||
+                selectedSem !== SEMESTERS[0],
+            )}
+            onReset={() => {
+              setSearchQuery('')
+              setSelectedDept('All Departments')
+              setStatusFilter('all')
+              setSelectedAy(ACADEMIC_YEARS[0])
+              setSelectedSem(SEMESTERS[0])
+            }}
+            advancedFilters={
+              <>
+                <FilterSelectField
+                  label="Academic Year"
+                  value={selectedAy}
+                  onChange={setSelectedAy}
+                >
+                  {ACADEMIC_YEARS.map((ay) => (
+                    <option key={ay} value={ay}>
+                      AY {ay}
+                    </option>
+                  ))}
+                </FilterSelectField>
+                <FilterSelectField
+                  label="Semester"
+                  value={selectedSem}
+                  onChange={setSelectedSem}
+                >
+                  {SEMESTERS.map((sem) => (
+                    <option key={sem} value={sem}>
+                      {sem}
+                    </option>
+                  ))}
+                </FilterSelectField>
+              </>
+            }
+          >
             <FilterSearchInput
               label="Search"
               value={searchQuery}
@@ -571,30 +620,6 @@ export function SyllabusManagementPage() {
               ))}
             </FilterSelectField>
             <FilterSelectField
-              label="Academic Year"
-              size="sm"
-              value={selectedAy}
-              onChange={setSelectedAy}
-            >
-              {ACADEMIC_YEARS.map((ay) => (
-                <option key={ay} value={ay}>
-                  AY {ay}
-                </option>
-              ))}
-            </FilterSelectField>
-            <FilterSelectField
-              label="Semester"
-              size="sm"
-              value={selectedSem}
-              onChange={setSelectedSem}
-            >
-              {SEMESTERS.map((sem) => (
-                <option key={sem} value={sem}>
-                  {sem}
-                </option>
-              ))}
-            </FilterSelectField>
-            <FilterSelectField
               label="Status"
               value={statusFilter}
               onChange={(val) => setStatusFilter(val as 'all' | 'uploaded' | 'pending')}
@@ -603,15 +628,6 @@ export function SyllabusManagementPage() {
               <option value="uploaded">Uploaded ({uploadedCount})</option>
               <option value="pending">Pending ({pendingCount})</option>
             </FilterSelectField>
-            {(searchQuery.trim() || selectedDept !== 'All Departments' || statusFilter !== 'all') && (
-              <FilterResetButton
-                onClick={() => {
-                  setSearchQuery('')
-                  setSelectedDept('All Departments')
-                  setStatusFilter('all')
-                }}
-              />
-            )}
           </SearchFilterBar>
         )}
 

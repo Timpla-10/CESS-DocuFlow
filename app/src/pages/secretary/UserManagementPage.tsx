@@ -17,7 +17,6 @@ import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { Field, Input, Select } from '../../components/form'
 import {
-  FilterResetButton,
   FilterSearchInput,
   FilterSelectField,
   SearchFilterBar,
@@ -729,7 +728,16 @@ export function UserManagementPage() {
           />
 
           {/* Standardized Search & Filter Bar */}
-          <SearchFilterBar variant="embedded">
+          <SearchFilterBar
+            variant="embedded"
+            hasActiveFilters={Boolean(userSearch.trim() || roleFilter !== 'all' || originFilter !== 'all' || statusFilter !== 'all')}
+            onReset={() => {
+              setUserSearch('')
+              setRoleFilter('all')
+              setOriginFilter('all')
+              setStatusFilter('all')
+            }}
+          >
             <FilterSearchInput
               label="Search"
               placeholder="Search ID number, name, email, department…"
@@ -766,16 +774,6 @@ export function UserManagementPage() {
               <option value="active">Active Only</option>
               <option value="deactivated">Deactivated Only</option>
             </FilterSelectField>
-            {(userSearch.trim() || roleFilter !== 'all' || originFilter !== 'all' || statusFilter !== 'all') && (
-              <FilterResetButton
-                onClick={() => {
-                  setUserSearch('')
-                  setRoleFilter('all')
-                  setOriginFilter('all')
-                  setStatusFilter('all')
-                }}
-              />
-            )}
           </SearchFilterBar>
 
           {/* Table */}
@@ -1092,7 +1090,15 @@ export function UserManagementPage() {
             />
 
             {/* Standardized Search & Filter Bar */}
-            <SearchFilterBar variant="embedded">
+            <SearchFilterBar
+              variant="embedded"
+              hasActiveFilters={Boolean(whitelistSearch.trim() || whitelistRoleFilter !== 'all' || whitelistTermFilter !== 'all')}
+              onReset={() => {
+                setWhitelistSearch('')
+                setWhitelistRoleFilter('all')
+                setWhitelistTermFilter('all')
+              }}
+            >
               <FilterSearchInput
                 label="Search"
                 placeholder="Search by ID, name, email…"
@@ -1120,15 +1126,6 @@ export function UserManagementPage() {
                   <option key={term} value={term}>{term}</option>
                 ))}
               </FilterSelectField>
-              {(whitelistSearch.trim() || whitelistRoleFilter !== 'all' || whitelistTermFilter !== 'all') && (
-                <FilterResetButton
-                  onClick={() => {
-                    setWhitelistSearch('')
-                    setWhitelistRoleFilter('all')
-                    setWhitelistTermFilter('all')
-                  }}
-                />
-              )}
             </SearchFilterBar>
 
             <div className="overflow-x-auto">

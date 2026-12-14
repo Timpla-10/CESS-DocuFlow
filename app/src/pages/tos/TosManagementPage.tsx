@@ -19,7 +19,6 @@ import { Dialog } from '../../components/Dialog'
 import { StoredFilePreview } from '../../components/ActualFilePreview'
 import { Field, Input, Select, Textarea } from '../../components/form'
 import {
-  FilterResetButton,
   FilterSearchInput,
   FilterSelectField,
   SearchFilterBar,
@@ -501,9 +500,74 @@ export function TosManagementPage() {
           </div>
         </div>
 
-        {/* Standardized Search & Filter Bar (All Courses & My Courses Views) */}
+        {/* Compact Search & Filter Toolbar with Expandable Term Filters */}
         {activeTab !== 'template' && (
-          <SearchFilterBar variant="embedded">
+          <SearchFilterBar
+            variant="embedded"
+            advancedActiveCount={
+              (selectedAy !== ACADEMIC_YEARS[0] ? 1 : 0) +
+              (selectedSem !== SEMESTERS[0] ? 1 : 0) +
+              (selectedTerm !== 'All Terms' ? 1 : 0)
+            }
+            onClearAdvanced={() => {
+              setSelectedAy(ACADEMIC_YEARS[0])
+              setSelectedSem(SEMESTERS[0])
+              setSelectedTerm('All Terms')
+            }}
+            hasActiveFilters={Boolean(
+              searchQuery.trim() ||
+                (!isChairperson && selectedDept !== 'All Departments') ||
+                statusFilter !== 'all' ||
+                selectedAy !== ACADEMIC_YEARS[0] ||
+                selectedSem !== SEMESTERS[0] ||
+                selectedTerm !== 'All Terms',
+            )}
+            onReset={() => {
+              setSearchQuery('')
+              if (!isChairperson) setSelectedDept('All Departments')
+              setStatusFilter('all')
+              setSelectedAy(ACADEMIC_YEARS[0])
+              setSelectedSem(SEMESTERS[0])
+              setSelectedTerm('All Terms')
+            }}
+            advancedFilters={
+              <>
+                <FilterSelectField
+                  label="Academic Year"
+                  value={selectedAy}
+                  onChange={setSelectedAy}
+                >
+                  {ACADEMIC_YEARS.map((ay) => (
+                    <option key={ay} value={ay}>
+                      AY {ay}
+                    </option>
+                  ))}
+                </FilterSelectField>
+                <FilterSelectField
+                  label="Semester"
+                  value={selectedSem}
+                  onChange={setSelectedSem}
+                >
+                  {SEMESTERS.map((sem) => (
+                    <option key={sem} value={sem}>
+                      {sem}
+                    </option>
+                  ))}
+                </FilterSelectField>
+                <FilterSelectField
+                  label="Exam Term"
+                  value={selectedTerm}
+                  onChange={setSelectedTerm}
+                >
+                  {EXAM_TERMS.map((t) => (
+                    <option key={t} value={t}>
+                      {t === 'All Terms' ? 'All Exam Terms' : `${t} Exam`}
+                    </option>
+                  ))}
+                </FilterSelectField>
+              </>
+            }
+          >
             <FilterSearchInput
               label="Search"
               placeholder="Search by course code, title, or instructor…"
@@ -524,42 +588,6 @@ export function TosManagementPage() {
               ))}
             </FilterSelectField>
             <FilterSelectField
-              label="Academic Year"
-              size="sm"
-              value={selectedAy}
-              onChange={setSelectedAy}
-            >
-              {ACADEMIC_YEARS.map((ay) => (
-                <option key={ay} value={ay}>
-                  AY {ay}
-                </option>
-              ))}
-            </FilterSelectField>
-            <FilterSelectField
-              label="Semester"
-              size="sm"
-              value={selectedSem}
-              onChange={setSelectedSem}
-            >
-              {SEMESTERS.map((sem) => (
-                <option key={sem} value={sem}>
-                  {sem}
-                </option>
-              ))}
-            </FilterSelectField>
-            <FilterSelectField
-              label="Exam Term"
-              size="sm"
-              value={selectedTerm}
-              onChange={setSelectedTerm}
-            >
-              {EXAM_TERMS.map((t) => (
-                <option key={t} value={t}>
-                  {t === 'All Terms' ? 'All Exam Terms' : `${t} Exam`}
-                </option>
-              ))}
-            </FilterSelectField>
-            <FilterSelectField
               label="Status"
               value={statusFilter}
               onChange={(val) => setStatusFilter(val as 'all' | 'uploaded' | 'pending')}
@@ -568,16 +596,6 @@ export function TosManagementPage() {
               <option value="uploaded">With Uploaded TOS ({filteredRecords.filter((r) => r.hasAny).length})</option>
               <option value="pending">Pending TOS ({filteredRecords.filter((r) => !r.hasBoth).length})</option>
             </FilterSelectField>
-            {(searchQuery.trim() || (!isChairperson && selectedDept !== 'All Departments') || selectedTerm !== 'All Terms' || statusFilter !== 'all') && (
-              <FilterResetButton
-                onClick={() => {
-                  setSearchQuery('')
-                  if (!isChairperson) setSelectedDept('All Departments')
-                  setSelectedTerm('All Terms')
-                  setStatusFilter('all')
-                }}
-              />
-            )}
           </SearchFilterBar>
         )}
 

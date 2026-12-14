@@ -5,7 +5,6 @@ import { Dialog } from '../../components/Dialog'
 import { ActualFilePreview } from '../../components/ActualFilePreview'
 import { Field, Input, Select } from '../../components/form'
 import {
-  FilterResetButton,
   FilterSearchInput,
   FilterSelectField,
   SearchFilterBar,
@@ -87,7 +86,15 @@ function ClassRecordsWorkspace({ user }: { user: User }) {
       </header>
 
       <Card>
-        <SearchFilterBar variant="embedded">
+        <SearchFilterBar
+          variant="embedded"
+          hasActiveFilters={Boolean(query.trim() || category || year)}
+          onReset={() => {
+            setQuery('')
+            setCategory('')
+            setYear('')
+          }}
+        >
           <FilterSearchInput
             label="Search records"
             value={query}
@@ -112,15 +119,6 @@ function ClassRecordsWorkspace({ user }: { user: User }) {
             <option value="">All academic years</option>
             {years.map((value) => <option key={value}>{value}</option>)}
           </FilterSelectField>
-          {(query.trim() || category || year) && (
-            <FilterResetButton
-              onClick={() => {
-                setQuery('')
-                setCategory('')
-                setYear('')
-              }}
-            />
-          )}
         </SearchFilterBar>
         {listError ? (
           <div className="space-y-3 p-4 sm:p-5">

@@ -8,7 +8,6 @@ import { useState } from 'react'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import {
-  FilterResetButton,
   FilterSearchInput,
   FilterSelectField,
   SearchFilterBar,
@@ -105,7 +104,15 @@ export function EmailLogPage() {
 
       <Card>
         {/* Standardized Search & Filter Bar */}
-        <SearchFilterBar variant="embedded">
+        <SearchFilterBar
+          variant="embedded"
+          hasActiveFilters={Boolean(search.trim() || filterChannel !== 'all' || filterResult !== 'all')}
+          onReset={() => {
+            handleSearchChange('')
+            handleChannelFilterChange('all')
+            handleFilterChange('all')
+          }}
+        >
           <FilterSearchInput
             label="Search"
             placeholder="Search by recipient or subject…"
@@ -130,15 +137,6 @@ export function EmailLogPage() {
             <option value="sent">Delivered (Sent)</option>
             <option value="failed">Failed Delivery</option>
           </FilterSelectField>
-          {(search.trim() || filterChannel !== 'all' || filterResult !== 'all') && (
-            <FilterResetButton
-              onClick={() => {
-                handleSearchChange('')
-                handleChannelFilterChange('all')
-                handleFilterChange('all')
-              }}
-            />
-          )}
         </SearchFilterBar>
 
         {/* Notification Table */}

@@ -2,7 +2,6 @@ import { BarChart3, MessageSquare } from 'lucide-react'
 import { useState } from 'react'
 import { useUser } from '../../app/session'
 import {
-  FilterResetButton,
   FilterSelectField,
   SearchFilterBar,
 } from '../../components/SearchFilterBar'
@@ -28,7 +27,15 @@ export function FeedbackResultsPage() {
         <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-brand-600 text-white"><BarChart3 className="size-5" aria-hidden /></span>
         <div className="min-w-0"><h1 className="text-xl font-extrabold text-brand-900 sm:text-2xl">Service Feedback Results</h1><p className="mt-1 text-sm text-ink-600">Review ratings and comments for {user.role === 'secretary' ? 'CESS and IDS services.' : user.role === 'dean' ? 'CESS services.' : 'IDS services.'}</p></div>
       </header>
-      <SearchFilterBar variant="card">
+      <SearchFilterBar
+        variant="card"
+        hasActiveFilters={Boolean(service || unit || rating)}
+        onReset={() => {
+          setService('')
+          setUnit('')
+          setRating('')
+        }}
+      >
         <FilterSelectField label="Service" size="lg" value={service} onChange={setService}>
           <option value="">All services</option>
           {FEEDBACK_SERVICES.map((option) => <option key={option}>{option}</option>)}
@@ -48,15 +55,6 @@ export function FeedbackResultsPage() {
             </option>
           ))}
         </FilterSelectField>
-        {(service || unit || rating) && (
-          <FilterResetButton
-            onClick={() => {
-              setService('')
-              setUnit('')
-              setRating('')
-            }}
-          />
-        )}
       </SearchFilterBar>
       <div className="grid gap-3 sm:grid-cols-2">
         <Card className="p-4 sm:p-5"><dl><dt className="text-sm font-semibold text-ink-700">Evaluations</dt><dd className="mt-1 text-2xl font-bold tabular-nums text-brand-900" role="status">{results.length}</dd></dl></Card>

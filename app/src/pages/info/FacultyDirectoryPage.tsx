@@ -4,7 +4,6 @@ import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { Navigate } from 'react-router-dom'
 import {
-  FilterResetButton,
   FilterSearchInput,
   FilterSelectField,
   SearchFilterBar,
@@ -331,7 +330,14 @@ export function FacultyDirectory({ profiles }: {
       )}
 
       {/* Standardized Search Input & Secretary Unit Filter */}
-      <SearchFilterBar variant="card">
+      <SearchFilterBar
+        variant="card"
+        hasActiveFilters={Boolean(search.trim() || (isSecretary && secretaryUnit !== 'all'))}
+        onReset={() => {
+          setSearch('')
+          if (isSecretary) setSecretaryUnit('all')
+        }}
+      >
         <FilterSearchInput
           label="Search"
           placeholder="Search faculty name, department, subject code, or title…"
@@ -348,14 +354,6 @@ export function FacultyDirectory({ profiles }: {
             <option value="CESS">CESS Collegiate</option>
             <option value="IDS">Faculty Directory</option>
           </FilterSelectField>
-        )}
-        {(search.trim() || (isSecretary && secretaryUnit !== 'all')) && (
-          <FilterResetButton
-            onClick={() => {
-              setSearch('')
-              if (isSecretary) setSecretaryUnit('all')
-            }}
-          />
         )}
       </SearchFilterBar>
 

@@ -4,7 +4,6 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Field, Select, Textarea } from '../../components/form'
 import {
-  FilterResetButton,
   FilterSelectField,
   SearchFilterBar,
 } from '../../components/SearchFilterBar'
@@ -109,7 +108,11 @@ export function ConsultationsPage() {
               </h2>
             </div>
             {requests.length > 0 && (
-              <SearchFilterBar variant="embedded">
+              <SearchFilterBar
+                variant="embedded"
+                hasActiveFilters={filter !== 'all'}
+                onReset={() => setFilter('all')}
+              >
                 <FilterSelectField
                   label="Status"
                   aria-label="Filter by consultation status"
@@ -119,9 +122,6 @@ export function ConsultationsPage() {
                   <option value="all">All statuses</option>
                   {statuses.map(({ id }) => <option key={id} value={id}>{CONSULTATION_STATUS_LABELS[id]}</option>)}
                 </FilterSelectField>
-                {filter !== 'all' && (
-                  <FilterResetButton onClick={() => setFilter('all')} />
-                )}
               </SearchFilterBar>
             )}
             {filtered.length === 0 ? (
