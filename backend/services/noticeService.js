@@ -34,19 +34,84 @@ function getPublisherOfficeLabel(actor) {
   );
 }
 
-function userMatchesAudience(user, audience = 'all') {
+function userMatchesAudience(user, audienceOrNotice = 'all', targetUserIdsArg = null) {
   if (!user || !user.active) return false;
   const role = String(user.role || '').toLowerCase();
-  const aud = String(audience || 'all').toLowerCase();
-  // Community announcements ('all') target faculty, reviewers, and administrative staff (excluding students).
+  const isNoticeObj = Boolean(audienceOrNotice && typeof audienceOrNotice === 'object');
+  const aud = String(
+    isNoticeObj
+      ? audienceOrNotice.targetAudience || audienceOrNotice.target_audience || 'all'
+      : audienceOrNotice || 'all'
+  ).toLowerCase();
+  const targetIds = isNoticeObj
+    ? Array.isArray(audienceOrNotice.targetUserIds)
+      ? audienceOrNotice.targetUserIds
+      : Array.isArray(audienceOrNotice.target_user_ids)
+        ? audienceOrNotice.target_user_ids
+        : []
+    : Array.isArray(targetUserIdsArg)
+      ? targetUserIdsArg
+      : [];
+
+  // Community announcements ('all') target active registered faculty, reviewers, and administrative staff (excluding students).
   if (aud === 'all') return role !== ROLES.STUDENT;
   if (aud === 'students') return role === ROLES.STUDENT;
+  // All Faculty: strictly active registered faculty members in the system
   if (aud === 'faculty') return role === ROLES.FACULTY;
+  // Specific Faculty Members: strictly active registered faculty explicitly selected by Secretary/Dean
+  if (aud === 'selected_faculty') {
+    if (role !== ROLES.FACULTY) return false;
+    const uid = String(user.id || '');
+    return Boolean(uid) && targetIds.map(String).includes(uid);
+  }
   if (aud === 'reviewers') return REVIEWER_ROLES.includes(role);
   if (aud === 'staff') {
     return role === ROLES.SECRETARY || role === ROLES.FACULTY || REVIEWER_ROLES.includes(role);
   }
   return role !== ROLES.STUDENT;
+}
+
+/**
+ * Resolves and strictly validates selected registered faculty recipients when
+ * `targetAudience === 'selected_faculty'`. Ensures only active, registered faculty
+ * accounts in `"User"` can be targeted.
+ */
+async function resolveTargetFacultyRecipients(audience, rawTargetUserIds) {
+  if (audience !== 'selected_faculty') {
+    return { targetUserIds: [], targetUserNames: [] };
+  }
+  const requestedIds = NoticeModel.normalizeTargetUserIds(rawTargetUserIds);
+  if (requestedIds.length === 0) {
+    throw createHttpError(
+      'Please select at least one registered faculty member for this announcement.',
+      400,
+      'NO_TARGET_FACULTY'
+    );
+  }
+
+  const allUsers = await UserModel.findAll({ lite: true });
+  const activeFacultyById = new Map();
+  for (const u of allUsers || []) {
+    if (u && u.active && u.id && String(u.role || '').toLowerCase() === ROLES.FACULTY) {
+      activeFacultyById.set(String(u.id), u);
+    }
+  }
+
+  const invalidIds = requestedIds.filter((id) => !activeFacultyById.has(id));
+  if (invalidIds.length > 0) {
+    throw createHttpError(
+      'One or more selected recipients are not active registered faculty members in the system.',
+      400,
+      'INVALID_TARGET_FACULTY'
+    );
+  }
+
+  const targetUserNames = requestedIds.map((id) => {
+    const fac = activeFacultyById.get(id);
+    return String(fac.name || fac.email || id).trim();
+  });
+
+  return { targetUserIds: requestedIds, targetUserNames };
 }
 
 function isNoticeActiveNow(notice, nowMs = Date.now()) {
@@ -203,7 +268,7 @@ const NoticeService = {
 
     let visible = all.filter((n) => {
       if (isPublisher) return true;
-      return isNoticeActiveNow(n, nowMs) && userMatchesAudience(user, n.targetAudience);
+      return isNoticeActiveNow(n, nowMs) && userMatchesAudience(user, n);
     });
 
     if (filters.kind && filters.kind !== 'all') {
@@ -226,10 +291,12 @@ const NoticeService = {
           : '';
         return (
           String(n.title || '').toLowerCase().includes(q) ||
+          String(n.category || '').toLowerCase().includes(q) ||
           String(n.summary || '').toLowerCase().includes(q) ||
           String(n.content || '').toLowerCase().includes(q) ||
           String(n.postedBy || '').toLowerCase().includes(q) ||
           String(n.postedByOffice || '').toLowerCase().includes(q) ||
+          (Array.isArray(n.targetUserNames) && n.targetUserNames.some((name) => String(name).toLowerCase().includes(q))) ||
           String(n.fileName || '').toLowerCase().includes(q) ||
           attachmentNames.includes(q)
         );
@@ -257,7 +324,7 @@ const NoticeService = {
       throw createHttpError('Notice / announcement not found.', 404);
     }
     if (!isNoticePublisher(user)) {
-      if (!isNoticeActiveNow(notice) || !userMatchesAudience(user, notice.targetAudience)) {
+      if (!isNoticeActiveNow(notice) || !userMatchesAudience(user, notice)) {
         throw createHttpError('Forbidden: You do not have access to this notice.', 403);
       }
     }
@@ -282,7 +349,7 @@ const NoticeService = {
     const allUsers = await UserModel.findAll({ lite: true }).catch(() => []);
     const seenRecipientIds = new Set();
     const recipients = allUsers.filter((u) => {
-      if (!u || !u.active || !u.id || !userMatchesAudience(u, notice.targetAudience)) return false;
+      if (!u || !u.active || !u.id || !userMatchesAudience(u, notice)) return false;
       const uid = String(u.id);
       if (seenRecipientIds.has(uid)) return false;
       seenRecipientIds.add(uid);
@@ -336,6 +403,7 @@ const NoticeService = {
                 summary: notice.summary,
                 content: notice.content,
                 kind: notice.kind,
+                category: notice.category,
                 postedByOffice: publisherOffice,
                 fileName: attachmentFileNames[0] || notice.fileName || null,
                 fileNames: attachmentFileNames,
@@ -367,6 +435,8 @@ const NoticeService = {
     return {
       noticeId: notice.id,
       targetAudience: notice.targetAudience,
+      targetUserIds: Array.isArray(notice.targetUserIds) ? notice.targetUserIds : [],
+      targetUserNames: Array.isArray(notice.targetUserNames) ? notice.targetUserNames : [],
       triggeredBy: actor?.name || publisherOffice,
       postedByOffice: publisherOffice,
       targetCount: recipients.length,
@@ -412,13 +482,24 @@ const NoticeService = {
       fileMimeType = uploadedAttachments[0].mimeType;
     }
 
+    const targetAudience = NoticeModel.normalizeAudience(
+      payload.targetAudience || payload.target_audience || 'all'
+    );
+    const { targetUserIds, targetUserNames } = await resolveTargetFacultyRecipients(
+      targetAudience,
+      payload.targetUserIds ?? payload.target_user_ids
+    );
+
     const notice = await NoticeModel.create({
-      kind: payload.kind || 'notice',
+      kind: payload.kind,
+      category: payload.category ?? payload.categoryLabel ?? payload.category_label,
       title: payload.title,
       summary: payload.summary,
       content: payload.content || payload.summary,
       status: payload.status || 'published',
-      targetAudience: payload.targetAudience || payload.target_audience || 'all',
+      targetAudience,
+      targetUserIds,
+      targetUserNames,
       publishDate: payload.publishDate || payload.publish_date || null,
       expiryDate: payload.expiryDate || payload.expiry_date || null,
       publishedBy: actor.id || null,
@@ -459,6 +540,25 @@ const NoticeService = {
     delete patch.keepAttachmentIds;
     delete patch.replaceAttachments;
     delete patch.clearAttachments;
+
+    const effectiveAudience = NoticeModel.normalizeAudience(
+      payload.targetAudience ?? payload.target_audience ?? existing.targetAudience ?? 'all'
+    );
+    const audienceOrTargetsChanged =
+      payload.targetAudience !== undefined ||
+      payload.target_audience !== undefined ||
+      payload.targetUserIds !== undefined ||
+      payload.target_user_ids !== undefined;
+    if (audienceOrTargetsChanged) {
+      const rawIds =
+        payload.targetUserIds !== undefined || payload.target_user_ids !== undefined
+          ? (payload.targetUserIds ?? payload.target_user_ids)
+          : existing.targetUserIds;
+      const resolvedTargets = await resolveTargetFacultyRecipients(effectiveAudience, rawIds);
+      patch.targetAudience = effectiveAudience;
+      patch.targetUserIds = resolvedTargets.targetUserIds;
+      patch.targetUserNames = resolvedTargets.targetUserNames;
+    }
 
     const incomingFiles = collectIncomingFiles(
       uploadedFilesInput,

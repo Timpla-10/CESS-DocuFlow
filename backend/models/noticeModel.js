@@ -8,9 +8,53 @@ const noticeOverlay = new Map(); // String(id) -> extra metadata fields
 const fallbackNotices = new Map(); // String(id) -> full row if table missing/unavailable
 let fallbackSeq = 900001;
 
-const VALID_AUDIENCES = new Set(['all', 'students', 'faculty', 'reviewers', 'staff']);
+const VALID_AUDIENCES = new Set(['all', 'students', 'faculty', 'selected_faculty', 'reviewers', 'staff']);
 const VALID_KINDS = new Set(['notice', 'minutes']);
 const VALID_STATUSES = new Set(['draft', 'published']);
+
+function normalizeCategory(value, kindFallback = 'notice') {
+  if (value !== undefined && value !== null) {
+    const cleaned = String(value).trim().replace(/\s+/g, ' ').slice(0, 100);
+    if (cleaned) return cleaned;
+  }
+  return kindFallback === 'minutes' ? 'Approved Minutes of Meeting' : 'Official College Notice';
+}
+
+function normalizeTargetUserIds(raw) {
+  let list = [];
+  if (Array.isArray(raw)) {
+    list = raw;
+  } else if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        list = Array.isArray(parsed) ? parsed : [trimmed];
+      } catch {
+        list = trimmed.split(',');
+      }
+    }
+  }
+  return Array.from(new Set(list.map((v) => String(v || '').trim()).filter(Boolean)));
+}
+
+function normalizeTargetUserNames(raw) {
+  let list = [];
+  if (Array.isArray(raw)) {
+    list = raw;
+  } else if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        list = Array.isArray(parsed) ? parsed : [trimmed];
+      } catch {
+        list = trimmed.split(',');
+      }
+    }
+  }
+  return Array.from(new Set(list.map((v) => String(v || '').trim()).filter(Boolean)));
+}
 
 function createHttpError(message, status = 400, code = null) {
   const err = new Error(message);
@@ -114,21 +158,34 @@ function normalizeAudience(value) {
   if (!value) return 'all';
   const lower = String(value).trim().toLowerCase();
   if (lower === 'student' || lower === 'students') return 'students';
-  if (lower === 'faculty' || lower === 'teachers') return 'faculty';
+  if (lower === 'faculty' || lower === 'all faculty' || lower === 'all_faculty' || lower === 'teachers') return 'faculty';
+  if (
+    lower === 'selected_faculty' ||
+    lower === 'specific_faculty' ||
+    lower === 'selected faculty' ||
+    lower === 'specific faculty'
+  ) {
+    return 'selected_faculty';
+  }
   if (lower === 'reviewer' || lower === 'reviewers') return 'reviewers';
   if (lower === 'staff' || lower === 'admin' || lower === 'secretary') return 'staff';
   if (lower === 'all' || lower === 'everyone' || lower === 'public') return 'all';
   throw createHttpError(
-    `Invalid targetAudience '${value}'. Allowed values: all, students, faculty, reviewers, staff.`,
+    `Invalid targetAudience '${value}'. Allowed values: all, students, faculty, selected_faculty, reviewers, staff.`,
     400
   );
 }
 
-function normalizeKind(value) {
-  if (!value) return 'notice';
-  const lower = String(value).trim().toLowerCase();
-  if (VALID_KINDS.has(lower)) return lower;
-  if (lower === 'announcement' || lower === 'memo' || lower === 'advisory') return 'notice';
+function normalizeKind(value, categoryFallback = '') {
+  if (value) {
+    const lower = String(value).trim().toLowerCase();
+    if (VALID_KINDS.has(lower)) return lower;
+    if (lower.includes('minute')) return 'minutes';
+    if (lower === 'announcement' || lower === 'memo' || lower === 'advisory') return 'notice';
+  }
+  if (categoryFallback && /minute/i.test(String(categoryFallback))) {
+    return 'minutes';
+  }
   return 'notice';
 }
 
@@ -143,17 +200,57 @@ function normalizeStatus(value, isPublishedFallback = true) {
   return isPublishedFallback === false ? 'draft' : 'published';
 }
 
-function normalizeReadBy(rawReadBy) {
-  if (Array.isArray(rawReadBy)) return Array.from(new Set(rawReadBy.map(String)));
-  if (typeof rawReadBy === 'string') {
+function extractReadByMeta(rawReadBy) {
+  let list = [];
+  if (Array.isArray(rawReadBy)) {
+    list = rawReadBy;
+  } else if (typeof rawReadBy === 'string') {
     try {
       const parsed = JSON.parse(rawReadBy);
-      if (Array.isArray(parsed)) return Array.from(new Set(parsed.map(String)));
+      if (Array.isArray(parsed)) list = parsed;
     } catch {
-      return [];
+      list = [];
     }
   }
-  return [];
+  let meta = null;
+  const userIds = [];
+  for (const entry of list) {
+    if (entry && typeof entry === 'object' && entry.__noticeMeta === true) {
+      meta = entry;
+    } else if (typeof entry === 'string' || typeof entry === 'number') {
+      const idStr = String(entry).trim();
+      if (idStr) userIds.push(idStr);
+    }
+  }
+  return {
+    readBy: Array.from(new Set(userIds)),
+    meta,
+  };
+}
+
+function normalizeReadBy(rawReadBy) {
+  return extractReadByMeta(rawReadBy).readBy;
+}
+
+function encodeReadByWithMeta(readByList = [], meta = null) {
+  const cleanIds = normalizeReadBy(readByList);
+  if (
+    meta &&
+    (meta.category ||
+      (Array.isArray(meta.targetUserIds) && meta.targetUserIds.length > 0) ||
+      (Array.isArray(meta.targetUserNames) && meta.targetUserNames.length > 0))
+  ) {
+    return [
+      ...cleanIds,
+      {
+        __noticeMeta: true,
+        ...(meta.category ? { category: meta.category } : {}),
+        ...(Array.isArray(meta.targetUserIds) ? { targetUserIds: meta.targetUserIds } : {}),
+        ...(Array.isArray(meta.targetUserNames) ? { targetUserNames: meta.targetUserNames } : {}),
+      },
+    ];
+  }
+  return cleanIds;
 }
 
 function parseAttachmentsArray(rawAttachments) {
@@ -288,7 +385,16 @@ function normalizeNoticeRow(raw) {
   const overlay = noticeOverlay.get(key) || {};
   const merged = { ...overlay, ...raw };
 
-  const kind = normalizeKind(merged.kind || overlay.kind || 'notice');
+  const rawReadField = merged.read_by !== undefined ? merged.read_by : overlay.read_by;
+  const { readBy, meta: embeddedMeta } = extractReadByMeta(rawReadField);
+
+  const rawCategory =
+    merged.category ??
+    overlay.category ??
+    embeddedMeta?.category ??
+    null;
+  const kind = normalizeKind(merged.kind || overlay.kind, rawCategory || '');
+  const category = normalizeCategory(rawCategory, kind);
   const status = merged.status || overlay.status || (merged.is_published === false ? 'draft' : 'published');
   const targetAudience = (() => {
     try {
@@ -297,6 +403,21 @@ function normalizeNoticeRow(raw) {
       return 'all';
     }
   })();
+
+  const targetUserIds = normalizeTargetUserIds(
+    merged.target_user_ids !== undefined
+      ? merged.target_user_ids
+      : overlay.target_user_ids !== undefined
+        ? overlay.target_user_ids
+        : embeddedMeta?.targetUserIds ?? [],
+  );
+  const targetUserNames = normalizeTargetUserNames(
+    merged.target_user_names !== undefined
+      ? merged.target_user_names
+      : overlay.target_user_names !== undefined
+        ? overlay.target_user_names
+        : embeddedMeta?.targetUserNames ?? [],
+  );
 
   // Resolve attachments list: prefer DB `raw.attachments` when migrated, otherwise fall back
   // to runtime `overlay.attachments`, and finally synthesize from legacy scalar columns.
@@ -353,7 +474,6 @@ function normalizeNoticeRow(raw) {
     ? primary.fileUrl || (primary.storagePath ? `/api/notices/${id}/attachment/download` : null)
     : null;
   const fileMimeType = primary ? primary.mimeType : null;
-  const readBy = normalizeReadBy(merged.read_by !== undefined ? merged.read_by : overlay.read_by);
   const hasAttachment = attachments.length > 0;
   const hasStoredAttachment = attachments.some((a) => a.hasStoredAttachment);
 
@@ -361,6 +481,7 @@ function normalizeNoticeRow(raw) {
     id,
     announcement_id: id,
     kind,
+    category,
     title: merged.title || '',
     summary: merged.summary || overlay.summary || merged.content || '',
     content: merged.content || merged.summary || '',
@@ -368,6 +489,10 @@ function normalizeNoticeRow(raw) {
     is_published: status === 'published',
     targetAudience,
     target_audience: targetAudience,
+    targetUserIds,
+    target_user_ids: targetUserIds,
+    targetUserNames,
+    target_user_names: targetUserNames,
     postedBy: merged.posted_by_name || overlay.posted_by_name || 'College Secretary',
     postedById: merged.published_by || overlay.published_by || null,
     postedByOffice: merged.posted_by_office || overlay.posted_by_office || 'College Secretary',
@@ -403,6 +528,9 @@ const NoticeModel = {
   VALID_AUDIENCES,
   normalizeAudience,
   normalizeKind,
+  normalizeCategory,
+  normalizeTargetUserIds,
+  normalizeTargetUserNames,
   normalizeStatus,
   serializeAttachmentsForDb,
 
@@ -470,9 +598,26 @@ const NoticeModel = {
       throw createHttpError('Notice summary or content is required.', 400);
     }
 
-    const kind = normalizeKind(payload.kind);
+    const rawCategoryInput = payload.category ?? payload.categoryLabel ?? payload.category_label;
+    const kind = normalizeKind(payload.kind, rawCategoryInput || '');
+    const category = normalizeCategory(rawCategoryInput, kind);
     const status = normalizeStatus(payload.status, payload.is_published);
     const targetAudience = normalizeAudience(payload.targetAudience ?? payload.target_audience ?? 'all');
+    const targetUserIds =
+      targetAudience === 'selected_faculty'
+        ? normalizeTargetUserIds(payload.targetUserIds ?? payload.target_user_ids)
+        : [];
+    const targetUserNames =
+      targetAudience === 'selected_faculty'
+        ? normalizeTargetUserNames(payload.targetUserNames ?? payload.target_user_names)
+        : [];
+    const isDefaultCategory =
+      (kind === 'minutes' && category === 'Approved Minutes of Meeting') ||
+      (kind === 'notice' && category === 'Official College Notice');
+    const hasExtendedMeta = Boolean(!isDefaultCategory || targetUserIds.length > 0);
+    const encodedReadBy = hasExtendedMeta
+      ? encodeReadByWithMeta([], { category, targetUserIds, targetUserNames })
+      : [];
     const nowIso = new Date().toISOString();
     const rawPublishDate = payload.publishDate || payload.publish_date || (status === 'published' ? nowIso : null);
     const rawExpiryDate = payload.expiryDate || payload.expiry_date || null;
@@ -514,7 +659,7 @@ const NoticeModel = {
       file_mime_type: primaryAtt?.mimeType || null,
       publish_date: publishDate,
       expiry_date: expiryDate,
-      read_by: [],
+      read_by: encodedReadBy,
     };
 
     const extendedRowWithAttachments = {
@@ -522,15 +667,32 @@ const NoticeModel = {
       attachments,
     };
 
-    // 3-tier schema fallback:
-    //   1. Full schema with `attachments` JSONB
-    //   2. 20261130 extended schema without `attachments`
-    //   3. Base core `announcement` columns only
+    const extendedRowFull = {
+      ...extendedRowWithAttachments,
+      category,
+      target_user_ids: targetUserIds,
+      target_user_names: targetUserNames,
+      read_by: [],
+    };
+
+    // 4-tier schema fallback:
+    //   1. Full schema with `category`, `target_user_ids`, `target_user_names`, `attachments`
+    //   2. 20261214 schema with `attachments` JSONB + embedded cold-start metadata in `read_by`
+    //   3. 20261130 extended schema without `attachments` + embedded cold-start metadata in `read_by`
+    //   4. Base core `announcement` columns only
     let result = await supabase
       .from(TABLE)
-      .insert(extendedRowWithAttachments)
+      .insert(extendedRowFull)
       .select('*')
       .single();
+
+    if (result.error && isMissingSchemaError(result.error)) {
+      result = await supabase
+        .from(TABLE)
+        .insert(extendedRowWithAttachments)
+        .select('*')
+        .single();
+    }
 
     if (result.error && isMissingSchemaError(result.error)) {
       result = await supabase
@@ -554,7 +716,7 @@ const NoticeModel = {
         const fbId = fallbackSeq++;
         savedRow = {
           announcement_id: fbId,
-          ...extendedRowWithAttachments,
+          ...extendedRowFull,
           created_at: nowIso,
           updated_at: nowIso,
         };
@@ -565,12 +727,12 @@ const NoticeModel = {
     } else {
       savedRow = result.data && !Array.isArray(result.data) && result.data.announcement_id
         ? result.data
-        : { announcement_id: fallbackSeq++, ...extendedRowWithAttachments, created_at: nowIso, updated_at: nowIso };
+        : { announcement_id: fallbackSeq++, ...extendedRowFull, created_at: nowIso, updated_at: nowIso };
     }
 
     const idKey = String(savedRow.announcement_id);
     noticeOverlay.set(idKey, {
-      ...extendedRowWithAttachments,
+      ...extendedRowFull,
       created_at: savedRow.created_at || nowIso,
       updated_at: savedRow.updated_at || nowIso,
     });
@@ -586,10 +748,12 @@ const NoticeModel = {
 
     const corePatch = { updated_at: nowIso };
     const extLegacyPatch = { updated_at: nowIso };
+    const extAttPatch = { updated_at: nowIso };
     const extFullPatch = { updated_at: nowIso };
 
     const assignExt = (field, val) => {
       extLegacyPatch[field] = val;
+      extAttPatch[field] = val;
       extFullPatch[field] = val;
     };
 
@@ -611,13 +775,59 @@ const NoticeModel = {
       corePatch.content = String(updates.content || '').trim();
       assignExt('content', corePatch.content);
     }
-    if (updates.kind !== undefined) {
-      assignExt('kind', normalizeKind(updates.kind));
+    const hasCategoryUpdate =
+      updates.category !== undefined ||
+      updates.categoryLabel !== undefined ||
+      updates.category_label !== undefined;
+    const rawNextCategory = updates.category ?? updates.categoryLabel ?? updates.category_label;
+    const nextKind =
+      updates.kind !== undefined
+        ? normalizeKind(updates.kind, hasCategoryUpdate ? rawNextCategory : existing.category)
+        : hasCategoryUpdate
+          ? normalizeKind(null, rawNextCategory)
+          : existing.kind;
+    if (updates.kind !== undefined || hasCategoryUpdate) {
+      assignExt('kind', nextKind);
     }
+    const nextCategory = hasCategoryUpdate
+      ? normalizeCategory(rawNextCategory, nextKind)
+      : existing.category;
+    if (hasCategoryUpdate) {
+      extFullPatch.category = nextCategory;
+    }
+
+    let nextAudience = existing.targetAudience;
     if (updates.targetAudience !== undefined || updates.target_audience !== undefined) {
-      const nextAud = normalizeAudience(updates.targetAudience ?? updates.target_audience);
-      corePatch.target_audience = nextAud;
-      assignExt('target_audience', nextAud);
+      nextAudience = normalizeAudience(updates.targetAudience ?? updates.target_audience);
+      corePatch.target_audience = nextAudience;
+      assignExt('target_audience', nextAudience);
+    }
+
+    const hasTargetUsersUpdate =
+      updates.targetUserIds !== undefined ||
+      updates.target_user_ids !== undefined ||
+      updates.targetUserNames !== undefined ||
+      updates.target_user_names !== undefined ||
+      nextAudience !== existing.targetAudience;
+    const nextTargetUserIds =
+      nextAudience === 'selected_faculty'
+        ? normalizeTargetUserIds(
+            updates.targetUserIds !== undefined || updates.target_user_ids !== undefined
+              ? (updates.targetUserIds ?? updates.target_user_ids)
+              : existing.targetUserIds,
+          )
+        : [];
+    const nextTargetUserNames =
+      nextAudience === 'selected_faculty'
+        ? normalizeTargetUserNames(
+            updates.targetUserNames !== undefined || updates.target_user_names !== undefined
+              ? (updates.targetUserNames ?? updates.target_user_names)
+              : existing.targetUserNames,
+          )
+        : [];
+    if (hasTargetUsersUpdate) {
+      extFullPatch.target_user_ids = nextTargetUserIds;
+      extFullPatch.target_user_names = nextTargetUserNames;
     }
     if (updates.status !== undefined || updates.is_published !== undefined) {
       const nextStatus = normalizeStatus(updates.status, updates.is_published);
@@ -650,6 +860,7 @@ const NoticeModel = {
     if (updates.attachments !== undefined) {
       const nextAttachments = serializeAttachmentsForDb(updates.attachments);
       const primaryAtt = nextAttachments[0] || null;
+      extAttPatch.attachments = nextAttachments;
       extFullPatch.attachments = nextAttachments;
       assignExt('file_name', primaryAtt?.fileName || null);
       assignExt('file_url', primaryAtt?.fileUrl || null);
@@ -662,7 +873,31 @@ const NoticeModel = {
       if (updates.fileMimeType !== undefined) assignExt('file_mime_type', updates.fileMimeType);
     }
 
-    if (updates.readBy !== undefined) assignExt('read_by', normalizeReadBy(updates.readBy));
+    const nextReadByIds =
+      updates.readBy !== undefined ? normalizeReadBy(updates.readBy) : existing.readBy || [];
+    const isDefaultNextCategory =
+      (nextKind === 'minutes' && nextCategory === 'Approved Minutes of Meeting') ||
+      (nextKind === 'notice' && nextCategory === 'Official College Notice');
+    const needsExtendedMeta = Boolean(!isDefaultNextCategory || nextTargetUserIds.length > 0);
+    if (updates.readBy !== undefined || hasCategoryUpdate || hasTargetUsersUpdate) {
+      const legacyEncodedReadBy = needsExtendedMeta
+        ? encodeReadByWithMeta(nextReadByIds, {
+            category: nextCategory,
+            targetUserIds: nextTargetUserIds,
+            targetUserNames: nextTargetUserNames,
+          })
+        : nextReadByIds;
+      extLegacyPatch.read_by = legacyEncodedReadBy;
+      extAttPatch.read_by = legacyEncodedReadBy;
+      if (updates.readBy !== undefined) {
+        extFullPatch.read_by = nextReadByIds;
+        if (needsExtendedMeta) {
+          extFullPatch.category = nextCategory;
+          extFullPatch.target_user_ids = nextTargetUserIds;
+          extFullPatch.target_user_names = nextTargetUserNames;
+        }
+      }
+    }
 
     const numericId = Number(key);
     const isNumeric = Number.isInteger(numericId) && String(numericId) === key;
@@ -673,7 +908,14 @@ const NoticeModel = {
         .update(extFullPatch)
         .eq('announcement_id', numericId);
 
-      if (res.error && isMissingSchemaError(res.error) && extFullPatch.attachments !== undefined) {
+      if (res.error && isMissingSchemaError(res.error)) {
+        res = await supabase
+          .from(TABLE)
+          .update(extAttPatch)
+          .eq('announcement_id', numericId);
+      }
+
+      if (res.error && isMissingSchemaError(res.error)) {
         res = await supabase
           .from(TABLE)
           .update(extLegacyPatch)

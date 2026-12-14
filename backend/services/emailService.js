@@ -769,12 +769,15 @@ const EmailService = {
     summary = '',
     content = '',
     kind = 'notice',
+    category = null,
     postedByOffice = 'College Secretary',
     fileName = null,
     fileNames = null,
     recipientId = null,
   }) {
-    const kindLabel = kind === 'minutes' ? 'Meeting Minutes' : 'Official Notice / Announcement';
+    const customCategory = String(category || '').replace(/[<>]/g, '').trim();
+    const kindLabel =
+      customCategory || (kind === 'minutes' ? 'Meeting Minutes' : 'Official Notice / Announcement');
     const bodyText = summary || content || 'A new college notice has been published in CESS DocuFlow.';
     const safeTitle = String(title || 'CESS DocuFlow Notice').replace(/[<>]/g, '');
     const safeSummary = String(bodyText).replace(/[<>]/g, '');
