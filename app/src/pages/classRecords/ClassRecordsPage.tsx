@@ -1,4 +1,4 @@
-import { AlertCircle, ClipboardList, Download, FileText, Plus, Upload } from 'lucide-react'
+import { AlertCircle, Download, FileText, Plus, Upload } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
@@ -10,7 +10,7 @@ import {
   SearchFilterBar,
 } from '../../components/SearchFilterBar'
 import { useToast } from '../../components/Toast'
-import { Badge, Button, Card, EmptyState, Spinner } from '../../components/ui'
+import { Badge, Button, Card, EmptyState, PageHeader, Spinner } from '../../components/ui'
 import { FriendlyError } from '../../content/language'
 import {
   CLASS_RECORD_CATEGORIES,
@@ -71,19 +71,23 @@ function ClassRecordsWorkspace({ user }: { user: User }) {
   const years = [...new Set((records ?? []).map((record) => record.academicYear))].sort().reverse()
 
   return (
-    <div className="space-y-5">
-      <header className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-brand-200/70 bg-brand-50 p-4 sm:p-6">
-        <div className="flex min-w-0 items-start gap-3 sm:items-center sm:gap-4">
-          <div className="grid size-11 shrink-0 place-items-center rounded-xl bg-brand-600 text-white sm:size-13">
-            <ClipboardList className="size-5 sm:size-6" aria-hidden />
-          </div>
-          <div className="min-w-0">
-            <h1 className="text-xl font-extrabold text-brand-900 sm:text-2xl">Faculty Class Records</h1>
-            <p className="mt-1 text-sm text-ink-600">{user.role === 'faculty' ? 'Upload and find your records by course, term, and category.' : 'Find class records within the scope of your office.'}</p>
-          </div>
-        </div>
-        {user.role === 'faculty' && <Button icon={Plus} onClick={() => setUploadOpen(true)} className="w-full sm:w-auto">Upload class record</Button>}
-      </header>
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow={user.role === 'faculty' ? 'Faculty Workspace' : 'Academic Records'}
+        title="Faculty Class Records"
+        description={
+          user.role === 'faculty'
+            ? 'Upload and find your records by course, term, and category.'
+            : 'Find class records within the scope of your office.'
+        }
+        actions={
+          user.role === 'faculty' ? (
+            <Button icon={Plus} onClick={() => setUploadOpen(true)} className="w-full sm:w-auto">
+              Upload class record
+            </Button>
+          ) : undefined
+        }
+      />
 
       <Card>
         <SearchFilterBar

@@ -8,7 +8,7 @@ import {
   SearchFilterBar,
 } from '../../components/SearchFilterBar'
 import { useToast } from '../../components/Toast'
-import { Badge, Button, ButtonLink, Card, EmptyState, cn } from '../../components/ui'
+import { Badge, Button, ButtonLink, Card, EmptyState, PageHeader, cn } from '../../components/ui'
 import { formatRoleTitle, type Tone } from '../../content/language'
 import {
   CONSULTATION_STATUS_LABELS,
@@ -65,27 +65,27 @@ export function ConsultationsPage() {
   const assigneeOf = (request: Consultation) => db.users.find((person) => person.id === request.assigneeId)
 
   return (
-    <div className="space-y-5 sm:space-y-6">
-      <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4 rounded-2xl border border-brand-200/70 bg-brand-50 px-4 py-5 sm:px-7 sm:py-6">
-        <div className="flex min-w-0 items-start gap-3 sm:items-center sm:gap-4">
-          <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-brand-600 text-white sm:size-13">
-            <MessagesSquare className="size-5 sm:size-6" aria-hidden />
-          </span>
-          <div className="min-w-0">
-            <h1 ref={requestId ? undefined : pageTitle} tabIndex={requestId ? undefined : -1} className="scroll-mt-20 text-xl font-extrabold text-brand-900 sm:text-2xl">Consultations</h1>
-            <p className="mt-1 text-sm text-ink-600">
-              {isStudent
-                ? 'Request a consultation and follow replies from faculty or college personnel.'
-                : isSecretary
-                  ? 'Review student consultation requests across the college and send updates.'
-                  : 'Review student requests assigned to you and send updates.'}
-            </p>
-          </div>
-        </div>
-        {isStudent && user.active && !isNew && (
-          <ButtonLink to={`${CONSULTATIONS_PATH}/new`} icon={Plus} className="w-full sm:w-auto">New consultation</ButtonLink>
-        )}
-      </header>
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow={isStudent ? 'Student Support' : isSecretary ? 'College Consultations' : 'Faculty & Office Consultations'}
+        title="Consultations"
+        titleRef={requestId ? undefined : pageTitle}
+        titleTabIndex={requestId ? undefined : -1}
+        description={
+          isStudent
+            ? 'Request a consultation and follow replies from faculty or college personnel.'
+            : isSecretary
+              ? 'Review student consultation requests across the college and send updates.'
+              : 'Review student requests assigned to you and send updates.'
+        }
+        actions={
+          isStudent && user.active && !isNew ? (
+            <ButtonLink to={`${CONSULTATIONS_PATH}/new`} icon={Plus} className="w-full sm:w-auto">
+              New consultation
+            </ButtonLink>
+          ) : undefined
+        }
+      />
 
       <dl className="grid grid-cols-1 gap-2 min-[390px]:grid-cols-3 sm:gap-4" aria-label="Consultation totals">
         {statuses.map(({ id, icon: Icon }) => (

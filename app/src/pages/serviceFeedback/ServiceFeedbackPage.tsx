@@ -1,9 +1,9 @@
-import { CheckCircle2, ClipboardCheck, MessageSquare, Send } from 'lucide-react'
+import { CheckCircle2, ClipboardCheck, Send } from 'lucide-react'
 import { useId, useRef, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Field, Input, Select, Textarea } from '../../components/form'
-import { Button, ButtonLink, Card, EmptyState, cn } from '../../components/ui'
+import { Button, ButtonLink, Card, EmptyState, PageHeader, cn } from '../../components/ui'
 import { controlNumber } from '../../content/language'
 import {
   FEEDBACK_COMMENT_LIMIT, FEEDBACK_RATING_LABELS, FEEDBACK_RATINGS, FEEDBACK_SERVICES,
@@ -55,11 +55,12 @@ function FeedbackForm({ documentId }: { documentId?: string }) {
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-5">
-      <header className="flex items-start gap-4 rounded-2xl border border-brand-200/70 bg-brand-50 p-4 sm:items-center sm:p-6">
-        <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-brand-600 text-white"><MessageSquare className="size-5" aria-hidden /></span>
-        <div className="min-w-0"><h1 className="text-xl font-extrabold text-brand-900 sm:text-2xl">Service Feedback and Evaluation</h1><p className="mt-1 text-sm text-ink-600">Tell the college about a service you used.</p></div>
-      </header>
+    <div className="mx-auto max-w-4xl space-y-6">
+      <PageHeader
+        eyebrow="Quality & Service Feedback"
+        title="Service Feedback and Evaluation"
+        description="Tell the college about a service you used."
+      />
       {documentId && !doc ? <Card><EmptyState icon={ClipboardCheck} title="Document evaluation unavailable" action={<ButtonLink to="/app/service-feedback" variant="secondary">Open service feedback</ButtonLink>}>You can evaluate your own released document requests.</EmptyState></Card> : completedAt ? (
         <Card className="space-y-4 p-4 sm:p-6">
           <div className="flex items-start gap-3">

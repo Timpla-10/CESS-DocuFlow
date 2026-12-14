@@ -1,4 +1,4 @@
-import { Award, BookOpen, FileText, Plus, Save, UserRound, X } from 'lucide-react'
+import { Award, BookOpen, FileText, Plus, Save, X } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useUser } from '../../app/session'
@@ -6,7 +6,7 @@ import { Dialog } from '../../components/Dialog'
 import { UploadUserSignatureButton } from '../../components/DocumentSignatures'
 import { Field, Input, Select, Textarea } from '../../components/form'
 import { useToast } from '../../components/Toast'
-import { Avatar, Badge, Button, Card } from '../../components/ui'
+import { Avatar, Badge, Button, Card, PageHeader } from '../../components/ui'
 import { FriendlyError } from '../../content/language'
 import {
   CREDENTIAL_CATEGORIES, CREDENTIAL_FILE_LIMIT_MB, PROFILE_ENTRY_LIMIT, credentialFileError,
@@ -52,13 +52,12 @@ function FacultyProfileWorkspace({ user }: { user: User }) {
   }, [shouldEditProfile, user, toast])
 
   return (
-    <div className="space-y-5">
-      <header className="flex items-start gap-4 rounded-2xl border border-brand-200/70 bg-brand-50 p-4 sm:items-center sm:p-6">
-        <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-brand-600 text-white"><UserRound className="size-5" aria-hidden /></span>
-        <div className="min-w-0">
-          <h1 className="text-xl font-extrabold text-brand-900 sm:text-2xl">CESS Faculty Profile</h1>
-        </div>
-      </header>
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Faculty Directory & Credentials"
+        title="CESS Faculty Profile"
+        description="Manage your faculty profile, teaching subjects, and academic credentials, or browse the CESS faculty directory."
+      />
       {failure && <Card className="space-y-3 p-4"><p role="alert" className="text-sm text-danger-800">{failure}</p><Button variant="secondary" onClick={() => { setFailure(''); setRetry((value) => value + 1) }}>Try again</Button></Card>}
       {profile ? (
         <ProfileEditor initial={profile} user={user} onCancel={() => setProfile(null)} onSaved={(saved) => {

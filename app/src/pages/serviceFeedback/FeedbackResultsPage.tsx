@@ -1,11 +1,11 @@
-import { BarChart3, MessageSquare } from 'lucide-react'
+import { MessageSquare } from 'lucide-react'
 import { useState } from 'react'
 import { useUser } from '../../app/session'
 import {
   FilterSelectField,
   SearchFilterBar,
 } from '../../components/SearchFilterBar'
-import { Badge, Card, EmptyState } from '../../components/ui'
+import { Badge, Card, EmptyState, PageHeader } from '../../components/ui'
 import { FEEDBACK_RATINGS, FEEDBACK_RATING_LABELS, FEEDBACK_SERVICES, visibleServiceFeedback } from '../../data/serviceFeedback'
 import { useDb } from '../../data/store'
 import { formatDateTime } from '../../lib/time'
@@ -22,11 +22,18 @@ export function FeedbackResultsPage() {
   const average = results.length ? (results.reduce((total, item) => total + item.rating, 0) / results.length).toFixed(1) : '—'
 
   return (
-    <div className="space-y-5">
-      <header className="flex items-start gap-4 rounded-2xl border border-brand-200/70 bg-brand-50 p-4 sm:items-center sm:p-6">
-        <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-brand-600 text-white"><BarChart3 className="size-5" aria-hidden /></span>
-        <div className="min-w-0"><h1 className="text-xl font-extrabold text-brand-900 sm:text-2xl">Service Feedback Results</h1><p className="mt-1 text-sm text-ink-600">Review ratings and comments for {user.role === 'secretary' ? 'CESS and IDS services.' : user.role === 'dean' ? 'CESS services.' : 'IDS services.'}</p></div>
-      </header>
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Quality & Service Feedback"
+        title="Service Feedback Results"
+        description={`Review ratings and comments for ${
+          user.role === 'secretary'
+            ? 'CESS and IDS services.'
+            : user.role === 'dean'
+              ? 'CESS services.'
+              : 'IDS services.'
+        }`}
+      />
       <SearchFilterBar
         variant="card"
         hasActiveFilters={Boolean(service || unit || rating)}

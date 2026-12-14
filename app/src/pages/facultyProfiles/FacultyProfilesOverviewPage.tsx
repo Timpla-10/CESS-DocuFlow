@@ -7,7 +7,7 @@ import {
   FilterSelectField,
   SearchFilterBar,
 } from '../../components/SearchFilterBar'
-import { Avatar, Badge, Button, Card, EmptyState, Spinner, cn } from '../../components/ui'
+import { Avatar, Badge, Button, Card, EmptyState, PageHeader, Spinner, cn } from '../../components/ui'
 import { FriendlyError } from '../../content/language'
 import { canReviewAcademicUnit } from '../../data/academicScopes'
 import { listFacultyProfiles, type Credential, type FacultyProfileSummary, type ProfileEntry } from '../../data/facultyProfiles'
@@ -58,14 +58,20 @@ export function FacultyProfilesOverviewPage() {
   })
 
   return (
-    <div className="space-y-5">
-      <header className="flex items-start gap-4 rounded-2xl border border-brand-200/70 bg-brand-50 p-4 sm:items-center sm:p-6">
-        <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-brand-600 text-white"><UsersRound className="size-5" aria-hidden /></span>
-        <div className="min-w-0">
-          <h1 ref={overviewTitle} tabIndex={-1} className="scroll-mt-20 text-xl font-extrabold text-brand-900 sm:text-2xl">Faculty Profile Overview</h1>
-          <p className="mt-1 text-sm text-ink-600">{user.role === 'secretary' ? 'Browse faculty profiles and credentials for CESS and IDS.' : user.role === 'dean' ? 'Browse CESS faculty profiles and credentials.' : 'Browse IDS faculty profiles and credentials.'}</p>
-        </div>
-      </header>
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Academic Directory"
+        title="Faculty Profile Overview"
+        titleRef={overviewTitle}
+        titleTabIndex={-1}
+        description={
+          user.role === 'secretary'
+            ? 'Browse faculty profiles and credentials for CESS and IDS.'
+            : user.role === 'dean'
+              ? 'Browse CESS faculty profiles and credentials.'
+              : 'Browse IDS faculty profiles and credentials.'
+        }
+      />
 
       {failure ? <Card className="space-y-3 p-4"><p role="alert" className="text-sm text-danger-800">{failure}</p><Button variant="secondary" onClick={() => { setFailure(''); setRetry((value) => value + 1) }}>Try again</Button></Card> : !profiles ? (
         <Spinner label="Loading faculty profiles…" />

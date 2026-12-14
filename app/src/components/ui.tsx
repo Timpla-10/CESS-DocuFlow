@@ -2,7 +2,7 @@
  * Core UI primitives for CESS DocuFlow.
  * All colours come from the tokens in index.css — no raw hex values here.
  */
-import { ChevronDown, ChevronLeft, ChevronRight, HelpCircle, Loader2 } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, HelpCircle, Info, Loader2 } from 'lucide-react'
 import {
   useCallback,
   useEffect,
@@ -13,6 +13,7 @@ import {
   type ComponentType,
   type HTMLAttributes,
   type ReactNode,
+  type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, type LinkProps } from 'react-router-dom'
@@ -478,66 +479,151 @@ export function PageHeader({
   description,
   actions,
   eyebrow,
+  icon: Icon,
+  titleRef,
+  titleTabIndex,
 }: {
   title: ReactNode
   description?: ReactNode
   actions?: ReactNode
   eyebrow?: ReactNode
+  icon?: ComponentType<{ className?: string }>
+  titleRef?: RefObject<HTMLHeadingElement | null>
+  titleTabIndex?: number
 }) {
   const [isHovered, setIsHovered] = useState(false)
+  const [isPinned, setIsPinned] = useState(false)
+  const [coords, setCoords] = useState<{ top: number; left: number; isAbove: boolean } | null>(null)
+  const triggerRef = useRef<HTMLDivElement>(null)
+  const tooltipId = useId()
+  const hasDescription = Boolean(description)
+  const open = hasDescription && (isHovered || isPinned)
+
+  const updatePosition = useCallback(() => {
+    if (!triggerRef.current) return
+    const rect = triggerRef.current.getBoundingClientRect()
+    const maxWidth = Math.min(448, window.innerWidth - 32)
+    const left = Math.max(16, Math.min(window.innerWidth - maxWidth - 16, rect.left))
+    const spaceBelow = window.innerHeight - rect.bottom
+    const isAbove = spaceBelow < 110 && rect.top > 110
+    const top = isAbove ? rect.top - 8 : rect.bottom + 8
+    setCoords({ top, left, isAbove })
+  }, [])
+
+  const handleOpenHover = () => {
+    if (!hasDescription) return
+    updatePosition()
+    setIsHovered(true)
+  }
+
+  const handleCloseHover = () => {
+    setIsHovered(false)
+  }
+
+  const handleTogglePin = () => {
+    if (!hasDescription) return
+    updatePosition()
+    setIsPinned((prev) => !prev)
+  }
+
+  useEffect(() => {
+    if (!open) return
+    const onScrollOrResize = () => updatePosition()
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsHovered(false)
+        setIsPinned(false)
+      }
+    }
+    const onPointerDown = (e: PointerEvent) => {
+      if (triggerRef.current && !triggerRef.current.contains(e.target as Node)) {
+        setIsHovered(false)
+        setIsPinned(false)
+      }
+    }
+    window.addEventListener('scroll', onScrollOrResize, true)
+    window.addEventListener('resize', onScrollOrResize)
+    document.addEventListener('keydown', onKeyDown)
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => {
+      window.removeEventListener('scroll', onScrollOrResize, true)
+      window.removeEventListener('resize', onScrollOrResize)
+      document.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('pointerdown', onPointerDown)
+    }
+  }, [open, updatePosition])
 
   return (
     <header className="mb-4 sm:mb-6 flex w-full min-w-0 max-w-full animate-fade-up flex-wrap items-start justify-between gap-3 sm:gap-4">
       <div className="w-full min-w-0 max-w-3xl flex-1 sm:w-auto">
+        {eyebrow && (
+          <div className="mb-1 block truncate text-2xs font-bold uppercase tracking-[0.08em] text-brand-600 sm:text-xs">
+            {eyebrow}
+          </div>
+        )}
         <div
-          className="group/header inline-block max-w-full"
-          onMouseEnter={() => setIsHovered(true)}
-          onMouseLeave={() => setIsHovered(false)}
+          ref={triggerRef}
+          onMouseEnter={handleOpenHover}
+          onMouseLeave={handleCloseHover}
+          className="group/header inline-flex max-w-full items-center gap-2"
         >
-          {eyebrow && (
-            <div
-              tabIndex={description ? 0 : undefined}
-              onClick={() => Boolean(description) && setIsHovered((prev) => !prev)}
-              onFocus={() => setIsHovered(true)}
-              onBlur={() => setIsHovered(false)}
-              className={cn(
-                'mb-1 inline-block truncate text-2xs font-bold uppercase tracking-[0.08em] text-brand-600 sm:text-xs transition-colors',
-                Boolean(description) && 'cursor-pointer group-hover/header:text-brand-800',
-              )}
-            >
-              {eyebrow}
-            </div>
-          )}
+          {Icon && <Icon className="size-6 shrink-0 text-brand-700" aria-hidden />}
           <h1
-            tabIndex={description ? 0 : undefined}
-            onClick={() => Boolean(description) && setIsHovered((prev) => !prev)}
-            onFocus={() => setIsHovered(true)}
-            onBlur={() => setIsHovered(false)}
+            ref={titleRef}
+            tabIndex={titleTabIndex}
+            onClick={hasDescription ? handleTogglePin : undefined}
+            aria-describedby={open ? tooltipId : undefined}
             className={cn(
-              'text-balance break-words text-xl font-extrabold tracking-tight text-brand-900 sm:text-2xl lg:text-[28px] transition-colors',
-              Boolean(description) && 'cursor-pointer group-hover/header:text-brand-700',
+              'scroll-mt-20 text-balance break-words text-xl font-extrabold tracking-tight text-brand-900 sm:text-2xl lg:text-[28px] transition-colors',
+              hasDescription && 'cursor-help group-hover/header:text-brand-700',
             )}
           >
             {title}
           </h1>
-
-          {description && (
-            <div
+          {hasDescription && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                handleTogglePin()
+              }}
+              onFocus={handleOpenHover}
+              onBlur={() => {
+                setIsHovered(false)
+                setIsPinned(false)
+              }}
+              aria-expanded={open}
+              aria-describedby={open ? tooltipId : undefined}
+              aria-label={typeof title === 'string' ? `About ${title}` : 'Module description'}
               className={cn(
-                'grid transition-all duration-200 ease-out',
-                isHovered
-                  ? 'grid-rows-[1fr] opacity-100 mt-1'
-                  : 'grid-rows-[0fr] opacity-0 mt-0 pointer-events-none',
+                'inline-flex size-6 shrink-0 items-center justify-center rounded-full text-ink-400 transition-colors',
+                'hover:bg-brand-50 hover:text-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-500/40',
+                open && 'bg-brand-50 text-brand-700',
               )}
             >
-              <div className="overflow-hidden">
-                <p className="break-words text-xs leading-relaxed text-ink-600 sm:text-[15px]">
-                  {description}
-                </p>
-              </div>
-            </div>
+              <Info className="size-4" aria-hidden />
+            </button>
           )}
         </div>
+
+        {open &&
+          coords &&
+          createPortal(
+            <div
+              id={tooltipId}
+              role="tooltip"
+              style={{
+                position: 'fixed',
+                top: `${coords.top}px`,
+                left: `${coords.left}px`,
+                transform: coords.isAbove ? 'translateY(-100%)' : 'none',
+              }}
+              className="pointer-events-none z-[9999] max-w-[min(28rem,calc(100vw-2rem))] rounded-xl border border-white/10 bg-ink-950/95 px-3.5 py-2.5 text-xs font-medium leading-relaxed text-white shadow-2xl ring-1 ring-white/15 backdrop-blur-sm animate-fade-in"
+            >
+              {description}
+            </div>,
+            document.body,
+          )}
       </div>
       {actions && <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">{actions}</div>}
     </header>

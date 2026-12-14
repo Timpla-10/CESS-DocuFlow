@@ -419,15 +419,7 @@ export function SyllabusManagementPage() {
       <PageHeader
         eyebrow="Outcome-Based Education (OBE) Curriculum Repository"
         title="Course Syllabus Management"
-        description={
-          <span>
-            Manage, view, and retrieve official course syllabi and Tables of Specifications (
-            <TextTooltip description="Table of Specifications: a test blueprint mapping examination items to course learning competencies and cognitive levels.">
-              TOS
-            </TextTooltip>
-            ) separately from administrative document requests.
-          </span>
-        }
+        description="Manage, view, and retrieve official course syllabi and Tables of Specifications (TOS) separately from administrative document requests."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Tooltip content="Download CESS Official Course Syllabus Template (.docx / .pdf)">
