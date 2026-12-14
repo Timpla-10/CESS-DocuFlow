@@ -57,6 +57,7 @@ const REGISTRATION_DEPARTMENT_OPTIONS = [
   'BEED General Curriculum',
   'Master of Secondary Mathematics',
   'Master of General Science',
+  'Integrated Development School (Faculty)',
 ];
 
 const IDS_PRINCIPAL_ACCEPTED_DEPARTMENTS = new Set([
