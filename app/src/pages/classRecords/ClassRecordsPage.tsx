@@ -4,6 +4,12 @@ import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { ActualFilePreview } from '../../components/ActualFilePreview'
 import { Field, Input, Select } from '../../components/form'
+import {
+  FilterResetButton,
+  FilterSearchInput,
+  FilterSelectField,
+  SearchFilterBar,
+} from '../../components/SearchFilterBar'
 import { useToast } from '../../components/Toast'
 import { Badge, Button, Card, EmptyState, Spinner } from '../../components/ui'
 import { FriendlyError } from '../../content/language'
@@ -81,21 +87,41 @@ function ClassRecordsWorkspace({ user }: { user: User }) {
       </header>
 
       <Card>
-        <div className="grid gap-3 border-b border-ink-100 p-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)] sm:p-5">
-          <Field label="Search records"><Input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Course, section, faculty, or file name" /></Field>
-          <Field label="Category">
-            <Select value={category} onChange={(event) => setCategory(event.target.value)}>
-              <option value="">All categories</option>
-              {CLASS_RECORD_CATEGORIES.map((value) => <option key={value}>{value}</option>)}
-            </Select>
-          </Field>
-          <Field label="Academic year">
-            <Select value={year} onChange={(event) => setYear(event.target.value)}>
-              <option value="">All academic years</option>
-              {years.map((value) => <option key={value}>{value}</option>)}
-            </Select>
-          </Field>
-        </div>
+        <SearchFilterBar variant="embedded">
+          <FilterSearchInput
+            label="Search records"
+            value={query}
+            onChange={setQuery}
+            placeholder="Course, section, faculty, or file name"
+          />
+          <FilterSelectField
+            label="Category"
+            size="lg"
+            value={category}
+            onChange={setCategory}
+          >
+            <option value="">All categories</option>
+            {CLASS_RECORD_CATEGORIES.map((value) => <option key={value}>{value}</option>)}
+          </FilterSelectField>
+          <FilterSelectField
+            label="Academic Year"
+            size="sm"
+            value={year}
+            onChange={setYear}
+          >
+            <option value="">All academic years</option>
+            {years.map((value) => <option key={value}>{value}</option>)}
+          </FilterSelectField>
+          {(query.trim() || category || year) && (
+            <FilterResetButton
+              onClick={() => {
+                setQuery('')
+                setCategory('')
+                setYear('')
+              }}
+            />
+          )}
+        </SearchFilterBar>
         {listError ? (
           <div className="space-y-3 p-4 sm:p-5">
             <ErrorMessage message={listError} />

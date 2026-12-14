@@ -1,7 +1,11 @@
 import { BarChart3, MessageSquare } from 'lucide-react'
 import { useState } from 'react'
 import { useUser } from '../../app/session'
-import { Field, Select } from '../../components/form'
+import {
+  FilterResetButton,
+  FilterSelectField,
+  SearchFilterBar,
+} from '../../components/SearchFilterBar'
 import { Badge, Card, EmptyState } from '../../components/ui'
 import { FEEDBACK_RATINGS, FEEDBACK_RATING_LABELS, FEEDBACK_SERVICES, visibleServiceFeedback } from '../../data/serviceFeedback'
 import { useDb } from '../../data/store'
@@ -24,11 +28,36 @@ export function FeedbackResultsPage() {
         <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-brand-600 text-white"><BarChart3 className="size-5" aria-hidden /></span>
         <div className="min-w-0"><h1 className="text-xl font-extrabold text-brand-900 sm:text-2xl">Service Feedback Results</h1><p className="mt-1 text-sm text-ink-600">Review ratings and comments for {user.role === 'secretary' ? 'CESS and IDS services.' : user.role === 'dean' ? 'CESS services.' : 'IDS services.'}</p></div>
       </header>
-      <Card className="grid gap-3 p-4 sm:grid-cols-2 sm:p-5 lg:grid-cols-3">
-        <Field label="Service"><Select value={service} onChange={(e) => setService(e.target.value)}><option value="">All services</option>{FEEDBACK_SERVICES.map((option) => <option key={option}>{option}</option>)}</Select></Field>
-        <Field label="Rating"><Select value={rating} onChange={(e) => setRating(e.target.value)}><option value="">All ratings</option>{FEEDBACK_RATINGS.map((value) => <option key={value} value={value}>{value} · {FEEDBACK_RATING_LABELS[value]}</option>)}</Select></Field>
-        {user.role === 'secretary' && <Field label="Unit"><Select value={unit} onChange={(e) => setUnit(e.target.value)}><option value="">All units</option><option>CESS</option><option>IDS</option></Select></Field>}
-      </Card>
+      <SearchFilterBar variant="card">
+        <FilterSelectField label="Service" size="lg" value={service} onChange={setService}>
+          <option value="">All services</option>
+          {FEEDBACK_SERVICES.map((option) => <option key={option}>{option}</option>)}
+        </FilterSelectField>
+        {user.role === 'secretary' && (
+          <FilterSelectField label="Origin / Unit" size="sm" value={unit} onChange={setUnit}>
+            <option value="">All units</option>
+            <option>CESS</option>
+            <option>IDS</option>
+          </FilterSelectField>
+        )}
+        <FilterSelectField label="Rating" value={rating} onChange={setRating}>
+          <option value="">All ratings</option>
+          {FEEDBACK_RATINGS.map((value) => (
+            <option key={value} value={value}>
+              {value} · {FEEDBACK_RATING_LABELS[value]}
+            </option>
+          ))}
+        </FilterSelectField>
+        {(service || unit || rating) && (
+          <FilterResetButton
+            onClick={() => {
+              setService('')
+              setUnit('')
+              setRating('')
+            }}
+          />
+        )}
+      </SearchFilterBar>
       <div className="grid gap-3 sm:grid-cols-2">
         <Card className="p-4 sm:p-5"><dl><dt className="text-sm font-semibold text-ink-700">Evaluations</dt><dd className="mt-1 text-2xl font-bold tabular-nums text-brand-900" role="status">{results.length}</dd></dl></Card>
         <Card className="p-4 sm:p-5"><dl><dt className="text-sm font-semibold text-ink-700">Average satisfaction</dt><dd className="mt-1 text-2xl font-bold tabular-nums text-brand-900">{average}{results.length > 0 && <span className="ml-1 text-sm font-medium text-ink-600">out of 5</span>}</dd></dl></Card>

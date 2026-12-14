@@ -15,7 +15,6 @@ import {
   Lock,
   Paperclip,
   RotateCcw,
-  Search,
   SearchX,
   SlidersHorizontal,
   X,
@@ -44,7 +43,13 @@ import { byNewest, byOldest, daysWaiting, isDelayed, typeOf, userById } from '..
 import { isCustomDocumentType } from '../data/customDocumentTypes'
 import type { Attachment, Database, DocRecord, HistoryEntry, OfficeId, RouteStep, Status } from '../data/types'
 import { formatDate, formatDateTime, plural, timeAgo } from '../lib/time'
-import { Input, Select } from './form'
+import {
+  FilterDateField,
+  FilterResetButton,
+  FilterSearchInput,
+  FilterSelectField,
+  SearchFilterBar,
+} from './SearchFilterBar'
 import { Avatar, Badge, EmptyState, Tooltip, cn } from './ui'
 import { useUser } from '../app/session'
 import { useToast } from './Toast'
@@ -200,251 +205,226 @@ export function FilterBar({
     !!(filters.dateFrom || filters.dateTo),
   ].filter(Boolean).length
 
+  const clearAll = () =>
+    setFilters({
+      ...filters,
+      q: '',
+      status: '',
+      type: '',
+      origin: '',
+      office: '',
+      dateFrom: '',
+      dateTo: '',
+    })
+
   return (
-    <div className="w-full min-w-0 space-y-3.5 border-b border-ink-100 p-3 sm:px-6 sm:py-5">
-      <div className="grid w-full min-w-0 grid-cols-1 items-end gap-3 sm:grid-cols-2 2xl:grid-cols-7 2xl:gap-3.5">
-        <div className="relative w-full min-w-0 sm:col-span-2">
-          <label htmlFor="doc-search" className="mb-1 block text-xs font-semibold text-ink-600">
-            Search
-          </label>
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-ink-400" aria-hidden />
-            <Input
-              id="doc-search"
-              type="search"
-              value={filters.q}
-              onChange={(e) => setFilters({ ...filters, q: e.target.value })}
-              placeholder={searchLabel}
-              className="w-full pl-10 pr-4"
-            />
+    <SearchFilterBar
+      variant="embedded"
+      footer={
+        activeCount > 0 ? (
+          <div className="flex flex-wrap items-center gap-2 border-t border-ink-100 pt-2.5 text-xs">
+            <div className="flex items-center gap-1.5 font-semibold text-ink-600">
+              <SlidersHorizontal className="size-3.5 text-brand-600" />
+              <span>Active Filters ({activeCount}):</span>
+            </div>
+
+            {filters.q && (
+              <span className="inline-flex items-center gap-1 rounded-md bg-brand-50 px-2.5 py-1 font-medium text-brand-800 ring-1 ring-inset ring-brand-200">
+                <span>Search: “{filters.q}”</span>
+                <button
+                  type="button"
+                  onClick={() => setFilters({ ...filters, q: '' })}
+                  className="ml-0.5 text-brand-600 hover:text-danger-600"
+                  aria-label="Remove search filter"
+                >
+                  <X className="size-3" />
+                </button>
+              </span>
+            )}
+
+            {filters.type && (
+              <span className="inline-flex items-center gap-1 rounded-md bg-brand-50 px-2.5 py-1 font-medium text-brand-800 ring-1 ring-inset ring-brand-200">
+                <span>Type: {types.find((t) => t.id === filters.type)?.name || filters.type}</span>
+                <button
+                  type="button"
+                  onClick={() => setFilters({ ...filters, type: '' })}
+                  className="ml-0.5 text-brand-600 hover:text-danger-600"
+                  aria-label="Remove document type filter"
+                >
+                  <X className="size-3" />
+                </button>
+              </span>
+            )}
+
+            {filters.origin && (
+              <span className="inline-flex items-center gap-1 rounded-md bg-brand-50 px-2.5 py-1 font-medium text-brand-800 ring-1 ring-inset ring-brand-200">
+                <span>Origin: {filters.origin}</span>
+                <button
+                  type="button"
+                  onClick={() => setFilters({ ...filters, origin: '' })}
+                  className="ml-0.5 text-brand-600 hover:text-danger-600"
+                  aria-label="Remove origin filter"
+                >
+                  <X className="size-3" />
+                </button>
+              </span>
+            )}
+
+            {filters.office && (
+              <span className="inline-flex items-center gap-1 rounded-md bg-brand-50 px-2.5 py-1 font-medium text-brand-800 ring-1 ring-inset ring-brand-200">
+                <span>
+                  Office:{' '}
+                  {filters.office.startsWith('ext:')
+                    ? db.externalOffices.find((e) => `ext:${e.id}` === filters.office)?.shortLabel || filters.office
+                    : OFFICE_LABEL[filters.office as OfficeId] || filters.office}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setFilters({ ...filters, office: '' })}
+                  className="ml-0.5 text-brand-600 hover:text-danger-600"
+                  aria-label="Remove office filter"
+                >
+                  <X className="size-3" />
+                </button>
+              </span>
+            )}
+
+            {filters.status && (
+              <span className="inline-flex items-center gap-1 rounded-md bg-brand-50 px-2.5 py-1 font-medium text-brand-800 ring-1 ring-inset ring-brand-200">
+                <span>Status: {STATUS_FILTER_LABEL[filters.status] || filters.status}</span>
+                <button
+                  type="button"
+                  onClick={() => setFilters({ ...filters, status: '' })}
+                  className="ml-0.5 text-brand-600 hover:text-danger-600"
+                  aria-label="Remove status filter"
+                >
+                  <X className="size-3" />
+                </button>
+              </span>
+            )}
+
+            {(filters.dateFrom || filters.dateTo) && (
+              <span className="inline-flex items-center gap-1 rounded-md bg-brand-50 px-2.5 py-1 font-medium text-brand-800 ring-1 ring-inset ring-brand-200">
+                <span>
+                  Date: {filters.dateFrom ? formatDate(filters.dateFrom) : 'Start'} to{' '}
+                  {filters.dateTo ? formatDate(filters.dateTo) : 'Latest'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setFilters({ ...filters, dateFrom: '', dateTo: '' })}
+                  className="ml-0.5 text-brand-600 hover:text-danger-600"
+                  aria-label="Remove date range filter"
+                >
+                  <X className="size-3" />
+                </button>
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={clearAll}
+              className="ml-1 text-xs font-bold text-brand-700 hover:text-danger-700 hover:underline"
+            >
+              Clear all filters
+            </button>
           </div>
-        </div>
-        {statusList.length > 1 && (
-          <FilterSelect label="Status" value={filters.status} onChange={(v) => setFilters({ ...filters, status: v as Filters['status'] })}>
-            <option value="">All statuses</option>
-            {statusList.map((s) => (
-              <option key={s} value={s}>
-                {STATUS_FILTER_LABEL[s]}
+        ) : undefined
+      }
+    >
+      <FilterSearchInput
+        label="Search"
+        value={filters.q}
+        onChange={(q) => setFilters({ ...filters, q })}
+        placeholder={searchLabel}
+      />
+      <FilterSelectField
+        label="Document type"
+        size="lg"
+        value={filters.type}
+        onChange={(type) => setFilters({ ...filters, type })}
+      >
+        <option value="">All document types</option>
+        {types.map((t) => (
+          <option key={t.id} value={t.id}>
+            {audience === 'all' && isCustomDocumentType(t.id) ? `Others (${t.audience === 'student' ? 'Students' : 'Faculty'})` : t.name}
+          </option>
+        ))}
+      </FilterSelectField>
+      {showOrigin && (
+        <FilterSelectField
+          label="Origin / Unit"
+          size="sm"
+          value={filters.origin}
+          onChange={(v) => setFilters({ ...filters, origin: v as Filters['origin'] })}
+        >
+          <option value="">All Units</option>
+          <option value="CESS">CESS</option>
+          <option value="IDS">IDS</option>
+        </FilterSelectField>
+      )}
+      {showOffice && (
+        <FilterSelectField
+          label="Holding office"
+          value={filters.office}
+          onChange={(office) => setFilters({ ...filters, office })}
+        >
+          <option value="">All offices</option>
+          <optgroup label="College & Reviewing Offices">
+            {ALL_INTERNAL_OFFICES.map((off) => (
+              <option key={off} value={off}>
+                {OFFICE_LABEL[off]}
               </option>
             ))}
-          </FilterSelect>
-        )}
-        <FilterSelect label="Document type" value={filters.type} onChange={(v) => setFilters({ ...filters, type: v })}>
-          <option value="">All document types</option>
-          {types.map((t) => (
-            <option key={t.id} value={t.id}>
-              {audience === 'all' && isCustomDocumentType(t.id) ? `Others (${t.audience === 'student' ? 'Students' : 'Faculty'})` : t.name}
-            </option>
-          ))}
-        </FilterSelect>
-        {showOrigin && (
-          <FilterSelect label="Origin / Unit" value={filters.origin} onChange={(v) => setFilters({ ...filters, origin: v as Filters['origin'] })}>
-            <option value="">All Units</option>
-            <option value="CESS">CESS</option>
-            <option value="IDS">IDS</option>
-          </FilterSelect>
-        )}
-        {showOffice && (
-          <FilterSelect label="Holding office" value={filters.office} onChange={(v) => setFilters({ ...filters, office: v })}>
-            <option value="">All offices</option>
-            <optgroup label="College & Reviewing Offices">
-              {ALL_INTERNAL_OFFICES.map((off) => (
-                <option key={off} value={off}>
-                  {OFFICE_LABEL[off]}
+          </optgroup>
+          {db.externalOffices.length > 0 && (
+            <optgroup label="External Offices">
+              {db.externalOffices.map((ext) => (
+                <option key={ext.id} value={`ext:${ext.id}`}>
+                  {ext.shortLabel}
                 </option>
               ))}
             </optgroup>
-            {db.externalOffices.length > 0 && (
-              <optgroup label="External Offices">
-                {db.externalOffices.map((ext) => (
-                  <option key={ext.id} value={`ext:${ext.id}`}>
-                    {ext.shortLabel}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-          </FilterSelect>
-        )}
-        <FilterSelect label="Order by Date" value={filters.sort} onChange={(v) => setFilters({ ...filters, sort: v as Filters['sort'] })}>
-          <option value="oldest">Oldest first</option>
-          <option value="newest">Newest first (Default)</option>
-        </FilterSelect>
-        {showDateRange && (
-          <>
-            <label className="block w-full min-w-0">
-              <span className="mb-1 block text-xs font-semibold text-ink-600">Submitted from date</span>
-              <Input
-                type="date"
-                value={filters.dateFrom}
-                onChange={(e) => setFilters({ ...filters, dateFrom: e.target.value })}
-                className="h-10 w-full min-w-0 text-sm"
-              />
-            </label>
-            <label className="block w-full min-w-0">
-              <span className="mb-1 block text-xs font-semibold text-ink-600">Submitted to date</span>
-              <Input
-                type="date"
-                value={filters.dateTo}
-                onChange={(e) => setFilters({ ...filters, dateTo: e.target.value })}
-                className="h-10 w-full min-w-0 text-sm"
-              />
-            </label>
-          </>
-        )}
-        {showDateRange && (filters.dateFrom || filters.dateTo || filters.office || filters.status || filters.type || filters.origin || filters.q) && (
-            <button
-              type="button"
-              onClick={() =>
-                setFilters({
-                  ...filters,
-                  q: '',
-                  status: '',
-                  type: '',
-                  origin: '',
-                  office: '',
-                  dateFrom: '',
-                  dateTo: '',
-                })
-              }
-              className="inline-flex h-10 w-full items-center justify-center rounded-lg bg-brand-50/70 px-3.5 text-sm font-semibold text-brand-700 ring-1 ring-inset ring-brand-200 transition-colors hover:bg-brand-100 sm:w-auto"
-            >
-              Reset filters
-            </button>
-        )}
-      </div>
-
-      {/* Active Filter Chips with Individual Clear Controls across Queues and Repositories */}
-      {activeCount > 0 && (
-        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-ink-100 text-xs">
-          <div className="flex items-center gap-1.5 font-semibold text-ink-600">
-            <SlidersHorizontal className="size-3.5 text-brand-600" />
-            <span>Active Filters ({activeCount}):</span>
-          </div>
-
-          {filters.q && (
-            <span className="inline-flex items-center gap-1 rounded-md bg-brand-50 px-2.5 py-1 font-medium text-brand-800 ring-1 ring-inset ring-brand-200">
-              <span>Search: “{filters.q}”</span>
-              <button
-                type="button"
-                onClick={() => setFilters({ ...filters, q: '' })}
-                className="text-brand-600 hover:text-danger-600 ml-0.5"
-                aria-label="Remove search filter"
-              >
-                <X className="size-3" />
-              </button>
-            </span>
           )}
-
-          {filters.status && (
-            <span className="inline-flex items-center gap-1 rounded-md bg-brand-50 px-2.5 py-1 font-medium text-brand-800 ring-1 ring-inset ring-brand-200">
-              <span>Status: {STATUS_FILTER_LABEL[filters.status] || filters.status}</span>
-              <button
-                type="button"
-                onClick={() => setFilters({ ...filters, status: '' })}
-                className="text-brand-600 hover:text-danger-600 ml-0.5"
-                aria-label="Remove status filter"
-              >
-                <X className="size-3" />
-              </button>
-            </span>
-          )}
-
-          {filters.type && (
-            <span className="inline-flex items-center gap-1 rounded-md bg-brand-50 px-2.5 py-1 font-medium text-brand-800 ring-1 ring-inset ring-brand-200">
-              <span>Type: {types.find((t) => t.id === filters.type)?.name || filters.type}</span>
-              <button
-                type="button"
-                onClick={() => setFilters({ ...filters, type: '' })}
-                className="text-brand-600 hover:text-danger-600 ml-0.5"
-                aria-label="Remove document type filter"
-              >
-                <X className="size-3" />
-              </button>
-            </span>
-          )}
-
-          {filters.origin && (
-            <span className="inline-flex items-center gap-1 rounded-md bg-brand-50 px-2.5 py-1 font-medium text-brand-800 ring-1 ring-inset ring-brand-200">
-              <span>Origin: {filters.origin}</span>
-              <button
-                type="button"
-                onClick={() => setFilters({ ...filters, origin: '' })}
-                className="text-brand-600 hover:text-danger-600 ml-0.5"
-                aria-label="Remove origin filter"
-              >
-                <X className="size-3" />
-              </button>
-            </span>
-          )}
-
-          {filters.office && (
-            <span className="inline-flex items-center gap-1 rounded-md bg-brand-50 px-2.5 py-1 font-medium text-brand-800 ring-1 ring-inset ring-brand-200">
-              <span>
-                Office:{' '}
-                {filters.office.startsWith('ext:')
-                  ? db.externalOffices.find((e) => `ext:${e.id}` === filters.office)?.shortLabel || filters.office
-                  : OFFICE_LABEL[filters.office as OfficeId] || filters.office}
-              </span>
-              <button
-                type="button"
-                onClick={() => setFilters({ ...filters, office: '' })}
-                className="text-brand-600 hover:text-danger-600 ml-0.5"
-                aria-label="Remove office filter"
-              >
-                <X className="size-3" />
-              </button>
-            </span>
-          )}
-
-          {(filters.dateFrom || filters.dateTo) && (
-            <span className="inline-flex items-center gap-1 rounded-md bg-brand-50 px-2.5 py-1 font-medium text-brand-800 ring-1 ring-inset ring-brand-200">
-              <span>
-                Date: {filters.dateFrom ? formatDate(filters.dateFrom) : 'Start'} to{' '}
-                {filters.dateTo ? formatDate(filters.dateTo) : 'Latest'}
-              </span>
-              <button
-                type="button"
-                onClick={() => setFilters({ ...filters, dateFrom: '', dateTo: '' })}
-                className="text-brand-600 hover:text-danger-600 ml-0.5"
-                aria-label="Remove date range filter"
-              >
-                <X className="size-3" />
-              </button>
-            </span>
-          )}
-
-          <button
-            type="button"
-            onClick={() =>
-              setFilters({
-                ...filters,
-                q: '',
-                status: '',
-                type: '',
-                origin: '',
-                office: '',
-                dateFrom: '',
-                dateTo: '',
-              })
-            }
-            className="text-xs font-bold text-brand-700 hover:text-danger-700 hover:underline ml-1"
-          >
-            Clear all filters
-          </button>
-        </div>
+        </FilterSelectField>
       )}
-    </div>
-  )
-}
-
-function FilterSelect({ label, value, onChange, children }: { label: string; value: string; onChange: (v: string) => void; children: ReactNode }) {
-  return (
-    <label className="block w-full min-w-0">
-      <span className="mb-1 block text-xs font-semibold text-ink-600">{label}</span>
-      <Select value={value} onChange={(e) => onChange(e.target.value)} className="h-10 w-full min-w-0">
-        {children}
-      </Select>
-    </label>
+      {statusList.length > 1 && (
+        <FilterSelectField
+          label="Status"
+          value={filters.status}
+          onChange={(v) => setFilters({ ...filters, status: v as Filters['status'] })}
+        >
+          <option value="">All statuses</option>
+          {statusList.map((s) => (
+            <option key={s} value={s}>
+              {STATUS_FILTER_LABEL[s]}
+            </option>
+          ))}
+        </FilterSelectField>
+      )}
+      <FilterSelectField
+        label="Order by Date"
+        value={filters.sort}
+        onChange={(v) => setFilters({ ...filters, sort: v as Filters['sort'] })}
+      >
+        <option value="oldest">Oldest first</option>
+        <option value="newest">Newest first (Default)</option>
+      </FilterSelectField>
+      {showDateRange && (
+        <>
+          <FilterDateField
+            label="Submitted from date"
+            value={filters.dateFrom}
+            onChange={(dateFrom) => setFilters({ ...filters, dateFrom })}
+          />
+          <FilterDateField
+            label="Submitted to date"
+            value={filters.dateTo}
+            onChange={(dateTo) => setFilters({ ...filters, dateTo })}
+          />
+        </>
+      )}
+      {activeCount > 0 && <FilterResetButton onClick={clearAll} />}
+    </SearchFilterBar>
   )
 }
 

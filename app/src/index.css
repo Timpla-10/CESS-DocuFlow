@@ -474,6 +474,20 @@
     display: none !important;
   }
 
+  /* Consistent cursor and visual polish for native date & search indicators */
+  input[type="date"]::-webkit-calendar-picker-indicator {
+    cursor: pointer;
+    opacity: 0.72;
+    transition: opacity 150ms ease;
+  }
+  input[type="date"]:hover::-webkit-calendar-picker-indicator,
+  input[type="date"]:focus::-webkit-calendar-picker-indicator {
+    opacity: 1;
+  }
+  input[type="search"]::-webkit-search-cancel-button {
+    cursor: pointer;
+  }
+
   /* Universal sleek modern scrollbars: remove clunky Windows arrows & style thumbs */
   ::-webkit-scrollbar {
     width: 6px;

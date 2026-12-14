@@ -3,6 +3,11 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Field, Select, Textarea } from '../../components/form'
+import {
+  FilterResetButton,
+  FilterSelectField,
+  SearchFilterBar,
+} from '../../components/SearchFilterBar'
 import { useToast } from '../../components/Toast'
 import { Badge, Button, ButtonLink, Card, EmptyState, cn } from '../../components/ui'
 import { formatRoleTitle, type Tone } from '../../content/language'
@@ -98,17 +103,27 @@ export function ConsultationsPage() {
       <div className={cn('grid items-start gap-5', (requestId || requests.length > 0) && 'lg:grid-cols-[minmax(17rem,1fr)_minmax(0,1.7fr)]')}>
         <Card className={cn('min-w-0', !!requestId && 'hidden lg:block')}>
           <section aria-labelledby="consultation-list-title">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink-100 px-4 py-4 sm:px-5">
+            <div className="border-b border-ink-100 px-4 py-4 sm:px-5">
               <h2 id="consultation-list-title" className="text-base font-bold">
                 {isStudent ? 'My requests' : isSecretary ? 'Consultation requests' : 'Assigned requests'}
               </h2>
-              {requests.length > 0 && (
-                <Select aria-label="Filter by consultation status" className="w-auto max-w-full" value={filter} onChange={(event) => setFilter(event.target.value as typeof filter)}>
+            </div>
+            {requests.length > 0 && (
+              <SearchFilterBar variant="embedded">
+                <FilterSelectField
+                  label="Status"
+                  aria-label="Filter by consultation status"
+                  value={filter}
+                  onChange={(val) => setFilter(val as typeof filter)}
+                >
                   <option value="all">All statuses</option>
                   {statuses.map(({ id }) => <option key={id} value={id}>{CONSULTATION_STATUS_LABELS[id]}</option>)}
-                </Select>
-              )}
-            </div>
+                </FilterSelectField>
+                {filter !== 'all' && (
+                  <FilterResetButton onClick={() => setFilter('all')} />
+                )}
+              </SearchFilterBar>
+            )}
             {filtered.length === 0 ? (
               <EmptyState icon={MessagesSquare} title={requests.length ? 'No matching requests' : 'No consultation requests'}>
                 {requests.length ? 'Choose another status to see more requests.' : isStudent ? 'Your submitted requests and replies will appear here.' : 'New requests assigned to you will appear here.'}

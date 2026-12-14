@@ -3,7 +3,6 @@ import {
   Download,
   Edit3,
   FileSpreadsheet,
-  Search,
   ShieldAlert,
   Trash2,
   UploadCloud,
@@ -17,6 +16,12 @@ import { useSearchParams } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { Field, Input, Select } from '../../components/form'
+import {
+  FilterResetButton,
+  FilterSearchInput,
+  FilterSelectField,
+  SearchFilterBar,
+} from '../../components/SearchFilterBar'
 import { useToast } from '../../components/Toast'
 import { Badge, Button, Card, CardHeader, EmptyState, PageHeader, Pagination, Segmented, cn } from '../../components/ui'
 import { ROLE_LABEL } from '../../content/language'
@@ -723,60 +728,55 @@ export function UserManagementPage() {
             description="View, edit roles, and toggle access for all university accounts (@msunaawan.edu.ph)."
           />
 
-          {/* Filter Bar */}
-          <div className="border-b border-ink-100 bg-ink-50/50 p-4">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-400" />
-                <input
-                  type="text"
-                  placeholder="Search ID number, name, email, department..."
-                  value={userSearch}
-                  onChange={(e) => setUserSearch(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-ink-200 bg-white pl-9 pr-3 text-xs text-ink-900 placeholder:text-ink-400 focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
-                />
-              </div>
-
-              <div>
-                <Select
-                  value={roleFilter}
-                  onChange={(e) => setRoleFilter(e.target.value)}
-                  className="h-9 text-xs"
-                >
-                  <option value="all">All Roles ({db.users.length})</option>
-                  {ALL_ROLES.map((r) => (
-                    <option key={r} value={r}>
-                      {ROLE_LABEL[r]}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-
-              <div>
-                <Select
-                  value={originFilter}
-                  onChange={(e) => setOriginFilter(e.target.value)}
-                  className="h-9 text-xs"
-                >
-                  <option value="all">All Units (CESS & IDS)</option>
-                  <option value="CESS">CESS Main Campus</option>
-                  <option value="IDS">Integrated Developmental School (IDS)</option>
-                </Select>
-              </div>
-
-              <div>
-                <Select
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
-                  className="h-9 text-xs"
-                >
-                  <option value="all">All Account Statuses</option>
-                  <option value="active">Active Only</option>
-                  <option value="deactivated">Deactivated Only</option>
-                </Select>
-              </div>
-            </div>
-          </div>
+          {/* Standardized Search & Filter Bar */}
+          <SearchFilterBar variant="embedded">
+            <FilterSearchInput
+              label="Search"
+              placeholder="Search ID number, name, email, department…"
+              value={userSearch}
+              onChange={setUserSearch}
+            />
+            <FilterSelectField
+              label="Role"
+              value={roleFilter}
+              onChange={setRoleFilter}
+            >
+              <option value="all">All Roles ({db.users.length})</option>
+              {ALL_ROLES.map((r) => (
+                <option key={r} value={r}>
+                  {ROLE_LABEL[r]}
+                </option>
+              ))}
+            </FilterSelectField>
+            <FilterSelectField
+              label="Origin / Unit"
+              value={originFilter}
+              onChange={setOriginFilter}
+            >
+              <option value="all">All Units (CESS &amp; IDS)</option>
+              <option value="CESS">CESS Main Campus</option>
+              <option value="IDS">Integrated Developmental School (IDS)</option>
+            </FilterSelectField>
+            <FilterSelectField
+              label="Status"
+              value={statusFilter}
+              onChange={setStatusFilter}
+            >
+              <option value="all">All Account Statuses</option>
+              <option value="active">Active Only</option>
+              <option value="deactivated">Deactivated Only</option>
+            </FilterSelectField>
+            {(userSearch.trim() || roleFilter !== 'all' || originFilter !== 'all' || statusFilter !== 'all') && (
+              <FilterResetButton
+                onClick={() => {
+                  setUserSearch('')
+                  setRoleFilter('all')
+                  setOriginFilter('all')
+                  setStatusFilter('all')
+                }}
+              />
+            )}
+          </SearchFilterBar>
 
           {/* Table */}
           <div className="overflow-x-auto">
@@ -1091,47 +1091,45 @@ export function UserManagementPage() {
               description="Pre-authorized institutional records that activate automatically when the student or faculty member signs up."
             />
 
-            {/* Filter Bar */}
-            <div className="border-b border-ink-100 bg-ink-50/50 p-4">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div className="relative">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-400" />
-                  <input
-                    type="text"
-                    placeholder="Search by ID, name, email..."
-                    value={whitelistSearch}
-                    onChange={(e) => setWhitelistSearch(e.target.value)}
-                    className="h-9 w-full rounded-lg border border-ink-200 bg-white pl-9 pr-3 text-xs text-ink-900 placeholder:text-ink-400 focus:border-brand-500 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <Select
-                    value={whitelistRoleFilter}
-                    onChange={(e) => setWhitelistRoleFilter(e.target.value)}
-                    className="h-9 text-xs"
-                  >
-                    <option value="all">All Roles</option>
-                    <option value="student">Students</option>
-                    <option value="faculty">Faculty</option>
-                  </Select>
-                </div>
-
-                <div>
-                  <Select
-                    value={whitelistTermFilter}
-                    onChange={(e) => setWhitelistTermFilter(e.target.value)}
-                    className="h-9 text-xs"
-                    aria-label="Filter whitelist by academic term"
-                  >
-                    <option value="all">All Academic Terms</option>
-                    {whitelistTerms.map((term) => (
-                      <option key={term} value={term}>{term}</option>
-                    ))}
-                  </Select>
-                </div>
-              </div>
-            </div>
+            {/* Standardized Search & Filter Bar */}
+            <SearchFilterBar variant="embedded">
+              <FilterSearchInput
+                label="Search"
+                placeholder="Search by ID, name, email…"
+                value={whitelistSearch}
+                onChange={setWhitelistSearch}
+              />
+              <FilterSelectField
+                label="Role"
+                size="sm"
+                value={whitelistRoleFilter}
+                onChange={setWhitelistRoleFilter}
+              >
+                <option value="all">All Roles</option>
+                <option value="student">Students</option>
+                <option value="faculty">Faculty</option>
+              </FilterSelectField>
+              <FilterSelectField
+                label="Academic Term"
+                value={whitelistTermFilter}
+                onChange={setWhitelistTermFilter}
+                aria-label="Filter whitelist by academic term"
+              >
+                <option value="all">All Academic Terms</option>
+                {whitelistTerms.map((term) => (
+                  <option key={term} value={term}>{term}</option>
+                ))}
+              </FilterSelectField>
+              {(whitelistSearch.trim() || whitelistRoleFilter !== 'all' || whitelistTermFilter !== 'all') && (
+                <FilterResetButton
+                  onClick={() => {
+                    setWhitelistSearch('')
+                    setWhitelistRoleFilter('all')
+                    setWhitelistTermFilter('all')
+                  }}
+                />
+              )}
+            </SearchFilterBar>
 
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">

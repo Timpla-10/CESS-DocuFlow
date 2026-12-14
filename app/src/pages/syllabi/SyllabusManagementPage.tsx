@@ -12,17 +12,21 @@ import {
   History,
   Info,
   Plus,
-  Search,
   ShieldCheck,
   Trash2,
   Upload,
   UploadCloud,
-  X,
 } from 'lucide-react'
 import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { Field, Input, Select, Textarea } from '../../components/form'
+import {
+  FilterResetButton,
+  FilterSearchInput,
+  FilterSelectField,
+  SearchFilterBar,
+} from '../../components/SearchFilterBar'
 import { SyllabusPreviewModal } from '../../components/SyllabusPreviewModal'
 import { useToast } from '../../components/Toast'
 import {
@@ -543,111 +547,72 @@ export function SyllabusManagementPage() {
           </div>
         </div>
 
-        {/* Filters Toolbar (Shown for catalog and my courses tabs) */}
+        {/* Standardized Search & Filter Bar (Shown for catalog and my courses tabs) */}
         {activeTab !== 'template' && (
-          <div className="border-b border-ink-100 bg-ink-50/50 p-4 sm:px-6">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
-              {/* Search input */}
-              <div className="lg:col-span-2">
-                <label className="mb-1 block text-2xs font-bold uppercase tracking-wider text-ink-600">
-                  Search Course or Instructor
-                </label>
-                <div className="relative">
-                  <Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-ink-400" />
-                  <Input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search by code (e.g. EDUC 101), title, or teacher…"
-                    className="pl-9"
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery('')}
-                      className="absolute right-2.5 top-2.5 text-ink-400 hover:text-ink-600"
-                    >
-                      <X className="size-4" />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Department filter */}
-              <div>
-                <label className="mb-1 block text-2xs font-bold uppercase tracking-wider text-ink-600">
-                  Department
-                </label>
-                <Select
-                  value={selectedDept}
-                  onChange={(e) => setSelectedDept(e.target.value)}
-                  className="w-full text-xs"
-                >
-                  {DEPARTMENTS.map((dept) => (
-                    <option key={dept} value={dept}>
-                      {dept === 'All Departments'
-                        ? 'All Departments'
-                        : dept.replace('Department of ', '')}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-
-              {/* Academic Year */}
-              <div>
-                <label className="mb-1 block text-2xs font-bold uppercase tracking-wider text-ink-600">
-                  Academic Year
-                </label>
-                <Select
-                  value={selectedAy}
-                  onChange={(e) => setSelectedAy(e.target.value)}
-                  className="w-full text-xs"
-                >
-                  {ACADEMIC_YEARS.map((ay) => (
-                    <option key={ay} value={ay}>
-                      AY {ay}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-
-              {/* Semester */}
-              <div>
-                <label className="mb-1 block text-2xs font-bold uppercase tracking-wider text-ink-600">
-                  Semester
-                </label>
-                <Select
-                  value={selectedSem}
-                  onChange={(e) => setSelectedSem(e.target.value)}
-                  className="w-full text-xs"
-                >
-                  {SEMESTERS.map((sem) => (
-                    <option key={sem} value={sem}>
-                      {sem}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-
-              {/* Status filter */}
-              <div>
-                <label className="mb-1 block text-2xs font-bold uppercase tracking-wider text-ink-600">
-                  Syllabus Status
-                </label>
-                <Select
-                  value={statusFilter}
-                  onChange={(e) =>
-                    setStatusFilter(e.target.value as 'all' | 'uploaded' | 'pending')
-                  }
-                  className="w-full text-xs"
-                >
-                  <option value="all">All Statuses ({totalCourses})</option>
-                  <option value="uploaded">Uploaded ({uploadedCount})</option>
-                  <option value="pending">Pending ({pendingCount})</option>
-                </Select>
-              </div>
-            </div>
-          </div>
+          <SearchFilterBar variant="embedded">
+            <FilterSearchInput
+              label="Search"
+              value={searchQuery}
+              onChange={setSearchQuery}
+              placeholder="Search by code (e.g. EDUC 101), title, or teacher…"
+            />
+            <FilterSelectField
+              label="Department"
+              size="lg"
+              value={selectedDept}
+              onChange={setSelectedDept}
+            >
+              {DEPARTMENTS.map((dept) => (
+                <option key={dept} value={dept}>
+                  {dept === 'All Departments'
+                    ? 'All Departments'
+                    : dept.replace('Department of ', '')}
+                </option>
+              ))}
+            </FilterSelectField>
+            <FilterSelectField
+              label="Academic Year"
+              size="sm"
+              value={selectedAy}
+              onChange={setSelectedAy}
+            >
+              {ACADEMIC_YEARS.map((ay) => (
+                <option key={ay} value={ay}>
+                  AY {ay}
+                </option>
+              ))}
+            </FilterSelectField>
+            <FilterSelectField
+              label="Semester"
+              size="sm"
+              value={selectedSem}
+              onChange={setSelectedSem}
+            >
+              {SEMESTERS.map((sem) => (
+                <option key={sem} value={sem}>
+                  {sem}
+                </option>
+              ))}
+            </FilterSelectField>
+            <FilterSelectField
+              label="Status"
+              value={statusFilter}
+              onChange={(val) => setStatusFilter(val as 'all' | 'uploaded' | 'pending')}
+            >
+              <option value="all">All Statuses ({totalCourses})</option>
+              <option value="uploaded">Uploaded ({uploadedCount})</option>
+              <option value="pending">Pending ({pendingCount})</option>
+            </FilterSelectField>
+            {(searchQuery.trim() || selectedDept !== 'All Departments' || statusFilter !== 'all') && (
+              <FilterResetButton
+                onClick={() => {
+                  setSearchQuery('')
+                  setSelectedDept('All Departments')
+                  setStatusFilter('all')
+                }}
+              />
+            )}
+          </SearchFilterBar>
         )}
 
         {/* TAB 1 & 2: Course List View */}

@@ -8,7 +8,6 @@ import {
   GraduationCap,
   Info,
   Plus,
-  Search,
   Trash2,
   Upload,
   UploadCloud,
@@ -19,6 +18,12 @@ import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { StoredFilePreview } from '../../components/ActualFilePreview'
 import { Field, Input, Select, Textarea } from '../../components/form'
+import {
+  FilterResetButton,
+  FilterSearchInput,
+  FilterSelectField,
+  SearchFilterBar,
+} from '../../components/SearchFilterBar'
 import { useToast } from '../../components/Toast'
 import {
   Badge,
@@ -496,125 +501,89 @@ export function TosManagementPage() {
           </div>
         </div>
 
+        {/* Standardized Search & Filter Bar (All Courses & My Courses Views) */}
+        {activeTab !== 'template' && (
+          <SearchFilterBar variant="embedded">
+            <FilterSearchInput
+              label="Search"
+              placeholder="Search by course code, title, or instructor…"
+              value={searchQuery}
+              onChange={setSearchQuery}
+            />
+            <FilterSelectField
+              label="Department"
+              size="lg"
+              value={selectedDept}
+              onChange={setSelectedDept}
+              disabled={isChairperson}
+            >
+              {DEPARTMENTS.map((dept) => (
+                <option key={dept} value={dept}>
+                  {dept}
+                </option>
+              ))}
+            </FilterSelectField>
+            <FilterSelectField
+              label="Academic Year"
+              size="sm"
+              value={selectedAy}
+              onChange={setSelectedAy}
+            >
+              {ACADEMIC_YEARS.map((ay) => (
+                <option key={ay} value={ay}>
+                  AY {ay}
+                </option>
+              ))}
+            </FilterSelectField>
+            <FilterSelectField
+              label="Semester"
+              size="sm"
+              value={selectedSem}
+              onChange={setSelectedSem}
+            >
+              {SEMESTERS.map((sem) => (
+                <option key={sem} value={sem}>
+                  {sem}
+                </option>
+              ))}
+            </FilterSelectField>
+            <FilterSelectField
+              label="Exam Term"
+              size="sm"
+              value={selectedTerm}
+              onChange={setSelectedTerm}
+            >
+              {EXAM_TERMS.map((t) => (
+                <option key={t} value={t}>
+                  {t === 'All Terms' ? 'All Exam Terms' : `${t} Exam`}
+                </option>
+              ))}
+            </FilterSelectField>
+            <FilterSelectField
+              label="Status"
+              value={statusFilter}
+              onChange={(val) => setStatusFilter(val as 'all' | 'uploaded' | 'pending')}
+            >
+              <option value="all">All Courses ({filteredRecords.length})</option>
+              <option value="uploaded">With Uploaded TOS ({filteredRecords.filter((r) => r.hasAny).length})</option>
+              <option value="pending">Pending TOS ({filteredRecords.filter((r) => !r.hasBoth).length})</option>
+            </FilterSelectField>
+            {(searchQuery.trim() || (!isChairperson && selectedDept !== 'All Departments') || selectedTerm !== 'All Terms' || statusFilter !== 'all') && (
+              <FilterResetButton
+                onClick={() => {
+                  setSearchQuery('')
+                  if (!isChairperson) setSelectedDept('All Departments')
+                  setSelectedTerm('All Terms')
+                  setStatusFilter('all')
+                }}
+              />
+            )}
+          </SearchFilterBar>
+        )}
+
         {/* Tab 1 & Tab 2: All Courses & My Courses Views */}
         {activeTab !== 'template' && (
           <div className="space-y-4 p-4 sm:p-6">
-            {/* Filter Bar */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
-              {/* Search */}
-              <div className="lg:col-span-2 relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-400" />
-                <input
-                  type="text"
-                  placeholder="Search by course code, title, or instructor…"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full rounded-xl border border-ink-200 bg-white py-2 pl-9 pr-3 text-xs text-ink-900 placeholder:text-ink-400 focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
-                />
-              </div>
-
-              {/* Department */}
-              <div>
-                <select
-                  value={selectedDept}
-                  onChange={(e) => setSelectedDept(e.target.value)}
-                  disabled={isChairperson}
-                  className="w-full rounded-xl border border-ink-200 bg-white py-2 px-3 text-xs text-ink-900 focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
-                >
-                  {DEPARTMENTS.map((dept) => (
-                    <option key={dept} value={dept}>
-                      {dept}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Academic Year */}
-              <div>
-                <select
-                  value={selectedAy}
-                  onChange={(e) => setSelectedAy(e.target.value)}
-                  className="w-full rounded-xl border border-ink-200 bg-white py-2 px-3 text-xs text-ink-900 focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
-                >
-                  {ACADEMIC_YEARS.map((ay) => (
-                    <option key={ay} value={ay}>
-                      AY {ay}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Semester */}
-              <div>
-                <select
-                  value={selectedSem}
-                  onChange={(e) => setSelectedSem(e.target.value)}
-                  className="w-full rounded-xl border border-ink-200 bg-white py-2 px-3 text-xs text-ink-900 focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
-                >
-                  {SEMESTERS.map((sem) => (
-                    <option key={sem} value={sem}>
-                      {sem}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Exam Term Filter */}
-              <div>
-                <select
-                  value={selectedTerm}
-                  onChange={(e) => setSelectedTerm(e.target.value)}
-                  className="w-full rounded-xl border border-ink-200 bg-white py-2 px-3 text-xs text-ink-900 focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
-                >
-                  {EXAM_TERMS.map((t) => (
-                    <option key={t} value={t}>
-                      {t === 'All Terms' ? 'All Exam Terms' : `${t} Exam`}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {/* Status Quick Filter Pills */}
-            <div className="flex flex-wrap items-center gap-2 border-b border-ink-100 pb-3">
-              <span className="text-2xs font-semibold text-ink-500">Filter Status:</span>
-              <button
-                type="button"
-                onClick={() => setStatusFilter('all')}
-                className={cn(
-                  'rounded-lg px-2.5 py-1 text-2xs font-semibold transition-colors',
-                  statusFilter === 'all'
-                    ? 'bg-brand-600 text-white shadow-2xs'
-                    : 'bg-ink-100 text-ink-700 hover:bg-ink-200',
-                )}
-              >
-                All Courses ({filteredRecords.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setStatusFilter('uploaded')}
-                className={cn(
-                  'rounded-lg px-2.5 py-1 text-2xs font-semibold transition-colors',
-                  statusFilter === 'uploaded'
-                    ? 'bg-success-600 text-white shadow-2xs'
-                    : 'bg-ink-100 text-ink-700 hover:bg-ink-200',
-                )}
-              >
-                With Uploaded TOS ({filteredRecords.filter((r) => r.hasAny).length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setStatusFilter('pending')}
-                className={cn(
-                  'rounded-lg px-2.5 py-1 text-2xs font-semibold transition-colors',
-                  statusFilter === 'pending'
-                    ? 'bg-warning-600 text-white shadow-2xs'
-                    : 'bg-ink-100 text-ink-700 hover:bg-ink-200',
-                )}
-              >
-                Pending TOS ({filteredRecords.filter((r) => !r.hasBoth).length})
-              </button>
-            </div>
 
             {/* Courses & TOS Grid */}
             {filteredRecords.length === 0 ? (

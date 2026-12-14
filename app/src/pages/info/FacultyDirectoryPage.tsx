@@ -1,12 +1,17 @@
-import { Award, BookOpen, Download, Eye, FileText, Info, Search, Trash2, UploadCloud } from 'lucide-react'
+import { Award, BookOpen, Download, Eye, FileText, Info, Trash2, UploadCloud } from 'lucide-react'
 import { useEffect, useState, type ChangeEvent } from 'react'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { Navigate } from 'react-router-dom'
-import { Input } from '../../components/form'
+import {
+  FilterResetButton,
+  FilterSearchInput,
+  FilterSelectField,
+  SearchFilterBar,
+} from '../../components/SearchFilterBar'
 import { SyllabusPreviewModal } from '../../components/SyllabusPreviewModal'
 import { useToast } from '../../components/Toast'
-import { Avatar, Badge, Button, Card, EmptyState, PageHeader, Segmented } from '../../components/ui'
+import { Avatar, Badge, Button, Card, EmptyState, PageHeader } from '../../components/ui'
 import { downloadStoredFile, uploadDirectorySyllabus } from '../../lib/storedFiles'
 import { api, useDb } from '../../data/store'
 import type { FacultyEntry, Subject } from '../../data/types'
@@ -325,34 +330,34 @@ export function FacultyDirectory({ profiles }: {
         </div>
       )}
 
-      {/* Search Input & Secretary Unit Filter */}
-      <Card className="p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="relative min-w-[260px] flex-1 max-w-md">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-ink-400" />
-            <Input
-              type="search"
-              aria-label="Search faculty profiles"
-              placeholder="Search faculty name, department, subject code, or title…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="pl-10 pr-4"
-            />
-          </div>
-          {isSecretary && (
-            <Segmented<'all' | 'CESS' | 'IDS'>
-              label="Unit Selection"
-              value={secretaryUnit}
-              onChange={setSecretaryUnit}
-              options={[
-                { value: 'all', label: 'All Units' },
-                { value: 'CESS', label: 'CESS Collegiate' },
-                { value: 'IDS', label: 'Faculty Directory' },
-              ]}
-            />
-          )}
-        </div>
-      </Card>
+      {/* Standardized Search Input & Secretary Unit Filter */}
+      <SearchFilterBar variant="card">
+        <FilterSearchInput
+          label="Search"
+          placeholder="Search faculty name, department, subject code, or title…"
+          value={search}
+          onChange={setSearch}
+        />
+        {isSecretary && (
+          <FilterSelectField
+            label="Origin / Unit"
+            value={secretaryUnit}
+            onChange={(val) => setSecretaryUnit(val as 'all' | 'CESS' | 'IDS')}
+          >
+            <option value="all">All Units</option>
+            <option value="CESS">CESS Collegiate</option>
+            <option value="IDS">Faculty Directory</option>
+          </FilterSelectField>
+        )}
+        {(search.trim() || (isSecretary && secretaryUnit !== 'all')) && (
+          <FilterResetButton
+            onClick={() => {
+              setSearch('')
+              if (isSecretary) setSecretaryUnit('all')
+            }}
+          />
+        )}
+      </SearchFilterBar>
 
       {/* Directory Grid */}
       {facultyList.length === 0 ? (

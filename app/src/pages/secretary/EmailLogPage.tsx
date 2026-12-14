@@ -2,13 +2,17 @@ import {
   CheckCircle2,
   Mail,
   RefreshCw,
-  Search,
   XCircle,
 } from 'lucide-react'
 import { useState } from 'react'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
-import { Input, Select } from '../../components/form'
+import {
+  FilterResetButton,
+  FilterSearchInput,
+  FilterSelectField,
+  SearchFilterBar,
+} from '../../components/SearchFilterBar'
 import { useToast } from '../../components/Toast'
 import { Badge, Button, Card, EmptyState, PageHeader, Pagination } from '../../components/ui'
 import { api, useDb } from '../../data/store'
@@ -100,37 +104,42 @@ export function EmailLogPage() {
       />
 
       <Card>
-        {/* Filters */}
-        <div className="flex flex-wrap items-center gap-3 border-b border-ink-100 p-4">
-          <div className="relative min-w-[220px] flex-1">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-ink-400" />
-            <Input
-              type="search"
-              placeholder="Search by recipient or subject…"
-              value={search}
-              onChange={(e) => handleSearchChange(e.target.value)}
-              className="pl-10 pr-4"
-            />
-          </div>
-          <Select
+        {/* Standardized Search & Filter Bar */}
+        <SearchFilterBar variant="embedded">
+          <FilterSearchInput
+            label="Search"
+            placeholder="Search by recipient or subject…"
+            value={search}
+            onChange={handleSearchChange}
+          />
+          <FilterSelectField
+            label="Delivery Channel"
             value={filterChannel}
-            onChange={(e) => handleChannelFilterChange(e.target.value as typeof filterChannel)}
-            className="w-48"
+            onChange={(val) => handleChannelFilterChange(val as typeof filterChannel)}
           >
             <option value="all">All Delivery Modes</option>
             <option value="email">Dispatched via Email</option>
             <option value="in_system_only">In-System Only</option>
-          </Select>
-          <Select
+          </FilterSelectField>
+          <FilterSelectField
+            label="Delivery Status"
             value={filterResult}
-            onChange={(e) => handleFilterChange(e.target.value as typeof filterResult)}
-            className="w-40"
+            onChange={(val) => handleFilterChange(val as typeof filterResult)}
           >
             <option value="all">All Dispatches</option>
             <option value="sent">Delivered (Sent)</option>
             <option value="failed">Failed Delivery</option>
-          </Select>
-        </div>
+          </FilterSelectField>
+          {(search.trim() || filterChannel !== 'all' || filterResult !== 'all') && (
+            <FilterResetButton
+              onClick={() => {
+                handleSearchChange('')
+                handleChannelFilterChange('all')
+                handleFilterChange('all')
+              }}
+            />
+          )}
+        </SearchFilterBar>
 
         {/* Notification Table */}
         {notifications.length === 0 ? (

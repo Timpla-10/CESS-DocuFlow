@@ -7,7 +7,6 @@ import {
   Paperclip,
   Pencil,
   Plus,
-  Search,
   Send,
   Trash2,
   UploadCloud,
@@ -18,6 +17,11 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { Field, Input, Select, Textarea } from '../../components/form'
+import {
+  FilterResetButton,
+  FilterSearchInput,
+  SearchFilterBar,
+} from '../../components/SearchFilterBar'
 import { useToast } from '../../components/Toast'
 import {
   Badge,
@@ -412,20 +416,20 @@ export function NoticesPage() {
           />
         ) : null}
 
-        <div role="search" aria-label="Announcements" className="w-full rounded-xl border border-brand-200 bg-brand-50 p-4">
-          <label htmlFor="announcement-search" className="mb-2 block text-sm font-bold text-brand-950">Search announcements</label>
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 size-5 -translate-y-1/2 text-brand-700" aria-hidden />
-            <Input
-              id="announcement-search"
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by keyword, author, or office"
-              className="h-12 pl-11 pr-4 ring-brand-300"
-            />
-          </div>
-        </div>
+        <SearchFilterBar variant="card" role="search" aria-label="Announcements">
+          <FilterSearchInput
+            id="announcement-search"
+            label="Search announcements"
+            value={searchQuery}
+            onChange={setSearchQuery}
+            placeholder="Search by keyword, author, or office"
+          />
+          {searchQuery.trim() && (
+            <FilterResetButton onClick={() => setSearchQuery('')}>
+              Clear search
+            </FilterResetButton>
+          )}
+        </SearchFilterBar>
       </div>
 
       {/* Announcements List */}

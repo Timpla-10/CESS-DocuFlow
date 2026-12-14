@@ -2,7 +2,12 @@ import { ArrowLeft, ArrowRight, FileText, UsersRound } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useUser } from '../../app/session'
-import { Field, Input, Select } from '../../components/form'
+import {
+  FilterResetButton,
+  FilterSearchInput,
+  FilterSelectField,
+  SearchFilterBar,
+} from '../../components/SearchFilterBar'
 import { Avatar, Badge, Button, Card, EmptyState, Spinner, cn } from '../../components/ui'
 import { FriendlyError } from '../../content/language'
 import { canReviewAcademicUnit } from '../../data/academicScopes'
@@ -69,24 +74,32 @@ export function FacultyProfilesOverviewPage() {
         <>
           <div className={cn('grid items-start gap-5', !!ownerId && 'xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]')}>
             <Card className={cn('min-w-0', !!ownerId && 'hidden xl:block')}>
-              <div className="grid gap-3.5 border-b border-ink-100 p-4 sm:grid-cols-3 sm:p-5">
-                <Field label="Search faculty profiles" className="sm:col-span-2">
-                  <Input
-                    type="search"
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                    placeholder="Name, expertise, degree, or credential"
+              <SearchFilterBar variant="embedded">
+                <FilterSearchInput
+                  label="Search faculty profiles"
+                  value={search}
+                  onChange={setSearch}
+                  placeholder="Name, expertise, degree, or credential"
+                />
+                <FilterSelectField
+                  label="Department"
+                  value={department}
+                  onChange={setDepartment}
+                >
+                  <option value="">All departments</option>
+                  {departments.map((item) => (
+                    <option key={item}>{item}</option>
+                  ))}
+                </FilterSelectField>
+                {(search.trim() || department) && (
+                  <FilterResetButton
+                    onClick={() => {
+                      setSearch('')
+                      setDepartment('')
+                    }}
                   />
-                </Field>
-                <Field label="Department">
-                  <Select value={department} onChange={(event) => setDepartment(event.target.value)}>
-                    <option value="">All departments</option>
-                    {departments.map((item) => (
-                      <option key={item}>{item}</option>
-                    ))}
-                  </Select>
-                </Field>
-              </div>
+                )}
+              </SearchFilterBar>
               {visible.length ? <>
                 <p role="status" className="px-4 pt-3 text-sm text-ink-600 sm:px-5">{visible.length} {visible.length === 1 ? 'profile' : 'profiles'}</p>
                 <ul className="divide-y divide-ink-100 px-2 py-2" aria-label="Faculty profiles">

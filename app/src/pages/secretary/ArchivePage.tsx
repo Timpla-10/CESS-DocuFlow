@@ -16,7 +16,6 @@ import {
   Home,
   LayoutGrid,
   List,
-  RotateCcw,
   Search,
   SearchX,
   ShieldCheck,
@@ -28,7 +27,13 @@ import {
   DocumentPreviewModal,
   formatSize,
 } from '../../components/documents'
-import { Input, Select } from '../../components/form'
+import {
+  FilterDateField,
+  FilterResetButton,
+  FilterSearchInput,
+  FilterSelectField,
+  SearchFilterBar,
+} from '../../components/SearchFilterBar'
 import { useToast } from '../../components/Toast'
 import {
   Avatar,
@@ -95,7 +100,6 @@ export function ArchivePage() {
   const [recordStatusFilter, setRecordStatusFilter] = useState<'all' | 'released' | 'rejected'>('all')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
-  const [showDateFilter, setShowDateFilter] = useState(false)
   const [sortOrder, setSortOrder] = useState<ArchiveSortMode>('newest')
 
   useEffect(() => {
@@ -271,7 +275,6 @@ export function ArchivePage() {
     setRecordStatusFilter('all')
     setDateFrom('')
     setDateTo('')
-    setShowDateFilter(false)
     setSortOrder('newest')
     if (groupMode === 'all') {
       setSelectedAcademicYear('all')
@@ -461,7 +464,6 @@ export function ArchivePage() {
                   setRecordStatusFilter('all')
                   setDateFrom('')
                   setDateTo('')
-                  setShowDateFilter(false)
                   setGroupMode('all')
                 }}
                 className={cn(
@@ -516,210 +518,107 @@ export function ArchivePage() {
           </div>
         </div>
 
-        {/* Streamlined Search & Filter Toolbar */}
-        <div className="space-y-3 border-b border-ink-100 bg-white px-5 py-4 sm:px-6">
-          <div className="flex flex-wrap items-end gap-3">
-            {/* Global Search Input */}
-            <div className="relative min-w-[220px] flex-1">
-              <label
-                htmlFor="archive-search"
-                className="mb-1 block text-xs font-semibold text-ink-600"
-              >
-                Search Vault
-              </label>
-              <div className="relative">
-                <Search
-                  className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-ink-400"
-                  aria-hidden
-                />
-                <Input
-                  id="archive-search"
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search title, control no., requester…"
-                  className="pl-10 pr-4"
-                />
-              </div>
-            </div>
-
-            {/* Academic Year Filter (shown in Flat View to avoid duplicating AY Cabinets / Switch Academic Year) */}
-            {groupMode === 'all' && (
-              <label className="block min-w-[155px]">
-                <span className="mb-1 block text-xs font-semibold text-ink-600">
-                  Academic Year
-                </span>
-                <Select
-                  value={selectedAcademicYear ?? 'all'}
-                  onChange={(e) => setSelectedAcademicYear(e.target.value)}
-                  className="h-10"
-                >
-                  <option value="all">All Academic Years</option>
-                  {availableAcademicYears.map((ay) => (
-                    <option key={ay} value={ay}>
-                      AY {ay}
-                    </option>
-                  ))}
-                </Select>
-              </label>
-            )}
-
-            {/* Category / Folder Filter */}
-            <label className="block min-w-[180px]">
-              <span className="mb-1 block text-xs font-semibold text-ink-600">
-                Category
-              </span>
-              <Select
-                value={selectedTypeId ?? ''}
-                onChange={(e) => {
-                  const val = e.target.value
-                  setSelectedTypeId(val ? val : null)
-                }}
-                className="h-10"
-              >
-                <option value="">All Categories ({db.documentTypes.length})</option>
-                {categoryFolders.map((f) => (
-                  <option key={f.docType.id} value={f.docType.id}>
-                    {f.docType.name} ({f.count})
-                  </option>
-                ))}
-              </Select>
-            </label>
-
-            {/* Origin / Unit Filter */}
-            <label className="block min-w-[120px]">
-              <span className="mb-1 block text-xs font-semibold text-ink-600">
-                Unit
-              </span>
-              <Select
-                value={originFilter}
-                onChange={(e) =>
-                  setOriginFilter(e.target.value as '' | 'CESS' | 'IDS')
-                }
-                className="h-10"
-              >
-                <option value="">All Units</option>
-                <option value="CESS">CESS</option>
-                <option value="IDS">IDS</option>
-              </Select>
-            </label>
-
-            {/* Record Outcome Filter */}
-            <label className="block min-w-[145px]">
-              <span className="mb-1 block text-xs font-semibold text-ink-600">
-                Outcome
-              </span>
-              <Select
-                value={recordStatusFilter}
-                onChange={(e) =>
-                  setRecordStatusFilter(e.target.value as 'all' | 'released' | 'rejected')
-                }
-                className="h-10"
-              >
-                <option value="all">All Records</option>
-                <option value="released">Released &amp; Audited</option>
-                <option value="rejected">Disapproved / Rejected</option>
-              </Select>
-            </label>
-
-            {/* Sort Order */}
-            <label className="block min-w-[155px]">
-              <span className="mb-1 block text-xs font-semibold text-ink-600">
-                Sort
-              </span>
-              <Select
-                value={sortOrder}
-                onChange={(e) => setSortOrder(e.target.value as ArchiveSortMode)}
-                className="h-10"
-              >
-                <option value="newest">Newest first</option>
-                <option value="oldest">Oldest first</option>
-                <option value="alpha">Alphabetical (A–Z)</option>
-              </Select>
-            </label>
-
-            {/* Toggleable Date Range Filter */}
-            <button
-              type="button"
-              onClick={() => setShowDateFilter((prev) => !prev)}
-              aria-expanded={showDateFilter || hasDateFilter}
-              className={cn(
-                'inline-flex h-10 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold ring-1 ring-inset transition-colors',
-                showDateFilter || hasDateFilter
-                  ? 'bg-brand-50 text-brand-800 ring-brand-200 hover:bg-brand-100'
-                  : 'bg-white text-ink-700 ring-ink-200 hover:bg-ink-50',
-              )}
-            >
-              <Calendar className="size-3.5" aria-hidden />
-              <span>Date Range</span>
-              {hasDateFilter && <span className="size-1.5 rounded-full bg-brand-600" aria-hidden />}
-            </button>
-          </div>
-
-          {/* Expandable Date Range Inputs */}
-          {(showDateFilter || hasDateFilter) && (
-            <div className="flex flex-wrap items-end gap-3 rounded-xl bg-ink-50/70 p-3 ring-1 ring-inset ring-ink-100">
-              <label className="block">
-                <span className="mb-1 block text-xs font-semibold text-ink-600">
-                  From Date
-                </span>
-                <Input
-                  type="date"
-                  value={dateFrom}
-                  onChange={(e) => setDateFrom(e.target.value)}
-                  className="h-9 text-sm sm:w-44"
-                />
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-xs font-semibold text-ink-600">
-                  To Date
-                </span>
-                <Input
-                  type="date"
-                  value={dateTo}
-                  onChange={(e) => setDateTo(e.target.value)}
-                  className="h-9 text-sm sm:w-44"
-                />
-              </label>
-              {hasDateFilter && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDateFrom('')
-                    setDateTo('')
-                  }}
-                  className="inline-flex h-9 items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-ink-600 hover:bg-ink-100 hover:text-ink-900"
-                >
-                  Clear dates
-                </button>
-              )}
-            </div>
-          )}
-
-          {/* Compact Results Summary & Reset */}
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-            <p className="text-xs font-medium text-ink-500">
+        {/* Standardized Search & Filter Toolbar */}
+        <SearchFilterBar
+          variant="embedded"
+          footer={
+            <p className="border-t border-ink-100 pt-2.5 text-xs font-medium text-ink-500">
               Showing{' '}
               <span className="font-bold text-ink-900">{filteredDocs.length}</span> of{' '}
               <span className="font-bold text-ink-900">{allArchivedDocs.length}</span>{' '}
               permanently archived records
             </p>
+          }
+        >
+          <FilterSearchInput
+            id="archive-search"
+            label="Search Vault"
+            value={searchQuery}
+            onChange={setSearchQuery}
+            placeholder="Search title, control no., requester…"
+          />
 
-            {(hasSearchOrFilter || selectedTypeId) && (
-              <button
-                type="button"
-                onClick={() => {
-                  clearAllFilters()
-                  setSelectedTypeId(null)
-                }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-brand-50 px-3 py-1.5 text-xs font-semibold text-brand-700 ring-1 ring-inset ring-brand-200 hover:bg-brand-100 transition-colors"
-              >
-                <RotateCcw className="size-3.5" aria-hidden />
-                Reset filters
-              </button>
-            )}
-          </div>
-        </div>
+          <FilterSelectField
+            label="Category"
+            size="lg"
+            value={selectedTypeId ?? ''}
+            onChange={(val) => setSelectedTypeId(val ? val : null)}
+          >
+            <option value="">All Categories ({db.documentTypes.length})</option>
+            {categoryFolders.map((f) => (
+              <option key={f.docType.id} value={f.docType.id}>
+                {f.docType.name} ({f.count})
+              </option>
+            ))}
+          </FilterSelectField>
+
+          {groupMode === 'all' && (
+            <FilterSelectField
+              label="Academic Year"
+              value={selectedAcademicYear ?? 'all'}
+              onChange={setSelectedAcademicYear}
+            >
+              <option value="all">All Academic Years</option>
+              {availableAcademicYears.map((ay) => (
+                <option key={ay} value={ay}>
+                  AY {ay}
+                </option>
+              ))}
+            </FilterSelectField>
+          )}
+
+          <FilterSelectField
+            label="Origin / Unit"
+            size="sm"
+            value={originFilter}
+            onChange={(val) => setOriginFilter(val as '' | 'CESS' | 'IDS')}
+          >
+            <option value="">All Units</option>
+            <option value="CESS">CESS</option>
+            <option value="IDS">IDS</option>
+          </FilterSelectField>
+
+          <FilterSelectField
+            label="Outcome"
+            value={recordStatusFilter}
+            onChange={(val) => setRecordStatusFilter(val as 'all' | 'released' | 'rejected')}
+          >
+            <option value="all">All Records</option>
+            <option value="released">Released &amp; Audited</option>
+            <option value="rejected">Disapproved / Rejected</option>
+          </FilterSelectField>
+
+          <FilterSelectField
+            label="Order by Date"
+            value={sortOrder}
+            onChange={(val) => setSortOrder(val as ArchiveSortMode)}
+          >
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="alpha">Alphabetical (A–Z)</option>
+          </FilterSelectField>
+
+          <FilterDateField
+            label="From date"
+            value={dateFrom}
+            onChange={setDateFrom}
+          />
+
+          <FilterDateField
+            label="To date"
+            value={dateTo}
+            onChange={setDateTo}
+          />
+
+          {(hasSearchOrFilter || selectedTypeId) && (
+            <FilterResetButton
+              onClick={() => {
+                clearAllFilters()
+                setSelectedTypeId(null)
+              }}
+            />
+          )}
+        </SearchFilterBar>
 
         {/* ================================================================ */}
         {/* 1. INSIDE FOLDER VIEW (DRILL-DOWN BANNER & FILES)                */}

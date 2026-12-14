@@ -16,7 +16,6 @@ import {
   Plus,
   RefreshCw,
   School,
-  Search,
   Sparkles,
   Trash2,
   UploadCloud,
@@ -27,6 +26,7 @@ import { useMemo, useState, type ChangeEvent, type DragEvent, type FormEvent } f
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { Field, Input } from '../../components/form'
+import { FilterSearchInput } from '../../components/SearchFilterBar'
 import { useToast } from '../../components/Toast'
 import { Badge, Button, Tooltip, cn } from '../../components/ui'
 import { OFFICE_LABEL, SHORT_OFFICE_LABEL } from '../../content/language'
@@ -1309,17 +1309,15 @@ export function CreateDocumentFolderDialog({
                   </div>
 
                   {forms.length > 5 && (
-                    <div className="relative">
-                      <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-ink-400" aria-hidden />
-                      <input
-                        type="text"
+                    <div className="rounded-xl bg-white p-3 ring-1 ring-inset ring-ink-100">
+                      <FilterSearchInput
+                        label="Search added forms"
                         value={formSearch}
-                        onChange={(e) => {
-                          setFormSearch(e.target.value)
+                        onChange={(val) => {
+                          setFormSearch(val)
                           setVisibleLimit(INITIAL_VISIBLE_ROWS)
                         }}
                         placeholder="Search added forms by name, filename, or office…"
-                        className="w-full rounded-lg border border-ink-200 bg-white py-1.5 pl-8 pr-3 text-xs text-ink-900 placeholder:text-ink-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
                       />
                     </div>
                   )}
