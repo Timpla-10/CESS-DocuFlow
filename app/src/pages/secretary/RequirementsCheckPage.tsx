@@ -1,13 +1,20 @@
 import { CheckSquare, Info } from 'lucide-react'
+import { useEffect } from 'react'
+import { useUser } from '../../app/session'
 import { DocumentList, FilterBar, useDocumentFilters } from '../../components/documents'
 import { Callout, Card, EmptyState, PageHeader } from '../../components/ui'
 import { secretaryQueues } from '../../data/selectors'
-import { useDb } from '../../data/store'
+import { api, useDb } from '../../data/store'
 
 export function RequirementsCheckPage() {
+  const user = useUser()
   const db = useDb()
   const { toCheck } = secretaryQueues(db)
   const { filters, setFilters, result, active, clear } = useDocumentFilters(db, toCheck, 'oldest')
+
+  useEffect(() => {
+    void api.refreshDocuments(user).catch(() => undefined)
+  }, [user])
 
   return (
     <div className="space-y-6">

@@ -591,25 +591,27 @@ function StaffDocumentsPage() {
           />
 
           {/* PostgreSQL Supabase Connection & Access Control Badge */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-brand-100 bg-brand-50/50 px-4 py-2.5 text-xs text-brand-900 shadow-2xs">
-            <div className="flex items-center gap-2 font-medium">
-              <span className={cn('flex size-2 rounded-full', isSupabaseSynced ? 'bg-success-500 animate-pulse' : 'bg-brand-500')} />
-              <DatabaseIcon className="size-4 text-brand-700" />
-              <span>
-                Connected to Supabase PostgreSQL <code className="font-mono font-bold text-brand-950">Document_Request</code> records
-                {isSupabaseSynced ? ' (Live Synchronized)' : ' (Authenticated Store Active)'}
-              </span>
+          {user.role !== 'chairperson' && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-brand-100 bg-brand-50/50 px-4 py-2.5 text-xs text-brand-900 shadow-2xs">
+              <div className="flex items-center gap-2 font-medium">
+                <span className={cn('flex size-2 rounded-full', isSupabaseSynced ? 'bg-success-500 animate-pulse' : 'bg-brand-500')} />
+                <DatabaseIcon className="size-4 text-brand-700" />
+                <span>
+                  Connected to Supabase PostgreSQL <code className="font-mono font-bold text-brand-950">Document_Request</code> records
+                  {isSupabaseSynced ? ' (Live Synchronized)' : ' (Authenticated Store Active)'}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 text-2xs text-ink-600">
+                <span className="inline-flex items-center gap-1 rounded bg-white px-2 py-0.5 font-medium ring-1 ring-ink-200">
+                  🔒 Strict{' '}
+                  <TextTooltip description="Row-Level Security: database policy in Supabase PostgreSQL ensuring you can strictly only view your own submitted requests.">
+                    RLS
+                  </TextTooltip>{' '}
+                  Enforced: {user.name} ({user.email})
+                </span>
+              </div>
             </div>
-            <div className="flex items-center gap-2 text-2xs text-ink-600">
-              <span className="inline-flex items-center gap-1 rounded bg-white px-2 py-0.5 font-medium ring-1 ring-ink-200">
-                🔒 Strict{' '}
-                <TextTooltip description="Row-Level Security: database policy in Supabase PostgreSQL ensuring you can strictly only view your own submitted requests.">
-                  RLS
-                </TextTooltip>{' '}
-                Enforced: {user.name} ({user.email})
-              </span>
-            </div>
-          </div>
+          )}
 
           {/* High-priority Action-Needed Banner for Returned Requests */}
           <ActionNeededBanner docs={returnedDocs} />

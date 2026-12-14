@@ -11,7 +11,7 @@ import {
   Send,
   ShieldCheck,
 } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
@@ -24,7 +24,7 @@ import {
   WaitingTime,
   useDocumentFilters,
 } from '../../components/documents'
-import { Field, Textarea } from '../../components/form'
+import { Field, Select, Textarea } from '../../components/form'
 import { useToast } from '../../components/Toast'
 import {
   Avatar,
@@ -53,7 +53,7 @@ import {
   userById,
 } from '../../data/selectors'
 import { api, useDb } from '../../data/store'
-import type { DocRecord } from '../../data/types'
+import type { DocRecord, OfficeId } from '../../data/types'
 import { formatDate, plural } from '../../lib/time'
 
 export function ForReviewPage() {
@@ -77,10 +77,15 @@ export function ForReviewPage() {
   // PB-27: Allowed action controls dialog state
   const [actionDoc, setActionDoc] = useState<DocRecord | null>(null)
   const [actionKind, setActionKind] = useState<ReviewKind>('endorse')
+  const [actionTargetOffice, setActionTargetOffice] = useState<OfficeId>('vcaf')
   const [actionSignatureMethod, setActionSignatureMethod] = useState<'wet' | 'electronic'>('wet')
   const [actionRemarks, setActionRemarks] = useState('')
   const [actionBusy, setActionBusy] = useState(false)
   const [actionErrors, setActionErrors] = useState<{ remarks?: string; signature?: string }>({})
+
+  useEffect(() => {
+    void api.refreshDocuments(user).catch(() => undefined)
+  }, [user])
 
   const handleOpenAction = (doc: DocRecord, initialKind?: ReviewKind) => {
     if (!userOffice) return
@@ -89,8 +94,12 @@ export function ForReviewPage() {
       initialKind && allowed.some((o) => o.kind === initialKind)
         ? initialKind
         : allowed[0]?.kind ?? 'endorse'
+    const higherOpt = allowed.find((o) => o.kind === 'endorse_higher')
     setActionDoc(doc)
     setActionKind(chosen)
+    setActionTargetOffice(
+      higherOpt?.next && ['vcaf', 'ovcsas', 'ovcaa'].includes(higherOpt.next) ? higherOpt.next : 'vcaf',
+    )
     setActionSignatureMethod(user.signatureImage ? 'electronic' : 'wet')
     setActionRemarks('')
     setActionErrors({})
@@ -125,6 +134,7 @@ export function ForReviewPage() {
       await api.recordReview(user, actionDoc.id, {
         kind: actionKind,
         remarks: actionRemarks.trim(),
+        targetOffice: actionKind === 'endorse_higher' ? actionTargetOffice : undefined,
         signatureMethod: isPositiveAction ? actionSignatureMethod : undefined,
         signatureImage: isPositiveAction && actionSignatureMethod === 'electronic' ? user.signatureImage : undefined,
       })
@@ -174,7 +184,7 @@ export function ForReviewPage() {
         eyebrow={eyebrow}
         title={`Documents Awaiting ${officeName} Action`}
         description={`Review, inspect files, endorse, approve, return for correction, or disapprove document requests assigned to your office. Requests are prioritized by date submitted (oldest first).`}
-        actions={<UploadUserSignatureButton user={user} />}
+        actions={user.role !== 'chairperson' ? <UploadUserSignatureButton user={user} /> : undefined}
       />
 
       {/* Turnaround / Delay Alert */}
@@ -381,7 +391,7 @@ export function ForReviewPage() {
                               iconRight={ArrowRight}
                               onClick={() => handleOpenAction(d)}
                             >
-                              Review & Decide
+                              {allowedOpts.some((o) => o.kind === 'approve') ? 'Approve / Decide' : 'Verify & Endorse'}
                             </Button>
                             {allowedOpts.some((o) => o.kind === 'return') && (
                               <Button
@@ -463,7 +473,9 @@ export function ForReviewPage() {
                         onClick={() => handleOpenAction(d)}
                         className="flex-1 justify-center"
                       >
-                        Review & Decide
+                        {userOffice && reviewOptions(db, d, userOffice).some((o) => o.kind === 'approve')
+                          ? 'Approve / Decide'
+                          : 'Verify & Endorse'}
                       </Button>
                     </div>
                   </div>
@@ -593,9 +605,9 @@ export function ForReviewPage() {
                           {opt.kind === 'endorse'
                             ? `Endorse to Next Office (${opt.next ? OFFICE_LABEL[opt.next] : 'Next Office'})`
                             : opt.kind === 'endorse_higher'
-                            ? `Endorse Higher (${opt.next ? OFFICE_LABEL[opt.next] : 'Higher Authority'})`
+                            ? 'Endorse to Higher Office (OVCAF / OVCSAS / OVCAA)'
                             : opt.kind === 'approve'
-                            ? 'Grant Official Approval'
+                            ? 'Approve Document'
                             : opt.kind === 'return'
                             ? 'Return to Requester for Correction'
                             : 'Disapprove & Reject Request'}
@@ -604,7 +616,7 @@ export function ForReviewPage() {
                           {opt.kind === 'endorse' || opt.kind === 'endorse_higher'
                             ? 'Recommends approval and automatically routes document to next authority.'
                             : opt.kind === 'approve'
-                            ? 'Final collegiate endorsement. Proceeds to document release desk.'
+                            ? 'Records official approval and routes document to College Secretary for release.'
                             : opt.kind === 'return'
                             ? 'Unlocks submission for requester to edit details and replace files.'
                             : 'Formally closes and disapproves request.'}
@@ -615,6 +627,23 @@ export function ForReviewPage() {
                 })}
               </div>
             </div>
+
+            {actionKind === 'endorse_higher' && (
+              <Field
+                label="Target Higher Approving Office"
+                required
+                hint="Choose the university office that should review and act on this document next."
+              >
+                <Select
+                  value={actionTargetOffice}
+                  onChange={(e) => setActionTargetOffice(e.target.value as OfficeId)}
+                >
+                  <option value="vcaf">OVCAF (Vice Chancellor for Administration &amp; Finance)</option>
+                  <option value="ovcsas">OVCSAS (Vice Chancellor for Student Affairs &amp; Services)</option>
+                  <option value="ovcaa">OVCAA (Vice Chancellor for Academic Affairs)</option>
+                </Select>
+              </Field>
+            )}
 
             {/* Wet Signature vs Electronic Signature Choice */}
             {(actionKind === 'approve' || actionKind === 'endorse' || actionKind === 'endorse_higher') && (

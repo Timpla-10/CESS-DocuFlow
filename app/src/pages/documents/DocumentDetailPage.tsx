@@ -23,7 +23,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react'
-import { useState, type ChangeEvent, type FormEvent } from 'react'
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
@@ -68,7 +68,7 @@ import { ACCEPTED_EXT, MAX_FILE_MB, reviewOptions, type NewFile, type ReviewKind
 import { daysWaiting, isDelayed, typeOf, userById } from '../../data/selectors'
 import { feedbackForDocument } from '../../data/serviceFeedback'
 import { api, useDb } from '../../data/store'
-import { EXTERNAL_RETURN_OUTCOMES, type ExternalOfficeId, type ExternalReturnOutcome } from '../../data/types'
+import { EXTERNAL_RETURN_OUTCOMES, type ExternalOfficeId, type ExternalReturnOutcome, type OfficeId } from '../../data/types'
 import { formatDate, formatDateTime, plural } from '../../lib/time'
 import { checkDocumentAccess, downloadPermittedDocument, generateNonPublicSecureLink } from '../../lib/documentSecurity'
 
@@ -82,6 +82,21 @@ export function DocumentDetailPage() {
   const navigate = useNavigate()
 
   const doc = db.documents.find((d) => d.id === id)
+  const [loadingDoc, setLoadingDoc] = useState(() => !doc && Boolean(id))
+
+  useEffect(() => {
+    if (!id) return
+    let active = true
+    void api
+      .refreshDocumentById(id)
+      .catch(() => null)
+      .finally(() => {
+        if (active) setLoadingDoc(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [id, user.id])
 
   // Sub-dialog states
   const [isPreviewModalOpen, setIsPreviewModalOpen] = useState(false)
@@ -113,6 +128,7 @@ export function DocumentDetailPage() {
 
   // Review Office form state
   const [reviewKind, setReviewKind] = useState<ReviewKind>('endorse')
+  const [reviewTargetOffice, setReviewTargetOffice] = useState<OfficeId>('vcaf')
   const [reviewSignatureMethod, setReviewSignatureMethod] = useState<'wet' | 'electronic'>('wet')
   const [reviewRemarks, setReviewRemarks] = useState('')
   const [reviewBusy, setReviewBusy] = useState(false)
@@ -149,6 +165,13 @@ export function DocumentDetailPage() {
   const [copiedLink, setCopiedLink] = useState(false)
 
   if (!doc) {
+    if (loadingDoc) {
+      return (
+        <Card className="mx-auto mt-8 max-w-lg p-8 text-center">
+          <p className="text-sm font-medium text-ink-600">Loading document details…</p>
+        </Card>
+      )
+    }
     return (
       <Card className="mx-auto mt-8 max-w-lg p-8 text-center">
         <AlertCircle className="mx-auto size-10 text-danger-500" />
@@ -293,7 +316,11 @@ export function DocumentDetailPage() {
       initialKind && allowedReviewOpts.some((o) => o.kind === initialKind)
         ? initialKind
         : allowedReviewOpts[0]?.kind ?? 'endorse'
+    const higherOpt = allowedReviewOpts.find((o) => o.kind === 'endorse_higher')
     setReviewKind(defaultKind)
+    setReviewTargetOffice(
+      higherOpt?.next && ['vcaf', 'ovcsas', 'ovcaa'].includes(higherOpt.next) ? higherOpt.next : 'vcaf',
+    )
     setReviewSignatureMethod(user.signatureImage ? 'electronic' : 'wet')
     setReviewRemarks('')
     setReviewErrors({})
@@ -459,6 +486,7 @@ export function DocumentDetailPage() {
       await api.recordReview(user, doc.id, {
         kind: reviewKind,
         remarks: reviewRemarks,
+        targetOffice: reviewKind === 'endorse_higher' ? reviewTargetOffice : undefined,
         signatureMethod: isPositiveReview ? reviewSignatureMethod : undefined,
         signatureImage: isPositiveReview && reviewSignatureMethod === 'electronic' ? user.signatureImage : undefined,
       })
@@ -1190,9 +1218,34 @@ export function DocumentDetailPage() {
                 )}
 
                 {isReviewerForDoc && (
-                  <Button onClick={() => handleOpenReview()} icon={UserCheck}>
-                    Review & Record Decision
-                  </Button>
+                  <>
+                    {allowedReviewOpts.some((o) => o.kind === 'approve') && (
+                      <Button onClick={() => handleOpenReview('approve')} icon={CheckCircle2}>
+                        Approve Document
+                      </Button>
+                    )}
+                    {allowedReviewOpts.some((o) => o.kind === 'endorse') && (
+                      <Button
+                        variant={allowedReviewOpts.some((o) => o.kind === 'approve') ? 'secondary' : 'primary'}
+                        onClick={() => handleOpenReview('endorse')}
+                        icon={allowedReviewOpts.some((o) => o.kind === 'approve') ? UserCheck : CheckCircle2}
+                      >
+                        {allowedReviewOpts.some((o) => o.kind === 'approve')
+                          ? 'Endorse to Chancellor'
+                          : 'Verify & Endorse'}
+                      </Button>
+                    )}
+                    {allowedReviewOpts.some((o) => o.kind === 'endorse_higher') && (
+                      <Button variant="secondary" onClick={() => handleOpenReview('endorse_higher')} icon={UserCheck}>
+                        Endorse to Higher Office
+                      </Button>
+                    )}
+                    {allowedReviewOpts.some((o) => o.kind === 'return' || o.kind === 'reject') && (
+                      <Button variant="secondary" onClick={() => handleOpenReview('return')} icon={RotateCcw}>
+                        Return / Disapprove
+                      </Button>
+                    )}
+                  </>
                 )}
 
                 {canSecretaryFinalize && (
@@ -1892,7 +1945,7 @@ export function DocumentDetailPage() {
                       {opt.kind === 'approve'
                         ? 'Final office approval — route to Secretary for release'
                         : opt.kind === 'endorse_higher'
-                        ? `Route to ${docType?.higherApproval.map((o) => OFFICE_LABEL[o]).join(' & ')}`
+                        ? `Forward to OVCAF, OVCSAS, or OVCAA for higher approval`
                         : `Forward to ${opt.next ? OFFICE_LABEL[opt.next] : 'next reviewing office'}`}
                     </span>
                   </button>
@@ -1947,6 +2000,23 @@ export function DocumentDetailPage() {
               )}
             </div>
           </div>
+
+          {reviewKind === 'endorse_higher' && (
+            <Field
+              label="Target Higher Approving Office"
+              required
+              hint="Choose the university office that should review and act on this document next."
+            >
+              <Select
+                value={reviewTargetOffice}
+                onChange={(e) => setReviewTargetOffice(e.target.value as OfficeId)}
+              >
+                <option value="vcaf">OVCAF (Vice Chancellor for Administration &amp; Finance)</option>
+                <option value="ovcsas">OVCSAS (Vice Chancellor for Student Affairs &amp; Services)</option>
+                <option value="ovcaa">OVCAA (Vice Chancellor for Academic Affairs)</option>
+              </Select>
+            </Field>
+          )}
 
           {(reviewKind === 'approve' || reviewKind === 'endorse' || reviewKind === 'endorse_higher') && (
             <SignatureMethodSelector

@@ -725,8 +725,16 @@ export function reviewOptions(db: Database, doc: DocRecord, office: OfficeId): R
   const type = getType(db, doc.typeId)
   const nextStep = doc.route[doc.routeIndex + 1]
   const opts: ReviewOption[] = []
-  if (office === 'dean' && type.higherApproval.length > 0) {
-    opts.push({ kind: 'endorse_higher', next: type.higherApproval[0] })
+  if (office === 'dean') {
+    const defaultHigher: OfficeId =
+      type.higherApproval.find((o) => o === 'vcaf' || o === 'ovcsas' || o === 'ovcaa') ??
+      (nextStep && nextStep.stage === 'review' ? nextStep.office : 'vcaf')
+    opts.push({ kind: 'approve' })
+    opts.push({ kind: 'endorse_higher', next: defaultHigher })
+  } else if (office === 'vcaf' || office === 'ovcsas') {
+    opts.push({ kind: 'approve' })
+    opts.push({ kind: 'endorse', next: nextStep && nextStep.stage === 'review' ? nextStep.office : 'chancellor' })
+  } else if (office === 'chancellor') {
     opts.push({ kind: 'approve' })
   } else if (nextStep && nextStep.stage === 'review') {
     opts.push({ kind: 'endorse', next: nextStep.office })
@@ -745,6 +753,7 @@ export function recordReview(
   input: {
     kind: ReviewKind
     remarks: string
+    targetOffice?: OfficeId
     signatureMethod?: 'wet' | 'electronic'
     signatureImage?: string
   },
@@ -783,10 +792,20 @@ export function recordReview(
   }
 
   if (input.kind === 'endorse_higher') {
-    // REQ-ROUTE-5: Dean marks higher approval → continue to OVCAA / Office of the Chancellor.
+    // REQ-ROUTE-5: Dean marks higher approval → continue to OVCAF / OVCSAS / OVCAA & Office of the Chancellor.
     const type = getType(db, doc.typeId)
-    const extra: RouteStep[] = type.higherApproval.map((o) => ({ office: o, stage: 'review' as const }))
-    doc.route.splice(doc.routeIndex + 1, 0, ...extra)
+    const higherOffices: OfficeId[] = input.targetOffice
+      ? [input.targetOffice, ...(input.targetOffice !== 'chancellor' ? (['chancellor'] as OfficeId[]) : [])]
+      : type.higherApproval.length > 0
+        ? type.higherApproval
+        : ['vcaf', 'chancellor']
+    const existingAfter = new Set(doc.route.slice(doc.routeIndex + 1).map((s) => s.office))
+    const extra: RouteStep[] = higherOffices
+      .filter((o) => !existingAfter.has(o))
+      .map((o) => ({ office: o, stage: 'review' as const }))
+    if (extra.length > 0) {
+      doc.route.splice(doc.routeIndex + 1, 0, ...extra)
+    }
   }
 
   const signatureMethod = input.signatureMethod

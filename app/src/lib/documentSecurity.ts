@@ -50,7 +50,7 @@ export function checkDocumentAccess(user: User, doc: DocRecord): DocumentAccessC
 
   // 3. Authorized Reviewing Office in Routing Chain
   const userOffice = ROLE_OFFICE[user.role]
-  if (userOffice && doc.route.some((step) => step.office === userOffice)) {
+  if (userOffice && (doc.currentOffice === userOffice || doc.route.some((step) => step.office === userOffice))) {
     const officeName = OFFICE_LABEL[userOffice] || userOffice
     return {
       permitted: true,

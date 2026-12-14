@@ -2,7 +2,7 @@
  * Form controls. Every field has a VISIBLE label (never placeholder-only),
  * optional helper text, and an error message shown right beside the field.
  */
-import { AlertCircle, ChevronDown } from 'lucide-react'
+import { AlertCircle, ChevronDown, Eye, EyeOff } from 'lucide-react'
 import { cloneElement, forwardRef, isValidElement, useId, useState, type ComponentPropsWithRef, type InputHTMLAttributes, type ReactElement, type ReactNode, type SelectHTMLAttributes } from 'react'
 import { cn, InfoTooltip, TextTooltip, Tooltip, type TextTooltipProps, type TooltipProps } from './ui'
 
@@ -64,8 +64,36 @@ const controlBase =
   'placeholder:text-ink-400 hover:ring-ink-300 focus:outline-none focus:ring-2 focus:ring-brand-500 ' +
   'aria-invalid:ring-2 aria-invalid:ring-danger-500 aria-invalid:border-danger-500 aria-invalid:bg-danger-50/40 aria-invalid:focus:ring-danger-500 aria-invalid:focus:border-danger-600 disabled:bg-ink-50 disabled:text-ink-500'
 
-export function Input({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
-  return <input className={cn(controlBase, 'h-10 px-3.5', className)} {...rest} />
+function PasswordInputField({ className, disabled, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
+  const [visible, setVisible] = useState(false)
+  const widthClass = className?.match(/\b(w-\S+|min-w-\S+|max-w-\S+)\b/g)?.join(' ')
+  return (
+    <div className={cn('relative', widthClass || 'w-full')}>
+      <input
+        {...rest}
+        type={visible ? 'text' : 'password'}
+        disabled={disabled}
+        className={cn(controlBase, 'h-10 pl-3.5 pr-11', className)}
+      />
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => setVisible((prev) => !prev)}
+        aria-label={visible ? 'Hide password' : 'Show password'}
+        aria-pressed={visible}
+        className="absolute right-2.5 top-1/2 grid size-7 -translate-y-1/2 cursor-pointer place-items-center rounded-full text-ink-500 transition-colors hover:bg-ink-100 hover:text-ink-800 focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:pointer-events-none disabled:opacity-45"
+      >
+        {visible ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
+      </button>
+    </div>
+  )
+}
+
+export function Input({ className, type, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
+  if (type === 'password') {
+    return <PasswordInputField className={className} {...rest} />
+  }
+  return <input type={type} className={cn(controlBase, 'h-10 px-3.5', className)} {...rest} />
 }
 
 export function Textarea({ className, rows = 4, ...rest }: ComponentPropsWithRef<'textarea'>) {

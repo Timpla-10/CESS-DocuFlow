@@ -227,6 +227,29 @@ export function navFor(role: Role): NavSection[] {
         },
       ]
     case 'chairperson':
+      return [
+        {
+          items: [
+            {
+              to: '/app/dashboard',
+              label: 'Dashboard',
+              icon: LayoutDashboard,
+              count: (db, u) => reviewInbox(db, u).length,
+              countTone: 'warning',
+            },
+            {
+              to: '/app/my-documents',
+              label: 'Document Repository',
+              icon: FolderOpen,
+            },
+            consultations,
+          ],
+        },
+        {
+          heading: 'College information',
+          items: [notices, directory],
+        },
+      ]
     case 'ovcaa':
     case 'vcaf':
     case 'ovcsas':
@@ -249,7 +272,6 @@ export function navFor(role: Role): NavSection[] {
             consultations,
             syllabiNav,
             tosNav,
-            ...(role === 'chairperson' ? [classRecords] : []),
           ],
         },
         {

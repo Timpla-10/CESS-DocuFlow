@@ -4,7 +4,7 @@
 import { useSyncExternalStore } from 'react'
 import { FriendlyError, MESSAGES, docAcademicYear, fiscalYearForDate } from '../content/language'
 import { API_BASE_URL, apiFetch, assertApiConfigured, postJson, requestJson, storeAuthToken } from '../lib/authApi'
-import { clearSupabaseQueryCache, fetchRequesterDocumentRequests, invalidateSupabaseDocumentsCache, invalidateSupabaseSyllabiCache, mapSupabaseToDocRecord, syncFolderArchive, syncFolderCreate, syncFolderDelete, syncFolderUpdate, syncUserAvatar, syncUserSignature, type SupabaseDocumentRequest } from '../lib/supabase'
+import { clearSupabaseQueryCache, fetchDocumentById, fetchRequesterDocumentRequests, invalidateSupabaseDocumentsCache, invalidateSupabaseSyllabiCache, mapSupabaseToDocRecord, syncFolderArchive, syncFolderCreate, syncFolderDelete, syncFolderUpdate, syncUserAvatar, syncUserSignature, type SupabaseDocumentRequest } from '../lib/supabase'
 import { respondToConsultation, submitConsultation } from './consultations'
 import { createCustomDocumentTypes, isCustomDocumentType } from './customDocumentTypes'
 import * as engine from './engine'
@@ -725,27 +725,111 @@ export const api = {
     return mutate((d, at) => engine.resubmit(d, user, docId, input, at))
   },
 
-  signDocument: (user: User, documentId: string, input: Parameters<typeof engine.signDocument>[3]) => {
+  signDocument: async (user: User, documentId: string, input: Parameters<typeof engine.signDocument>[3]) => {
     invalidateSupabaseDocumentsCache()
+    if (API_BASE_URL) {
+      await requestJson(`/api/documents/${encodeURIComponent(documentId)}/signatures`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ signature: input.image }),
+      })
+      const refreshed = await fetchDocumentById(documentId).catch(() => null)
+      if (refreshed) {
+        await mutate((draft) => {
+          const idx = draft.documents.findIndex((d) => d.id === refreshed.id)
+          if (idx === -1) draft.documents.unshift(refreshed)
+          else draft.documents[idx] = { ...draft.documents[idx], ...refreshed }
+          return refreshed
+        }, true)
+        return refreshed
+      }
+    }
     return mutate((draft, at) => engine.signDocument(draft, user, documentId, input, at), true)
   },
 
-  checkRequirements: (user: User, docId: string, input: { decision?: 'complete' | 'return' | 'reject'; missing: string[]; reasons: string }) => {
+  checkRequirements: async (
+    user: User,
+    docId: string,
+    input: { decision?: 'complete' | 'return' | 'reject'; missing: string[]; reasons: string },
+  ) => {
     invalidateSupabaseDocumentsCache()
+    if (API_BASE_URL) {
+      const payload = await requestJson<{ document?: SupabaseDocumentRequest }>(
+        `/api/documents/${encodeURIComponent(docId)}/check`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            decision: input.decision ?? 'complete',
+            remarks: input.reasons,
+            missing: input.missing,
+          }),
+        },
+      )
+      if (!payload.document?.document_id) {
+        throw new FriendlyError('The server did not confirm the verification decision.')
+      }
+      const mapped = mapSupabaseToDocRecord(payload.document)
+      return mutate((d) => {
+        const idx = d.documents.findIndex((item) => item.id === mapped.id)
+        if (idx === -1) d.documents.unshift(mapped)
+        else d.documents[idx] = { ...d.documents[idx], ...mapped }
+        return mapped
+      }, true)
+    }
     return mutate((d, at) => engine.checkRequirements(d, user, docId, input, at))
   },
 
-  recordReview: (
+  recordReview: async (
     user: User,
     docId: string,
     input: {
       kind: engine.ReviewKind
       remarks: string
+      targetOffice?: OfficeId
       signatureMethod?: 'wet' | 'electronic'
       signatureImage?: string
     },
   ) => {
     invalidateSupabaseDocumentsCache()
+    if (API_BASE_URL) {
+      const BACKEND_OFFICE_NAME: Record<OfficeId, string> = {
+        secretary: 'College Secretary',
+        chairperson: 'Department Chairperson',
+        ids_principal: 'IDS Principal',
+        dean: 'College Dean',
+        ovcaa: 'OVCAA',
+        vcaf: 'VCAF',
+        ovcsas: 'OVCSAS',
+        chancellor: 'Office of the Chancellor',
+      }
+      const payload = await requestJson<{ document?: SupabaseDocumentRequest }>(
+        `/api/documents/${encodeURIComponent(docId)}/review`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: input.kind,
+            remarks: input.remarks,
+            ...(input.targetOffice ? { nextOfficeName: BACKEND_OFFICE_NAME[input.targetOffice] } : {}),
+            ...(input.signatureMethod ? { signatureMethod: input.signatureMethod } : {}),
+            ...(input.signatureMethod === 'electronic' && input.signatureImage
+              ? { signature: input.signatureImage }
+              : {}),
+          }),
+        },
+      )
+      if (!payload.document?.document_id) {
+        throw new FriendlyError('The server did not confirm the review decision.')
+      }
+      const refreshed = (await fetchDocumentById(docId).catch(() => null)) ?? mapSupabaseToDocRecord(payload.document)
+      return mutate((d) => {
+        const idx = d.documents.findIndex((item) => item.id === refreshed.id)
+        if (idx === -1) d.documents.unshift(refreshed)
+        else d.documents[idx] = { ...d.documents[idx], ...refreshed }
+        return refreshed
+      }, true)
+    }
     return mutate((d, at) => engine.recordReview(d, user, docId, input, at))
   },
 
@@ -777,13 +861,47 @@ export const api = {
     return mutate((d, at) => engine.recordExternalReturn(d, user, docId, input, at))
   },
 
-  markReady: (user: User, docId: string) => {
+  markReady: async (user: User, docId: string) => {
     invalidateSupabaseDocumentsCache()
+    if (API_BASE_URL) {
+      const payload = await requestJson<{ document?: SupabaseDocumentRequest }>(
+        `/api/documents/${encodeURIComponent(docId)}/ready`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) },
+      )
+      if (payload.document?.document_id) {
+        const mapped = mapSupabaseToDocRecord(payload.document)
+        return mutate((d) => {
+          const idx = d.documents.findIndex((item) => item.id === mapped.id)
+          if (idx === -1) d.documents.unshift(mapped)
+          else d.documents[idx] = { ...d.documents[idx], ...mapped }
+          return mapped
+        }, true)
+      }
+    }
     return mutate((d, at) => engine.markReady(d, user, docId, at))
   },
 
-  recordRelease: (user: User, docId: string, input: { receivedBy: string; signedFile?: engine.NewFile }) => {
+  recordRelease: async (user: User, docId: string, input: { receivedBy: string; signedFile?: engine.NewFile }) => {
     invalidateSupabaseDocumentsCache()
+    if (API_BASE_URL) {
+      const payload = await requestJson<{ document?: SupabaseDocumentRequest }>(
+        `/api/documents/${encodeURIComponent(docId)}/release`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ receivedBy: input.receivedBy }),
+        },
+      )
+      if (payload.document?.document_id) {
+        const mapped = mapSupabaseToDocRecord(payload.document)
+        return mutate((d) => {
+          const idx = d.documents.findIndex((item) => item.id === mapped.id)
+          if (idx === -1) d.documents.unshift(mapped)
+          else d.documents[idx] = { ...d.documents[idx], ...mapped }
+          return mapped
+        }, true)
+      }
+    }
     return mutate((d, at) => engine.recordRelease(d, user, docId, input, at))
   },
 
@@ -1357,6 +1475,21 @@ export const api = {
         draft.documents = [...merged.values()]
       },
     )
+  },
+
+  /** Hydrate a single document (with full attachments, history, and signatures) from the backend. */
+  refreshDocumentById: async (docId: string) => {
+    const document = await fetchDocumentById(docId)
+    if (!document) return null
+    await mutateIfChanged(
+      (state) => state.documents,
+      (draft) => {
+        const idx = draft.documents.findIndex((item) => item.id === document.id)
+        if (idx === -1) draft.documents.unshift(document)
+        else draft.documents[idx] = { ...draft.documents[idx], ...document }
+      },
+    )
+    return document
   },
 
   /** REQ-REQT-1, REQ-REQT-10, REQ-ROUTE-1: Save document type checklist, template, and CESS/IDS routes. */

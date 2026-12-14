@@ -122,6 +122,24 @@ export interface SupabaseDocumentRequest {
     uploaded_by?: string
     is_signed_copy?: boolean
   }>
+  signatures?: Array<{
+    id?: string
+    signature_id?: string
+    signerId?: string
+    signer_id?: string
+    signerName?: string
+    signer_name?: string
+    office?: string
+    officeName?: string
+    office_name?: string
+    signedAt?: string
+    signed_at?: string
+    revision?: number
+    revision_no?: number
+    image?: string
+    signatureUrl?: string
+    previewUrl?: string
+  }>
 }
 
 /** Status mapping between Supabase PostgreSQL enum and DocRecord status */
@@ -146,17 +164,49 @@ export const STATUS_TO_SUPABASE: Record<Status, SupabaseDocumentRequest['current
   released: 'Released',
 }
 
-/** Office name to internal OfficeId mapping */
+/** Office name to internal OfficeId mapping (case-insensitive alias resolver) */
 const OFFICE_NAME_TO_ID: Record<string, OfficeId> = {
-  'College Secretary': 'secretary',
-  'Department Chairperson': 'chairperson',
-  'IDS Principal': 'ids_principal',
-  'College Dean': 'dean',
-  OVCAA: 'ovcaa',
-  VCAF: 'vcaf',
-  OVCAF: 'vcaf',
-  OVCSAS: 'ovcsas',
-  'Office of the Chancellor': 'chancellor',
+  'college secretary': 'secretary',
+  'office of the college secretary': 'secretary',
+  secretary: 'secretary',
+  'department chairperson': 'chairperson',
+  chairperson: 'chairperson',
+  'ids principal': 'ids_principal',
+  ids_principal: 'ids_principal',
+  'college dean': 'dean',
+  'office of the college dean': 'dean',
+  dean: 'dean',
+  ovcaa: 'ovcaa',
+  'office of the vice chancellor for academic affairs': 'ovcaa',
+  vcaf: 'vcaf',
+  ovcaf: 'vcaf',
+  'vcaf / finance': 'vcaf',
+  'office of the vice chancellor for administration and finance': 'vcaf',
+  ovcsas: 'ovcsas',
+  'office of the vice chancellor for student affairs and services': 'ovcsas',
+  'office of the chancellor': 'chancellor',
+  chancellor: 'chancellor',
+}
+
+function resolveOfficeId(officeName?: string | null, officeId?: number | null): OfficeId | null {
+  if (officeName) {
+    const mapped = OFFICE_NAME_TO_ID[officeName.trim().toLowerCase()]
+    if (mapped) return mapped
+  }
+  if (officeId) {
+    const idMap: Record<number, OfficeId> = {
+      1: 'secretary',
+      2: 'chairperson',
+      3: 'ids_principal',
+      4: 'dean',
+      5: 'ovcaa',
+      6: 'vcaf',
+      7: 'chancellor',
+      8: 'ovcsas',
+    }
+    return idMap[officeId] || null
+  }
+  return null
 }
 
 /**
@@ -182,23 +232,10 @@ export function mapSupabaseToDocRecord(
     (t) => t.id === typeId || t.name.toLowerCase() === raw.document_type?.type_name?.toLowerCase(),
   )
 
-  // Map holding office
-  let currentOffice: OfficeId | null = null
-  if (raw.office?.office_name && OFFICE_NAME_TO_ID[raw.office.office_name]) {
-    currentOffice = OFFICE_NAME_TO_ID[raw.office.office_name]
-  } else if (raw.current_office_id) {
-    // If numeric, try lookup
-    const idMap: Record<number, OfficeId> = {
-      1: 'secretary',
-      2: 'chairperson',
-      3: 'ids_principal',
-      4: 'dean',
-      5: 'ovcaa',
-      6: 'vcaf',
-      7: 'chancellor',
-    }
-    currentOffice = idMap[raw.current_office_id] || 'secretary'
-  }
+  // Map holding office (handles all canonical names and aliases like OVCAF/VCAF/OVCSAS/Chancellor)
+  const currentOffice: OfficeId | null =
+    resolveOfficeId(raw.office?.office_name, raw.current_office_id) ??
+    (raw.current_office_id ? 'secretary' : null)
 
   // Extract return reasons from history if returned
   let returnInfo: DocRecord['returnInfo'] = undefined
@@ -217,25 +254,52 @@ export function mapSupabaseToDocRecord(
     }
   }
 
-  const route = raw.origin === 'IDS'
-    ? [
-        { office: 'secretary' as const, stage: 'check' as const },
-        { office: 'chairperson' as const, stage: 'review' as const },
-        { office: 'ids_principal' as const, stage: 'review' as const },
-        { office: 'dean' as const, stage: 'review' as const },
-        { office: 'secretary' as const, stage: 'final' as const },
-      ]
-    : [
-        { office: 'secretary' as const, stage: 'check' as const },
-        { office: 'chairperson' as const, stage: 'review' as const },
-        { office: 'dean' as const, stage: 'review' as const },
-        { office: 'secretary' as const, stage: 'final' as const },
-      ]
-  const routeIndex = status === 'submitted'
-    ? 0
-    : status === 'ready' || status === 'released' || status === 'rejected'
-      ? route.length - 1
-      : Math.max(0, route.findIndex((step) => step.office === currentOffice))
+  // Build full dynamic route including higher offices (OVCAA / OVCAF / OVCSAS / Chancellor)
+  const configuredSteps: OfficeId[] =
+    raw.origin === 'IDS'
+      ? matchedType?.idsRoute && matchedType.idsRoute.length > 0
+        ? [...matchedType.idsRoute]
+        : ['chairperson', 'ids_principal', 'dean']
+      : matchedType?.cessRoute && matchedType.cessRoute.length > 0
+        ? [...matchedType.cessRoute]
+        : ['chairperson', 'dean']
+
+  const reviewOffices: OfficeId[] = []
+  const pushReviewOffice = (off: OfficeId | null) => {
+    if (!off || off === 'secretary' || reviewOffices.includes(off)) return
+    reviewOffices.push(off)
+  }
+  configuredSteps.forEach(pushReviewOffice)
+  ;(matchedType?.higherApproval ?? []).forEach(pushReviewOffice)
+
+  // Include any reviewing offices already visited in history or currently holding the document
+  for (const h of raw.document_history ?? []) {
+    pushReviewOffice(resolveOfficeId(h.office?.office_name, h.action_office_id))
+  }
+  if (currentOffice && currentOffice !== 'secretary') {
+    pushReviewOffice(currentOffice)
+    if (currentOffice === 'ovcaa' || currentOffice === 'vcaf' || currentOffice === 'ovcsas') {
+      pushReviewOffice('chancellor')
+    }
+  }
+
+  const route = [
+    { office: 'secretary' as const, stage: 'check' as const },
+    ...reviewOffices.map((office) => ({ office, stage: 'review' as const })),
+    { office: 'secretary' as const, stage: 'final' as const },
+  ]
+
+  const routeIndex =
+    status === 'submitted'
+      ? 0
+      : status === 'ready' || status === 'released' || status === 'rejected'
+        ? route.length - 1
+        : status === 'with_office' && currentOffice === 'secretary'
+          ? route.length - 1
+          : Math.max(
+              0,
+              route.findIndex((step) => step.stage === 'review' && step.office === currentOffice),
+            )
   const attachments = (raw.document_attachment ?? []).map((attachment) => ({
     id: String(attachment.attachment_id),
     requirementId: attachment.form_id ?? undefined,
@@ -306,6 +370,32 @@ export function mapSupabaseToDocRecord(
       }
     : undefined
 
+  const signatures = Array.isArray(raw.signatures)
+    ? raw.signatures
+        .filter((s) => Boolean(s && (s.image || s.signatureUrl || s.previewUrl)))
+        .map((s, idx) => ({
+          id: String(s.id ?? s.signature_id ?? `sig-${idx}`),
+          signerId: String(s.signerId ?? s.signer_id ?? ''),
+          signerName: s.signerName ?? s.signer_name ?? 'Authorized Signatory',
+          office: resolveOfficeId(s.office ?? s.officeName ?? s.office_name) ?? 'secretary',
+          signedAt: s.signedAt ?? s.signed_at ?? raw.last_updated_at ?? raw.submitted_at,
+          revision: Number(s.revision ?? s.revision_no ?? raw.current_revision_no ?? 1),
+          image: s.image ?? s.signatureUrl ?? s.previewUrl ?? '',
+        }))
+    : undefined
+
+  const verifiedEntry = [...history]
+    .reverse()
+    .find((h) => h.action === 'checked_complete' || h.action === 'routed')
+  const contentVerification = verifiedEntry
+    ? {
+        verifiedBy: verifiedEntry.actorName,
+        at: verifiedEntry.at,
+        result: 'complete' as const,
+        remarks: verifiedEntry.remarks,
+      }
+    : undefined
+
   return {
     id: raw.document_id,
     controlBase,
@@ -328,12 +418,29 @@ export function mapSupabaseToDocRecord(
     updatedAt: raw.last_updated_at || raw.submitted_at,
     attachments,
     history,
+    signatures,
+    contentVerification,
     returnInfo,
     release,
     archived,
     archivedAt,
     archivedBy,
   }
+}
+
+export async function fetchDocumentById(documentId: string): Promise<DocRecord | null> {
+  if (!API_BASE_URL || !documentId) return null
+  const res = await apiFetch(`/api/documents/${encodeURIComponent(documentId)}`)
+  if (!res.ok) return null
+  const json = await res.json().catch(() => null)
+  const rawDoc = json?.document
+  if (!rawDoc?.document_id) return null
+  return mapSupabaseToDocRecord({
+    ...rawDoc,
+    document_attachment: rawDoc.document_attachment ?? json.attachments ?? rawDoc.attachments,
+    document_history: rawDoc.document_history ?? json.history ?? rawDoc.history,
+    signatures: json.signatures ?? rawDoc.signatures,
+  })
 }
 
 /**

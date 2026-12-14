@@ -1,14 +1,20 @@
 import { PackageCheck } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useUser } from '../../app/session'
 import { DocumentList, FilterBar, useDocumentFilters } from '../../components/documents'
 import { Card, EmptyState, PageHeader, Segmented } from '../../components/ui'
 import { secretaryQueues } from '../../data/selectors'
-import { useDb } from '../../data/store'
+import { api, useDb } from '../../data/store'
 
 export function ReleasePage() {
+  const user = useUser()
   const db = useDb()
   const { toProcess, ready } = secretaryQueues(db)
   const [tab, setTab] = useState<'toProcess' | 'ready'>('ready')
+
+  useEffect(() => {
+    void api.refreshDocuments(user).catch(() => undefined)
+  }, [user])
 
   const docs = tab === 'ready' ? ready : toProcess
   const { filters, setFilters, result, active, clear } = useDocumentFilters(db, docs, 'oldest')

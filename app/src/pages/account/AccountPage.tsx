@@ -392,6 +392,7 @@ export function AccountPage() {
           <Field label="Current Password" required error={fieldErrors.currentPw}>
             <Input
               type="password"
+              autoComplete="current-password"
               value={currentPw}
               onChange={(e) => {
                 setCurrentPw(e.target.value)
@@ -404,6 +405,7 @@ export function AccountPage() {
           <Field label="New Password" required hint="Must be at least 8 characters." error={fieldErrors.newPw}>
             <Input
               type="password"
+              autoComplete="new-password"
               value={newPw}
               onChange={(e) => {
                 setNewPw(e.target.value)
@@ -416,6 +418,7 @@ export function AccountPage() {
           <Field label="Confirm New Password" required error={fieldErrors.confirmPw}>
             <Input
               type="password"
+              autoComplete="new-password"
               value={confirmPw}
               onChange={(e) => {
                 setConfirmPw(e.target.value)
