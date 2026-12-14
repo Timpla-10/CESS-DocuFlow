@@ -528,6 +528,14 @@ async function syncDocumentCatalog(force = false) {
 }
 
 function applyDirectoryUsersToDraft(draft: Database, users: User[], removed: RemovedUsersCache) {
+  // `/api/auth/directory` always returns the authoritative set of active registered faculty.
+  // Prune any locally-cached active faculty accounts that are no longer active/registered.
+  const activeFacultyIds = new Set(
+    users.filter((entry) => entry.active && entry.role === 'faculty').map((entry) => entry.id),
+  )
+  draft.users = draft.users.filter(
+    (entry) => !(entry.role === 'faculty' && entry.active && !activeFacultyIds.has(entry.id)),
+  )
   for (const user of users) {
     if (isUserRemoved(user.id, user.email, removed)) continue
     const index = draft.users.findIndex((entry) => entry.id === user.id)
@@ -783,11 +791,14 @@ export const api = {
     user: User,
     input: {
       kind: 'notice' | 'minutes'
+      category?: string
       title: string
       summary: string
       fileName: string
       status?: NoticeStatus
       targetAudience?: NoticeAudience
+      targetUserIds?: string[]
+      targetUserNames?: string[]
       publishDate?: string
       expiryDate?: string
       content?: string
@@ -801,8 +812,12 @@ export const api = {
       if (files.length > 0) {
         const form = new FormData()
         form.append('kind', noticeInput.kind)
+        if (noticeInput.category) form.append('category', noticeInput.category)
         form.append('status', noticeInput.status ?? 'published')
         form.append('targetAudience', noticeInput.targetAudience ?? 'all')
+        if (noticeInput.targetUserIds && noticeInput.targetUserIds.length > 0) {
+          form.append('targetUserIds', JSON.stringify(noticeInput.targetUserIds))
+        }
         form.append('publishDate', noticeInput.publishDate ?? '')
         if (noticeInput.expiryDate) form.append('expiryDate', noticeInput.expiryDate)
         form.append('title', noticeInput.title)
@@ -843,11 +858,14 @@ export const api = {
     id: string,
     input: {
       kind: 'notice' | 'minutes'
+      category?: string
       title: string
       summary: string
       fileName: string
       status?: NoticeStatus
       targetAudience?: NoticeAudience
+      targetUserIds?: string[]
+      targetUserNames?: string[]
       publishDate?: string
       expiryDate?: string
       content?: string

@@ -1,4 +1,5 @@
 import {
+  AlertCircle,
   CheckCircle2,
   Download,
   Eye,
@@ -7,6 +8,7 @@ import {
   Paperclip,
   Pencil,
   Plus,
+  Search,
   Send,
   Trash2,
   UploadCloud,
@@ -33,12 +35,13 @@ import {
 } from '../../components/ui'
 import { downloadGeneratedPdf } from '../../content/language'
 import { api, useDb } from '../../data/store'
-import type { Notice, NoticeAudience, NoticeStatus } from '../../data/types'
+import type { Notice, NoticeAudience, NoticeStatus, User } from '../../data/types'
 import { formatDate, formatDateTime, timeAgo } from '../../lib/time'
 
 const AUDIENCE_LABELS: Record<NoticeAudience, string> = {
   all: 'All College Community',
-  faculty: 'Faculty Members Only',
+  faculty: 'All Faculty',
+  selected_faculty: 'Specific Faculty Members',
   students: 'Students Only',
   reviewers: 'Reviewing Offices & Evaluators',
   staff: 'Administrative Staff',
@@ -47,12 +50,256 @@ const AUDIENCE_LABELS: Record<NoticeAudience, string> = {
 const AUDIENCE_TONES: Record<NoticeAudience, 'brand' | 'success' | 'warning' | 'neutral' | 'danger'> = {
   all: 'brand',
   faculty: 'success',
+  selected_faculty: 'brand',
   students: 'warning',
   reviewers: 'danger',
   staff: 'neutral',
 }
 
+const CATEGORY_SUGGESTIONS = [
+  'Official College Notice',
+  'Approved Minutes of Meeting',
+  'Faculty Advisory',
+  'Academic Memorandum',
+  'Meeting Agenda',
+  'Examination & Grading Notice',
+] as const
+
 const MAX_NOTICE_ATTACHMENTS = 10
+
+function deriveKindFromCategory(category: string): 'notice' | 'minutes' {
+  return /minute/i.test(category) ? 'minutes' : 'notice'
+}
+
+function getNoticeCategoryLabel(notice: Notice): string {
+  if (notice.category && notice.category.trim()) return notice.category.trim()
+  return notice.kind === 'minutes' ? 'Approved Minutes of Meeting' : 'Official College Notice'
+}
+
+function resolveNoticeTargetFacultyNames(notice: Notice, facultyNameById: Map<string, string>): string[] {
+  if (Array.isArray(notice.targetUserNames) && notice.targetUserNames.length > 0) {
+    return notice.targetUserNames.filter(Boolean)
+  }
+  if (Array.isArray(notice.targetUserIds) && notice.targetUserIds.length > 0) {
+    return notice.targetUserIds.map((id) => facultyNameById.get(String(id)) || String(id)).filter(Boolean)
+  }
+  return []
+}
+
+function formatTargetAudienceSummary(notice: Notice, facultyNameById: Map<string, string>): string {
+  const aud = notice.targetAudience || 'all'
+  if (aud !== 'selected_faculty') return AUDIENCE_LABELS[aud]
+  const names = resolveNoticeTargetFacultyNames(notice, facultyNameById)
+  if (names.length === 0) return AUDIENCE_LABELS.selected_faculty
+  if (names.length <= 2) return `Selected Faculty: ${names.join(', ')}`
+  return `Selected Faculty (${names.length}): ${names.slice(0, 2).join(', ')} +${names.length - 2} more`
+}
+
+function formatTargetAudienceFull(notice: Notice, facultyNameById: Map<string, string>): string {
+  const aud = notice.targetAudience || 'all'
+  if (aud !== 'selected_faculty') return AUDIENCE_LABELS[aud]
+  const names = resolveNoticeTargetFacultyNames(notice, facultyNameById)
+  return names.length > 0 ? `Selected Faculty (${names.join(', ')})` : AUDIENCE_LABELS.selected_faculty
+}
+
+function userMatchesNoticeAudience(notice: Notice, recipient: Pick<User, 'id' | 'role' | 'active'>): boolean {
+  if (!recipient.active) return false
+  const aud = notice.targetAudience || 'all'
+  if (aud === 'all') return recipient.role !== 'student'
+  if (aud === 'students' && recipient.role === 'student') return true
+  if (aud === 'faculty' && recipient.role === 'faculty') return true
+  if (aud === 'selected_faculty') {
+    return recipient.role === 'faculty' && (notice.targetUserIds ?? []).map(String).includes(String(recipient.id))
+  }
+  if (
+    aud === 'reviewers' &&
+    ['chairperson', 'dean', 'ids_principal', 'ovcaa', 'vcaf', 'ovcsas', 'chancellor'].includes(recipient.role)
+  )
+    return true
+  if (aud === 'staff' && ['secretary', 'admin', 'faculty'].includes(recipient.role)) return true
+  return false
+}
+
+function FacultyRecipientPicker({
+  registeredFaculty,
+  selectedIds,
+  onChange,
+  error,
+  idPrefix,
+}: {
+  registeredFaculty: User[]
+  selectedIds: string[]
+  onChange: (nextIds: string[]) => void
+  error?: string | null
+  idPrefix: string
+}) {
+  const [query, setQuery] = useState('')
+  const selectedSet = useMemo(() => new Set(selectedIds.map(String)), [selectedIds])
+
+  const filteredFaculty = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return registeredFaculty
+    return registeredFaculty.filter(
+      (f) =>
+        f.name.toLowerCase().includes(q) ||
+        f.email.toLowerCase().includes(q) ||
+        (f.department || '').toLowerCase().includes(q) ||
+        (f.origin || '').toLowerCase().includes(q),
+    )
+  }, [registeredFaculty, query])
+
+  const selectedUsers = useMemo(
+    () => registeredFaculty.filter((f) => selectedSet.has(String(f.id))),
+    [registeredFaculty, selectedSet],
+  )
+
+  const toggleId = (id: string) => {
+    if (selectedSet.has(id)) {
+      onChange(selectedIds.filter((item) => String(item) !== id))
+    } else {
+      onChange([...selectedIds, id])
+    }
+  }
+
+  return (
+    <div
+      className={cn(
+        'space-y-3 rounded-xl border bg-ink-50/50 p-3.5 transition-colors',
+        error ? 'border-danger-400 bg-danger-50/20' : 'border-ink-200',
+      )}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Users className="size-4 text-brand-700" aria-hidden />
+          <span className="text-sm font-semibold text-ink-900">Select Registered Faculty</span>
+          <span className="rounded-full bg-brand-100 px-2 py-0.5 text-[11px] font-semibold text-brand-800">
+            {selectedUsers.length} of {registeredFaculty.length} selected
+          </span>
+        </div>
+        {registeredFaculty.length > 0 && (
+          <div className="flex items-center gap-2 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => onChange(registeredFaculty.map((f) => f.id))}
+              className="text-brand-700 hover:underline"
+            >
+              Select all
+            </button>
+            {selectedIds.length > 0 && (
+              <>
+                <span className="text-ink-300" aria-hidden>·</span>
+                <button
+                  type="button"
+                  onClick={() => onChange([])}
+                  className="text-ink-600 hover:text-danger-700 hover:underline"
+                >
+                  Clear
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
+      <p className="text-xs text-ink-600">
+        Only the selected active faculty members registered in CESS DocuFlow will see this announcement and receive notifications.
+      </p>
+
+      {selectedUsers.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {selectedUsers.map((fac) => (
+            <span
+              key={fac.id}
+              className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2.5 py-1 text-xs font-semibold text-brand-800 ring-1 ring-inset ring-brand-200"
+            >
+              <span>{fac.name}</span>
+              <button
+                type="button"
+                onClick={() => toggleId(fac.id)}
+                className="rounded-full p-0.5 text-brand-600 hover:bg-brand-100 hover:text-brand-900"
+                aria-label={`Remove ${fac.name}`}
+              >
+                <X className="size-3" aria-hidden />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {registeredFaculty.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-ink-200 bg-white px-3.5 py-4 text-center text-xs text-ink-600">
+          No active registered faculty accounts were found in the system yet. Only faculty who register and have active accounts can be targeted.
+        </div>
+      ) : (
+        <>
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-ink-400"
+              aria-hidden
+            />
+            <input
+              id={`${idPrefix}-faculty-search`}
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Filter registered faculty by name, department, or email..."
+              className="block h-9 w-full rounded-lg bg-white pl-8 pr-3 text-xs text-ink-900 ring-1 ring-inset ring-ink-200 placeholder:text-ink-400 focus:outline-none focus:ring-2 focus:ring-brand-500"
+            />
+          </div>
+
+          <div className="max-h-44 divide-y divide-ink-100 overflow-y-auto rounded-lg border border-ink-200 bg-white">
+            {filteredFaculty.length === 0 ? (
+              <p className="px-3.5 py-3 text-xs text-ink-500">No registered faculty match “{query}”.</p>
+            ) : (
+              filteredFaculty.map((fac) => {
+                const checked = selectedSet.has(String(fac.id))
+                return (
+                  <label
+                    key={fac.id}
+                    htmlFor={`${idPrefix}-fac-${fac.id}`}
+                    className={cn(
+                      'flex cursor-pointer items-start gap-2.5 px-3 py-2 text-xs transition-colors hover:bg-ink-50',
+                      checked && 'bg-brand-50/40',
+                    )}
+                  >
+                    <input
+                      id={`${idPrefix}-fac-${fac.id}`}
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleId(fac.id)}
+                      className="mt-0.5 size-4 rounded border-ink-300 text-brand-700 focus:ring-brand-500"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-ink-900">{fac.name}</span>
+                        {fac.origin && (
+                          <span className="rounded bg-ink-100 px-1.5 py-0.5 text-[10px] font-semibold text-ink-600">
+                            {fac.origin}
+                          </span>
+                        )}
+                      </div>
+                      <p className="truncate text-[11px] text-ink-500">
+                        {fac.department ? `${fac.department} · ` : ''}
+                        {fac.email}
+                      </p>
+                    </div>
+                  </label>
+                )
+              })
+            )}
+          </div>
+        </>
+      )}
+
+      {error && (
+        <p className="flex items-start gap-1.5 text-[13px] font-medium text-danger-700" role="alert">
+          <AlertCircle className="mt-px size-3.5 shrink-0" aria-hidden />
+          {error}
+        </p>
+      )}
+    </div>
+  )
+}
 
 export function NoticesPage() {
   const user = useUser()
@@ -68,9 +315,10 @@ export function NoticesPage() {
 
   // Create notice state
   const [isPostOpen, setIsPostOpen] = useState(false)
-  const [kind, setKind] = useState<'notice' | 'minutes'>('notice')
+  const [category, setCategory] = useState('')
   const [status, setStatus] = useState<NoticeStatus>('published')
   const [targetAudience, setTargetAudience] = useState<NoticeAudience>('all')
+  const [selectedFacultyIds, setSelectedFacultyIds] = useState<string[]>([])
   const [publishDate, setPublishDate] = useState(() => new Date().toISOString().slice(0, 10))
   const [expiryDate, setExpiryDate] = useState('')
   const [title, setTitle] = useState('')
@@ -78,13 +326,19 @@ export function NoticesPage() {
   const [content, setContent] = useState('')
   const [uploadedFiles, setUploadedFiles] = useState<File[]>([])
   const [isPosting, setIsPosting] = useState(false)
-  const [formErrors, setFormErrors] = useState<{ title?: string; summary?: string }>({})
+  const [formErrors, setFormErrors] = useState<{
+    category?: string
+    targetUserIds?: string
+    title?: string
+    summary?: string
+  }>({})
 
   // Edit notice state
   const [editingNotice, setEditingNotice] = useState<Notice | null>(null)
-  const [editKind, setEditKind] = useState<'notice' | 'minutes'>('notice')
+  const [editCategory, setEditCategory] = useState('')
   const [editStatus, setEditStatus] = useState<NoticeStatus>('published')
   const [editAudience, setEditAudience] = useState<NoticeAudience>('all')
+  const [editTargetUserIds, setEditTargetUserIds] = useState<string[]>([])
   const [editPublishDate, setEditPublishDate] = useState('')
   const [editExpiryDate, setEditExpiryDate] = useState('')
   const [editTitle, setEditTitle] = useState('')
@@ -93,7 +347,11 @@ export function NoticesPage() {
   const [editFileName, setEditFileName] = useState('')
   const [editUploadedFile, setEditUploadedFile] = useState<File | null>(null)
   const [isUpdating, setIsUpdating] = useState(false)
-  const [editTitleError, setEditTitleError] = useState<string | null>(null)
+  const [editErrors, setEditErrors] = useState<{
+    category?: string
+    targetUserIds?: string
+    title?: string
+  }>({})
 
   // Delete notice state
   const [deletingNotice, setDeletingNotice] = useState<Notice | null>(null)
@@ -104,27 +362,29 @@ export function NoticesPage() {
 
   const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), [])
 
+  // Only active, registered faculty accounts from the live user directory
+  const registeredFaculty = useMemo(
+    () =>
+      db.users
+        .filter((entry) => entry.active && entry.role === 'faculty')
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [db.users],
+  )
+
+  const facultyNameById = useMemo(
+    () => new Map(registeredFaculty.map((fac) => [String(fac.id), fac.name])),
+    [registeredFaculty],
+  )
+
   useEffect(() => {
     void api.refreshNotices().catch((error: unknown) => {
       const message = error instanceof Error ? error.message : 'Could not load announcements from the server.'
       toast.error('Unable to Load Announcements', message)
     })
-  }, [user.id, toast])
-
-  // Audience helper for recipient permissions
-  const matchesAudience = (noticeAudience: NoticeAudience | undefined): boolean => {
-    const aud = noticeAudience || 'all'
-    if (aud === 'all') return user.role !== 'student'
-    if (aud === 'students' && user.role === 'student') return true
-    if (aud === 'faculty' && user.role === 'faculty') return true
-    if (
-      aud === 'reviewers' &&
-      ['chairperson', 'dean', 'ids_principal', 'ovcaa', 'vcaf', 'ovcsas', 'chancellor'].includes(user.role)
-    )
-      return true
-    if (aud === 'staff' && ['secretary', 'admin', 'faculty'].includes(user.role)) return true
-    return false
-  }
+    if (canPublish) {
+      void api.refreshFacultyDirectory()
+    }
+  }, [user.id, canPublish, toast])
 
   // Publisher views: categorize all notices
   const allNotices = db.notices
@@ -158,7 +418,7 @@ export function NoticesPage() {
 
         if (n.expiryDate && n.expiryDate.slice(0, 10) < todayStr) return false
 
-        if (!matchesAudience(n.targetAudience)) return false
+        if (!userMatchesNoticeAudience(n, user)) return false
 
         if (recipientTab !== 'all' && n.kind !== recipientTab) return false
 
@@ -171,21 +431,24 @@ export function NoticesPage() {
       list = list.filter(
         (n) =>
           n.title.toLowerCase().includes(q) ||
+          getNoticeCategoryLabel(n).toLowerCase().includes(q) ||
           n.summary.toLowerCase().includes(q) ||
           n.postedBy.toLowerCase().includes(q) ||
           n.postedByOffice.toLowerCase().includes(q) ||
+          (n.targetUserNames ?? []).some((name) => name.toLowerCase().includes(q)) ||
           n.content?.toLowerCase().includes(q),
       )
     }
 
     return list
-  }, [allNotices, canPublish, publisherTab, recipientTab, todayStr, searchQuery, user.role])
+  }, [allNotices, canPublish, publisherTab, recipientTab, todayStr, searchQuery, user])
 
   // Handlers
   const handleOpenCreate = () => {
-    setKind('notice')
+    setCategory('')
     setStatus('published')
     setTargetAudience('all')
+    setSelectedFacultyIds([])
     setPublishDate(todayStr)
     setExpiryDate('')
     setTitle('')
@@ -194,13 +457,21 @@ export function NoticesPage() {
     setUploadedFiles([])
     setFormErrors({})
     setIsPostOpen(true)
+    void api.refreshFacultyDirectory(true)
   }
 
   const handleSaveNotice = async (e: FormEvent, requestedStatus: NoticeStatus = status) => {
     e.preventDefault()
     setFormErrors({})
 
-    const errs: { title?: string; summary?: string } = {}
+    const activeFacultyIdSet = new Set(registeredFaculty.map((f) => String(f.id)))
+    const validSelectedIds = selectedFacultyIds.filter((id) => activeFacultyIdSet.has(String(id)))
+
+    const errs: { category?: string; targetUserIds?: string; title?: string; summary?: string } = {}
+    if (!category.trim()) errs.category = 'Please enter a category for this announcement.'
+    if (targetAudience === 'selected_faculty' && validSelectedIds.length === 0) {
+      errs.targetUserIds = 'Please select at least one active registered faculty member.'
+    }
     if (!title.trim()) errs.title = 'Please enter a title for this announcement.'
     if (!summary.trim()) errs.summary = 'Please provide a brief summary of this announcement.'
 
@@ -209,12 +480,22 @@ export function NoticesPage() {
       return
     }
 
+    const trimmedCategory = category.trim()
+    const derivedKind = deriveKindFromCategory(trimmedCategory)
+    const selectedNames =
+      targetAudience === 'selected_faculty'
+        ? validSelectedIds.map((id) => facultyNameById.get(String(id)) || id)
+        : []
+
     setIsPosting(true)
     try {
       await api.postNotice(user, {
-        kind,
+        kind: derivedKind,
+        category: trimmedCategory,
         status: requestedStatus,
         targetAudience,
+        targetUserIds: targetAudience === 'selected_faculty' ? validSelectedIds : [],
+        targetUserNames: selectedNames,
         publishDate,
         expiryDate: expiryDate || undefined,
         title: title.trim(),
@@ -230,9 +511,15 @@ export function NoticesPage() {
           'Announcement saved as draft. It is hidden from recipients until published.',
         )
       } else {
+        const audienceDesc =
+          targetAudience === 'selected_faculty'
+            ? `${selectedNames.length} selected registered faculty member(s)`
+            : targetAudience === 'faculty'
+              ? 'All registered faculty members'
+              : AUDIENCE_LABELS[targetAudience]
         toast.success(
-          kind === 'notice' ? 'Notice Published' : 'Minutes Published',
-          `Announcement successfully released for: ${AUDIENCE_LABELS[targetAudience]}.`,
+          derivedKind === 'minutes' ? 'Minutes Published' : 'Announcement Published',
+          `Announcement successfully released for: ${audienceDesc}.`,
         )
       }
 
@@ -257,9 +544,10 @@ export function NoticesPage() {
 
   const handleEditClick = (n: Notice) => {
     setEditingNotice(n)
-    setEditKind(n.kind)
+    setEditCategory(getNoticeCategoryLabel(n))
     setEditStatus(n.status || 'published')
     setEditAudience(n.targetAudience || 'all')
+    setEditTargetUserIds((n.targetUserIds ?? []).map(String))
     setEditPublishDate((n.publishDate || n.postedAt).slice(0, 10))
     setEditExpiryDate(n.expiryDate ? n.expiryDate.slice(0, 10) : '')
     setEditTitle(n.title)
@@ -267,25 +555,47 @@ export function NoticesPage() {
     setEditContent(n.content || '')
     setEditFileName(n.fileName)
     setEditUploadedFile(null)
-    setEditTitleError(null)
+    setEditErrors({})
+    void api.refreshFacultyDirectory(true)
   }
 
   const handleUpdate = async (e: FormEvent) => {
     e.preventDefault()
     if (!editingNotice) return
-    if (!editTitle.trim()) {
-      setEditTitleError('Please enter a title for this announcement.')
-      toast.error('Validation Error', 'Please enter a title for this announcement.')
+
+    const activeFacultyIdSet = new Set(registeredFaculty.map((f) => String(f.id)))
+    const validSelectedIds = editTargetUserIds.filter((id) => activeFacultyIdSet.has(String(id)))
+
+    const errs: { category?: string; targetUserIds?: string; title?: string } = {}
+    if (!editCategory.trim()) errs.category = 'Please enter a category for this announcement.'
+    if (editAudience === 'selected_faculty' && validSelectedIds.length === 0) {
+      errs.targetUserIds = 'Please select at least one active registered faculty member.'
+    }
+    if (!editTitle.trim()) errs.title = 'Please enter a title for this announcement.'
+
+    if (Object.keys(errs).length > 0) {
+      setEditErrors(errs)
+      toast.error('Validation Error', errs.category || errs.targetUserIds || errs.title || 'Please check the required fields.')
       return
     }
-    setEditTitleError(null)
+    setEditErrors({})
+
+    const trimmedCategory = editCategory.trim()
+    const derivedKind = deriveKindFromCategory(trimmedCategory)
+    const selectedNames =
+      editAudience === 'selected_faculty'
+        ? validSelectedIds.map((id) => facultyNameById.get(String(id)) || id)
+        : []
 
     setIsUpdating(true)
     try {
       await api.updateNotice(user, editingNotice.id, {
-        kind: editKind,
+        kind: derivedKind,
+        category: trimmedCategory,
         status: editStatus,
         targetAudience: editAudience,
+        targetUserIds: editAudience === 'selected_faculty' ? validSelectedIds : [],
+        targetUserNames: selectedNames,
         publishDate: editPublishDate,
         expiryDate: editExpiryDate || undefined,
         title: editTitle.trim(),
@@ -299,7 +609,7 @@ export function NoticesPage() {
         'Changes saved successfully.',
       )
       setEditingNotice(null)
-      setEditTitleError(null)
+      setEditErrors({})
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Update failed.'
       toast.error('Unable to Update', msg)
@@ -313,7 +623,7 @@ export function NoticesPage() {
       await api.publishNotice(user, n.id)
       toast.success(
         'Announcement Published',
-        `"${n.title}" is now published and visible to ${AUDIENCE_LABELS[n.targetAudience || 'all']}.`,
+        `"${n.title}" is now published and visible to ${formatTargetAudienceSummary(n, facultyNameById)}.`,
       )
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Publish failed.'
@@ -346,17 +656,18 @@ export function NoticesPage() {
   }
 
   const handleDownload = (n: Notice) => {
+    const categoryLabel = getNoticeCategoryLabel(n)
     downloadGeneratedPdf(
       n.title.replace(/\s+/g, '_') + '_Summary.pdf',
-      `${n.kind === 'notice' ? 'COLLEGE NOTICE SUMMARY' : 'MEETING MINUTES SUMMARY'}: ${n.title}`,
+      `${categoryLabel.toUpperCase()}: ${n.title}`,
       [
         'MINDANAO STATE UNIVERSITY AT NAAWAN',
         'COLLEGE OF EDUCATION AND SOCIAL SCIENCES',
         'OFFICIAL COLLEGE ANNOUNCEMENT & CIRCULAR',
         '',
-        `Category: ${n.kind === 'notice' ? 'College Notice' : 'Meeting Minutes'}`,
+        `Category: ${categoryLabel}`,
         `Title: ${n.title}`,
-        `Target Audience: ${AUDIENCE_LABELS[n.targetAudience || 'all']}`,
+        `Target Audience: ${formatTargetAudienceFull(n, facultyNameById)}`,
         `Released By: ${n.postedBy} (${n.postedByOffice})`,
         `Effective Date: ${n.publishDate ? formatDate(n.publishDate) : formatDate(n.postedAt)}`,
         n.expiryDate ? `Validity End Date: ${formatDate(n.expiryDate)}` : 'Validity: Open-ended',
@@ -469,7 +780,7 @@ export function NoticesPage() {
                     {/* Status & Audience Badges */}
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge tone={n.kind === 'notice' ? 'brand' : 'neutral'} dot={false}>
-                        {n.kind === 'notice' ? 'College Notice' : 'Minutes of Meeting'}
+                        {getNoticeCategoryLabel(n)}
                       </Badge>
 
                       {/* Status Badges for Publishers */}
@@ -499,9 +810,12 @@ export function NoticesPage() {
                       )}
 
                       {/* Target Audience Badge */}
-                      <span className="inline-flex items-center gap-1 rounded-md bg-ink-100 px-2 py-0.5 text-2xs font-semibold text-ink-800 ring-1 ring-inset ring-ink-200">
+                      <span
+                        className="inline-flex items-center gap-1 rounded-md bg-ink-100 px-2 py-0.5 text-2xs font-semibold text-ink-800 ring-1 ring-inset ring-ink-200"
+                        title={formatTargetAudienceFull(n, facultyNameById)}
+                      >
                         <Users className="size-3 text-ink-500" />
-                        Target: {AUDIENCE_LABELS[n.targetAudience || 'all']}
+                        Target: {formatTargetAudienceSummary(n, facultyNameById)}
                       </span>
 
                       {/* Recipient Read/Unread Badge */}
@@ -683,29 +997,95 @@ export function NoticesPage() {
         }
       >
         <form className="space-y-4" onSubmit={handleSaveNotice}>
+          <datalist id="notice-category-suggestions">
+            {CATEGORY_SUGGESTIONS.map((item) => (
+              <option key={item} value={item} />
+            ))}
+          </datalist>
+
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="Category" required>
-              <Select
-                value={kind}
-                onChange={(e) => setKind(e.target.value as typeof kind)}
-              >
-                <option value="notice">Official College Notice</option>
-                <option value="minutes">Approved Minutes of Meeting</option>
-              </Select>
+            <Field
+              label="Category"
+              required
+              hint="Type any custom category or choose from common institutional suggestions"
+              error={formErrors.category}
+            >
+              <Input
+                type="text"
+                list="notice-category-suggestions"
+                maxLength={100}
+                value={category}
+                onChange={(e) => {
+                  setCategory(e.target.value)
+                  if (formErrors.category) setFormErrors((p) => ({ ...p, category: undefined }))
+                }}
+                placeholder="e.g. Official College Notice, Minutes of Meeting..."
+                required
+              />
             </Field>
 
-            <Field label="Target Audience" required hint="Only users in this group will see this announcement">
+            <Field
+              label="Target Audience"
+              required
+              hint="Only active registered accounts in this audience will see and receive notifications for this announcement"
+            >
               <Select
                 value={targetAudience}
-                onChange={(e) => setTargetAudience(e.target.value as NoticeAudience)}
+                onChange={(e) => {
+                  const next = e.target.value as NoticeAudience
+                  setTargetAudience(next)
+                  if (next !== 'selected_faculty') {
+                    setSelectedFacultyIds([])
+                    if (formErrors.targetUserIds) {
+                      setFormErrors((p) => ({ ...p, targetUserIds: undefined }))
+                    }
+                  }
+                }}
               >
                 <option value="all">All College Community</option>
-                <option value="faculty">Faculty Members Only</option>
+                <option value="faculty">All Faculty</option>
+                <option value="selected_faculty">Specific Faculty Members</option>
                 <option value="reviewers">Reviewing Offices & Evaluators</option>
                 <option value="staff">Administrative Staff</option>
               </Select>
             </Field>
           </div>
+
+          {targetAudience === 'faculty' && (
+            <div className="flex items-start gap-2 rounded-xl bg-brand-50/60 px-3.5 py-2.5 text-xs text-brand-900 ring-1 ring-inset ring-brand-200/80">
+              <Users className="mt-0.5 size-4 shrink-0 text-brand-700" aria-hidden />
+              <span>
+                {registeredFaculty.length > 0 ? (
+                  <>
+                    <strong>All Registered Faculty:</strong> Only the{' '}
+                    <strong>{registeredFaculty.length}</strong> active faculty member
+                    {registeredFaculty.length === 1 ? '' : 's'} registered in CESS DocuFlow will see this
+                    announcement and receive notifications.
+                  </>
+                ) : (
+                  <>
+                    <strong>All Registered Faculty:</strong> Only active faculty members who have registered in
+                    CESS DocuFlow will see this announcement and receive notifications.
+                  </>
+                )}
+              </span>
+            </div>
+          )}
+
+          {targetAudience === 'selected_faculty' && (
+            <FacultyRecipientPicker
+              idPrefix="create-notice"
+              registeredFaculty={registeredFaculty}
+              selectedIds={selectedFacultyIds}
+              onChange={(nextIds) => {
+                setSelectedFacultyIds(nextIds)
+                if (formErrors.targetUserIds && nextIds.length > 0) {
+                  setFormErrors((p) => ({ ...p, targetUserIds: undefined }))
+                }
+              }}
+              error={formErrors.targetUserIds}
+            />
+          )}
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="Effective Publish Date" required hint="Recipients will not see this before this date">
@@ -821,7 +1201,7 @@ export function NoticesPage() {
         open={!!editingNotice}
         onClose={() => {
           setEditingNotice(null)
-          setEditTitleError(null)
+          setEditErrors({})
         }}
         size="lg"
         title="Edit Announcement"
@@ -833,7 +1213,7 @@ export function NoticesPage() {
               variant="secondary"
               onClick={() => {
                 setEditingNotice(null)
-                setEditTitleError(null)
+                setEditErrors({})
               }}
               disabled={isUpdating}
             >
@@ -846,15 +1226,31 @@ export function NoticesPage() {
         }
       >
         <form className="space-y-4" onSubmit={handleUpdate}>
+          <datalist id="edit-notice-category-suggestions">
+            {CATEGORY_SUGGESTIONS.map((item) => (
+              <option key={item} value={item} />
+            ))}
+          </datalist>
+
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="Category" required>
-              <Select
-                value={editKind}
-                onChange={(e) => setEditKind(e.target.value as typeof editKind)}
-              >
-                <option value="notice">Official College Notice</option>
-                <option value="minutes">Approved Minutes of Meeting</option>
-              </Select>
+            <Field
+              label="Category"
+              required
+              hint="Type any custom category or choose from common institutional suggestions"
+              error={editErrors.category}
+            >
+              <Input
+                type="text"
+                list="edit-notice-category-suggestions"
+                maxLength={100}
+                value={editCategory}
+                onChange={(e) => {
+                  setEditCategory(e.target.value)
+                  if (editErrors.category) setEditErrors((p) => ({ ...p, category: undefined }))
+                }}
+                placeholder="e.g. Official College Notice, Minutes of Meeting..."
+                required
+              />
             </Field>
 
             <Field label="Publishing Status" required>
@@ -869,13 +1265,27 @@ export function NoticesPage() {
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="Target Audience" required>
+            <Field
+              label="Target Audience"
+              required
+              hint="Only active registered accounts in this audience will see and receive notifications for this announcement"
+            >
               <Select
                 value={editAudience}
-                onChange={(e) => setEditAudience(e.target.value as NoticeAudience)}
+                onChange={(e) => {
+                  const next = e.target.value as NoticeAudience
+                  setEditAudience(next)
+                  if (next !== 'selected_faculty') {
+                    setEditTargetUserIds([])
+                    if (editErrors.targetUserIds) {
+                      setEditErrors((p) => ({ ...p, targetUserIds: undefined }))
+                    }
+                  }
+                }}
               >
                 <option value="all">All College Community</option>
-                <option value="faculty">Faculty Members Only</option>
+                <option value="faculty">All Faculty</option>
+                <option value="selected_faculty">Specific Faculty Members</option>
                 <option value="reviewers">Reviewing Offices & Evaluators</option>
                 <option value="staff">Administrative Staff</option>
               </Select>
@@ -891,6 +1301,42 @@ export function NoticesPage() {
             </Field>
           </div>
 
+          {editAudience === 'faculty' && (
+            <div className="flex items-start gap-2 rounded-xl bg-brand-50/60 px-3.5 py-2.5 text-xs text-brand-900 ring-1 ring-inset ring-brand-200/80">
+              <Users className="mt-0.5 size-4 shrink-0 text-brand-700" aria-hidden />
+              <span>
+                {registeredFaculty.length > 0 ? (
+                  <>
+                    <strong>All Registered Faculty:</strong> Only the{' '}
+                    <strong>{registeredFaculty.length}</strong> active faculty member
+                    {registeredFaculty.length === 1 ? '' : 's'} registered in CESS DocuFlow will see this
+                    announcement and receive notifications.
+                  </>
+                ) : (
+                  <>
+                    <strong>All Registered Faculty:</strong> Only active faculty members who have registered in
+                    CESS DocuFlow will see this announcement and receive notifications.
+                  </>
+                )}
+              </span>
+            </div>
+          )}
+
+          {editAudience === 'selected_faculty' && (
+            <FacultyRecipientPicker
+              idPrefix="edit-notice"
+              registeredFaculty={registeredFaculty}
+              selectedIds={editTargetUserIds}
+              onChange={(nextIds) => {
+                setEditTargetUserIds(nextIds)
+                if (editErrors.targetUserIds && nextIds.length > 0) {
+                  setEditErrors((p) => ({ ...p, targetUserIds: undefined }))
+                }
+              }}
+              error={editErrors.targetUserIds}
+            />
+          )}
+
           <Field label="Expiration Date (Optional)">
             <Input
               type="date"
@@ -899,13 +1345,13 @@ export function NoticesPage() {
             />
           </Field>
 
-          <Field label="Announcement Title" required error={editTitleError}>
+          <Field label="Announcement Title" required error={editErrors.title}>
             <Input
               type="text"
               value={editTitle}
               onChange={(e) => {
                 setEditTitle(e.target.value)
-                if (editTitleError) setEditTitleError(null)
+                if (editErrors.title) setEditErrors((p) => ({ ...p, title: undefined }))
               }}
               required
             />
@@ -1060,10 +1506,10 @@ export function NoticesPage() {
           <div className="space-y-4 text-xs">
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone={viewingNotice.kind === 'notice' ? 'brand' : 'neutral'} dot={false}>
-                {viewingNotice.kind === 'notice' ? 'Official College Notice' : 'Approved Minutes of Meeting'}
+                {getNoticeCategoryLabel(viewingNotice)}
               </Badge>
               <Badge tone={AUDIENCE_TONES[viewingNotice.targetAudience || 'all']} dot={false}>
-                Target: {AUDIENCE_LABELS[viewingNotice.targetAudience || 'all']}
+                Target: {formatTargetAudienceSummary(viewingNotice, facultyNameById)}
               </Badge>
               {viewingNotice.expiryDate && (
                 <span className="text-2xs text-ink-500">
@@ -1071,6 +1517,25 @@ export function NoticesPage() {
                 </span>
               )}
             </div>
+
+            {viewingNotice.targetAudience === 'selected_faculty' &&
+              resolveNoticeTargetFacultyNames(viewingNotice, facultyNameById).length > 0 && (
+                <div className="rounded-xl border border-brand-200/70 bg-brand-50/40 p-3">
+                  <p className="mb-1.5 text-[11px] font-semibold text-brand-900">
+                    Targeted Registered Faculty Recipients:
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {resolveNoticeTargetFacultyNames(viewingNotice, facultyNameById).map((name) => (
+                      <span
+                        key={name}
+                        className="inline-flex items-center rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-brand-800 ring-1 ring-inset ring-brand-200"
+                      >
+                        {name}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
 
             <div className="rounded-xl bg-ink-50 p-3.5 text-xs text-ink-800 leading-relaxed ring-1 ring-inset ring-ink-100">
               <p className="font-semibold text-ink-950 mb-1">Executive Summary:</p>

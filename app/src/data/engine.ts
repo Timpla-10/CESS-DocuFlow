@@ -995,11 +995,14 @@ export function postNotice(
   actor: User,
   input: {
     kind: 'notice' | 'minutes'
+    category?: string
     title: string
     summary: string
     fileName: string
     status?: NoticeStatus
     targetAudience?: NoticeAudience
+    targetUserIds?: string[]
+    targetUserNames?: string[]
     publishDate?: string
     expiryDate?: string
     content?: string
@@ -1013,10 +1016,31 @@ export function postNotice(
   const status: NoticeStatus = input.status || 'published'
   const targetAudience: NoticeAudience = input.targetAudience || 'all'
   const publishDate = input.publishDate || at
+  const category =
+    input.category?.trim() || (input.kind === 'minutes' ? 'Approved Minutes of Meeting' : 'Official College Notice')
+
+  let targetUserIds: string[] = []
+  let targetUserNames: string[] = []
+  if (targetAudience === 'selected_faculty') {
+    const requestedIds = Array.from(new Set((input.targetUserIds ?? []).map((v) => String(v).trim()).filter(Boolean)))
+    if (requestedIds.length === 0) {
+      throw new FriendlyError('Please select at least one registered faculty member for this announcement.')
+    }
+    const activeFacultyById = new Map(
+      db.users.filter((u) => u.active && u.role === 'faculty').map((u) => [String(u.id), u]),
+    )
+    const invalid = requestedIds.filter((uid) => !activeFacultyById.has(uid))
+    if (invalid.length > 0) {
+      throw new FriendlyError('One or more selected recipients are not active registered faculty members in the system.')
+    }
+    targetUserIds = requestedIds
+    targetUserNames = requestedIds.map((uid) => activeFacultyById.get(uid)!.name)
+  }
 
   const notice: Notice = {
     id: nextId(db, 'nt'),
     kind: input.kind,
+    category,
     title: input.title.trim(),
     summary: input.summary.trim(),
     fileName: input.fileName,
@@ -1026,6 +1050,8 @@ export function postNotice(
     readBy: [],
     status,
     targetAudience,
+    targetUserIds,
+    targetUserNames,
     publishDate,
     expiryDate: input.expiryDate?.trim() || undefined,
     content: input.content?.trim() || undefined,
@@ -1034,11 +1060,14 @@ export function postNotice(
 
   // Only dispatch notifications if published immediately and not scheduled in the future
   if (status === 'published' && publishDate <= at) {
-    const label = input.kind === 'notice' ? 'notice' : 'minutes of meeting'
+    const label = category || (input.kind === 'notice' ? 'notice' : 'minutes of meeting')
     const recipients = db.users.filter((u) => {
       if (!u.active) return false
       if (targetAudience === 'all') return u.role !== 'student'
       if (targetAudience === 'faculty' && u.role === 'faculty') return true
+      if (targetAudience === 'selected_faculty') {
+        return u.role === 'faculty' && targetUserIds.includes(String(u.id))
+      }
       if (targetAudience === 'students' && u.role === 'student') return true
       if (
         targetAudience === 'reviewers' &&
@@ -1064,7 +1093,7 @@ export function postNotice(
         recipientLabel: f.name,
         recipientEmail: f.email,
         subject: `New ${label} from the ${office}: ${notice.title}`,
-        body: `Hello ${firstName(f)},\n\nThe ${office} shared a new ${label}: “${notice.title}”.\n\nTarget Audience: ${targetAudience.toUpperCase()}\n\nOpen it here: /app/notices${SIGNOFF}`,
+        body: `Hello ${firstName(f)},\n\nThe ${office} shared a new ${label}: “${notice.title}”.\n\nTarget Audience: ${targetAudience === 'selected_faculty' ? 'SELECTED FACULTY' : targetAudience.toUpperCase()}\n\nOpen it here: /app/notices${SIGNOFF}`,
         at,
       })
     }
@@ -1079,11 +1108,14 @@ export function updateNotice(
   id: string,
   input: {
     kind: 'notice' | 'minutes'
+    category?: string
     title: string
     summary: string
     fileName: string
     status?: NoticeStatus
     targetAudience?: NoticeAudience
+    targetUserIds?: string[]
+    targetUserNames?: string[]
     publishDate?: string
     expiryDate?: string
     content?: string
@@ -1094,14 +1126,41 @@ export function updateNotice(
   if (!input.title.trim()) throw new FriendlyError('Please give the notice a title.')
   const n = db.notices.find((x) => x.id === id)
   if (!n) throw new FriendlyError('Notice not found.')
+
+  const nextAudience = input.targetAudience || n.targetAudience || 'all'
+  let nextTargetUserIds: string[] = []
+  let nextTargetUserNames: string[] = []
+  if (nextAudience === 'selected_faculty') {
+    const rawIds = input.targetUserIds !== undefined ? input.targetUserIds : (n.targetUserIds ?? [])
+    const requestedIds = Array.from(new Set(rawIds.map((v) => String(v).trim()).filter(Boolean)))
+    if (requestedIds.length === 0) {
+      throw new FriendlyError('Please select at least one registered faculty member for this announcement.')
+    }
+    const activeFacultyById = new Map(
+      db.users.filter((u) => u.active && u.role === 'faculty').map((u) => [String(u.id), u]),
+    )
+    const invalid = requestedIds.filter((uid) => !activeFacultyById.has(uid))
+    if (invalid.length > 0) {
+      throw new FriendlyError('One or more selected recipients are not active registered faculty members in the system.')
+    }
+    nextTargetUserIds = requestedIds
+    nextTargetUserNames = requestedIds.map((uid) => activeFacultyById.get(uid)!.name)
+  }
+
   n.kind = input.kind
+  if (input.category !== undefined) {
+    n.category =
+      input.category.trim() || (input.kind === 'minutes' ? 'Approved Minutes of Meeting' : 'Official College Notice')
+  }
   n.title = input.title.trim()
   n.summary = input.summary.trim()
   if (input.fileName.trim()) {
     n.fileName = input.fileName.trim()
   }
   if (input.status) n.status = input.status
-  if (input.targetAudience) n.targetAudience = input.targetAudience
+  n.targetAudience = nextAudience
+  n.targetUserIds = nextTargetUserIds
+  n.targetUserNames = nextTargetUserNames
   if (input.publishDate) n.publishDate = input.publishDate
   n.expiryDate = input.expiryDate?.trim() || undefined
   if (input.content !== undefined) n.content = input.content?.trim() || undefined
@@ -1117,12 +1176,14 @@ export function publishDraftNotice(db: Database, actor: User, id: string, at: st
   n.publishDate = at
 
   const office = OFFICE_LABEL[officeOf(actor)]
-  const label = n.kind === 'notice' ? 'notice' : 'minutes of meeting'
+  const label = n.category || (n.kind === 'notice' ? 'notice' : 'minutes of meeting')
   const aud = n.targetAudience || 'all'
+  const targetIds = (n.targetUserIds ?? []).map(String)
   const recipients = db.users.filter((u) => {
     if (!u.active) return false
     if (aud === 'all') return u.role !== 'student'
     if (aud === 'faculty' && u.role === 'faculty') return true
+    if (aud === 'selected_faculty') return u.role === 'faculty' && targetIds.includes(String(u.id))
     if (aud === 'students' && u.role === 'student') return true
     if (
       aud === 'reviewers' &&

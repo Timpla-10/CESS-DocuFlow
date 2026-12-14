@@ -285,12 +285,13 @@ export interface NotificationLog {
   channels?: ('email' | 'in_system')[]
 }
 
-export type NoticeAudience = 'all' | 'students' | 'faculty' | 'reviewers' | 'staff'
+export type NoticeAudience = 'all' | 'students' | 'faculty' | 'selected_faculty' | 'reviewers' | 'staff'
 export type NoticeStatus = 'draft' | 'published'
 
 export interface Notice {
   id: string
   kind: 'notice' | 'minutes'
+  category?: string
   title: string
   summary: string
   fileName: string
@@ -300,6 +301,8 @@ export interface Notice {
   readBy: string[]
   status?: NoticeStatus
   targetAudience?: NoticeAudience
+  targetUserIds?: string[]
+  targetUserNames?: string[]
   publishDate?: string
   expiryDate?: string
   content?: string

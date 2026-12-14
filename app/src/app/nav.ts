@@ -50,7 +50,11 @@ export function visibleNoticesCount(db: Database, u: User): number {
       if (aud === 'all' && u.role === 'student') return false
       if (aud !== 'all') {
         if (aud === 'students' && u.role !== 'student') return false
-        if (aud === 'faculty' && u.role !== 'faculty') return false
+        if (aud === 'faculty' && (!u.active || u.role !== 'faculty')) return false
+        if (aud === 'selected_faculty') {
+          if (!u.active || u.role !== 'faculty') return false
+          if (!(n.targetUserIds ?? []).map(String).includes(String(u.id))) return false
+        }
         if (
           aud === 'reviewers' &&
           !['chairperson', 'dean', 'ids_principal', 'ovcaa', 'vcaf', 'ovcsas', 'chancellor'].includes(u.role)
