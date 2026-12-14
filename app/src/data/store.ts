@@ -8,7 +8,7 @@ import { clearSupabaseQueryCache, fetchRequesterDocumentRequests, invalidateSupa
 import { respondToConsultation, submitConsultation } from './consultations'
 import { createCustomDocumentTypes, isCustomDocumentType } from './customDocumentTypes'
 import * as engine from './engine'
-import { DB_VERSION, createDatabase, removeLegacyDemoData } from './database'
+import { DB_VERSION, createDatabase } from './database'
 import { submitServiceFeedback } from './serviceFeedback'
 import { facultyAccount } from './facultyDirectory'
 import type {
@@ -39,6 +39,7 @@ import type {
 } from './types'
 
 const KEY = 'docuflow.db'
+const SESSION_KEY = 'docuflow.session'
 const ID_NUMBER_CACHE_KEY = 'docuflow.user-id-numbers'
 const REMOVED_USERS_KEY = 'docuflow.removed-users'
 const listeners = new Set<() => void>()
@@ -160,22 +161,36 @@ function getRememberedIdNumber(email: string): string | undefined {
   return value ? value.trim() : undefined
 }
 
-function load(): Database {
+function clearLegacyBrowserCache(clearSession: boolean) {
+  removedUsersMemo = { ids: [], emails: [] }
   try {
-    const raw = localStorage.getItem(KEY)
+    localStorage.removeItem(REMOVED_USERS_KEY)
+    localStorage.removeItem(KEY)
+    if (clearSession) {
+      localStorage.removeItem(SESSION_KEY)
+      storeAuthToken(null)
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+function load(): Database {
+  let raw: string | null = null
+  try {
+    raw = localStorage.getItem(KEY)
     if (raw) {
       const parsed = JSON.parse(raw) as Database
-      if ([11, 12, 13, 14, 15, 16, 17, DB_VERSION].includes(parsed.version)) {
+      if (parsed && parsed.version === DB_VERSION) {
+        if (!Array.isArray(parsed.users)) parsed.users = []
+        if (!Array.isArray(parsed.documents)) parsed.documents = []
+        if (!Array.isArray(parsed.faculty)) parsed.faculty = []
+        if (!Array.isArray(parsed.documentTypes)) parsed.documentTypes = createCustomDocumentTypes()
         if (!Array.isArray(parsed.whitelist)) parsed.whitelist = []
         if (!Array.isArray(parsed.pendingRegistrations)) parsed.pendingRegistrations = []
         if (!Array.isArray(parsed.notifications)) parsed.notifications = []
         if (!Array.isArray(parsed.notices)) parsed.notices = []
         if (typeof parsed.counter !== 'number') parsed.counter = 0
-        if (parsed.version < 18) {
-          parsed.documentTypes = createCustomDocumentTypes()
-          parsed.folders = []
-        }
-        if (parsed.version !== DB_VERSION) removeLegacyDemoData(parsed)
         for (const u of parsed.users) {
           if (u.role === 'ids_principal' && !u.origin) {
             u.origin = 'IDS'
@@ -190,9 +205,9 @@ function load(): Database {
         for (const type of parsed.documentTypes) {
           const seen = new Set<string>()
           type.requirements = (type.requirements ?? []).map((req, idx) => {
-            const raw = req.id ? String(req.id).trim() : ''
-            const invalid = !raw || raw === 'undefined' || raw === 'null' || seen.has(raw)
-            const uniqueId = invalid ? `${type.id}-req-${idx}` : raw
+            const rawId = req.id ? String(req.id).trim() : ''
+            const invalid = !rawId || rawId === 'undefined' || rawId === 'null' || seen.has(rawId)
+            const uniqueId = invalid ? `${type.id}-req-${idx}` : rawId
             seen.add(uniqueId)
             return uniqueId === req.id ? req : { ...req, id: uniqueId }
           })
@@ -203,6 +218,9 @@ function load(): Database {
   } catch {
     /* Unreadable browser data cannot be loaded. */
   }
+  // One-time automatic reset for pre-v19 browser caches (or missing v19 docuflow.db):
+  // clears stale docuflow.removed-users (both IDs and emails) and stale docuflow.db snapshots.
+  clearLegacyBrowserCache(Boolean(raw))
   return createDatabase()
 }
 

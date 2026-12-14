@@ -1,7 +1,7 @@
 import { createCustomDocumentTypes } from './customDocumentTypes'
 import type { Database } from './types'
 
-export const DB_VERSION = 18
+export const DB_VERSION = 19
 
 export function createDatabase(): Database {
   return {
