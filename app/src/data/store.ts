@@ -58,9 +58,12 @@ function loadRemovedUsers(): RemovedUsersCache {
       return removedUsersMemo
     }
     const parsed = JSON.parse(raw) as Partial<RemovedUsersCache>
-    removedUsersMemo = {
-      ids: Array.isArray(parsed.ids) ? parsed.ids : [],
-      emails: Array.isArray(parsed.emails) ? parsed.emails : [],
+    const ids = Array.isArray(parsed.ids) ? parsed.ids : []
+    const hadLegacyEmails = Array.isArray(parsed.emails) && parsed.emails.length > 0
+    removedUsersMemo = { ids, emails: [] }
+    // Auto-purge legacy email-based entries from localStorage so recreated accounts are never ghost-hidden
+    if (hadLegacyEmails) {
+      localStorage.setItem(REMOVED_USERS_KEY, JSON.stringify(removedUsersMemo))
     }
     return removedUsersMemo
   } catch {
@@ -69,20 +72,11 @@ function loadRemovedUsers(): RemovedUsersCache {
   }
 }
 
-function markUserRemoved(id?: string, email?: string) {
+function markUserRemoved(id?: string) {
   try {
     const cache = loadRemovedUsers()
-    let changed = false
     if (id && !cache.ids.includes(id)) {
       cache.ids.push(id)
-      changed = true
-    }
-    const cleanEmail = (email ?? '').trim().toLowerCase()
-    if (cleanEmail && !cache.emails.includes(cleanEmail)) {
-      cache.emails.push(cleanEmail)
-      changed = true
-    }
-    if (changed) {
       localStorage.setItem(REMOVED_USERS_KEY, JSON.stringify(cache))
     }
   } catch {
@@ -105,9 +99,9 @@ function unmarkUserRemoved(id?: string, email?: string) {
   }
 }
 
-function isUserRemoved(id?: string, email?: string, cache = loadRemovedUsers()): boolean {
-  const cleanEmail = (email ?? '').trim().toLowerCase()
-  return (!!id && cache.ids.includes(id)) || (!!cleanEmail && cache.emails.includes(cleanEmail))
+function isUserRemoved(id?: string, _email?: string, cache = loadRemovedUsers()): boolean {
+  // Match strictly by exact user ID — never filter server responses by email so recreated/re-registered accounts appear normally
+  return Boolean(id) && cache.ids.includes(id!)
 }
 
 function loadIdNumberCache(): Record<string, string> {
@@ -1115,6 +1109,7 @@ export const api = {
     idNumber?: string
     name: string
     email: string
+    password?: string
     role: Role
     origin?: Origin
     department: string
@@ -1124,7 +1119,15 @@ export const api = {
     const existing = db.users.find((user) => user.id === input.id)
     if (existing && existing.email !== input.email) throw new FriendlyError('An existing university email cannot be changed here.')
     const cleanIdNumber = input.idNumber?.trim() || undefined
-    const result = await postJson<{ user: User }>('/api/auth/users', { ...input, idNumber: cleanIdNumber, active: existing?.active ?? true })
+    const payload = {
+      ...input,
+      idNumber: cleanIdNumber,
+      active: existing?.active ?? true,
+      ...(input.password ? { password: input.password } : {}),
+    }
+    if (!input.password) delete payload.password
+    const result = await postJson<{ user: User }>('/api/auth/users', payload)
+    unmarkUserRemoved(result.user.id, result.user.email)
     const resolvedId = cleanIdNumber || result.user.idNumber || existing?.idNumber
     if (resolvedId) rememberUserIdNumber(input.email, resolvedId)
     await mutate((draft) => {
@@ -1183,9 +1186,9 @@ export const api = {
         accountStatus: 'Inactive',
         isWhitelisted: false,
       })
+      markUserRemoved(user.id)
     }
 
-    markUserRemoved(user.id, user.email)
     forgetUserIdNumber(user.email)
 
     const emailLower = user.email.toLowerCase()
@@ -1206,6 +1209,7 @@ export const api = {
       let added = 0
       let updated = 0
       for (const user of result.entries) {
+        unmarkUserRemoved(user.id, user.email)
         const input = entries.find((item) => item.email.toLowerCase() === user.email.toLowerCase())
         const resolvedId = input?.idNumber?.trim() || user.idNumber || ''
         if (resolvedId) rememberUserIdNumber(user.email, resolvedId, true)
@@ -1253,7 +1257,6 @@ export const api = {
   async rejectPendingRegistration(_actor: User, id: string, reason: string) {
     const pendingItem = db.pendingRegistrations.find((item) => item.id === id)
     await postJson('/api/auth/pending/' + encodeURIComponent(id) + '/reject', { reason })
-    if (pendingItem) markUserRemoved(pendingItem.id, pendingItem.email)
     await mutate((draft) => {
       draft.pendingRegistrations = draft.pendingRegistrations.filter((item) => item.id !== id)
       if (pendingItem) {

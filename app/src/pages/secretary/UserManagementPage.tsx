@@ -104,6 +104,7 @@ export function UserManagementPage() {
   const [uIdNumber, setUIdNumber] = useState('')
   const [uName, setUName] = useState('')
   const [uEmail, setUEmail] = useState('')
+  const [uPassword, setUPassword] = useState('')
   const [uRole, setURole] = useState<Role>('student')
   const [uOrigin, setUOrigin] = useState<Origin>('CESS')
   const [uDept, setUDept] = useState('')
@@ -244,6 +245,7 @@ export function UserManagementPage() {
     setUIdNumber(u.idNumber || matchedWhitelist?.idNumber || '')
     setUName(u.name)
     setUEmail(u.email)
+    setUPassword('')
     setURole(u.role)
     setUOrigin(u.origin ?? 'CESS')
     setUDept(u.department)
@@ -356,6 +358,14 @@ export function UserManagementPage() {
       }
     }
 
+    if (!editingUserId && uPassword) {
+      if (uPassword.length < 8 || uPassword.length > 64) {
+        errors.password = 'Password must be between 8 and 64 characters long.'
+      } else if (!/[A-Z]/.test(uPassword) || !/[a-z]/.test(uPassword) || !/\d/.test(uPassword)) {
+        errors.password = 'Password must include at least 1 uppercase letter, 1 lowercase letter, and 1 number.'
+      }
+    }
+
     if (Object.keys(errors).length > 0) {
       setUserErrors(errors)
       toast.error('Validation Error', 'Please correct the highlighted fields before saving.')
@@ -370,6 +380,7 @@ export function UserManagementPage() {
         idNumber: uIdNumber.trim() || undefined,
         name: uName.trim(),
         email: trimmedEmail,
+        ...(!editingUserId && uPassword ? { password: uPassword } : {}),
         role: uRole,
         origin: uRole === 'student' || uRole === 'faculty' ? uOrigin : undefined,
         department: finalDepartment,
@@ -378,9 +389,14 @@ export function UserManagementPage() {
       })
 
       setIsUserModalOpen(false)
+      setUPassword('')
       toast.success(
         editingUserId ? 'Account Updated' : 'Account Created',
-        `Successfully saved account for ${uName.trim()} (${ROLE_LABEL[uRole]}).`,
+        editingUserId
+          ? `Successfully saved account for ${uName.trim()} (${ROLE_LABEL[uRole]}).`
+          : uPassword
+            ? `Created account for ${uName.trim()} (${ROLE_LABEL[uRole]}). Share the temporary password securely so they can sign in.`
+            : `Created account for ${uName.trim()} (${ROLE_LABEL[uRole]}). Instruct them to set a password via Forgot Password using their university email.`,
       )
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Unable to save user account.'
@@ -1277,7 +1293,7 @@ export function UserManagementPage() {
         open={isUserModalOpen}
         onClose={() => setIsUserModalOpen(false)}
         size="lg"
-        title="Edit User Account & Role"
+        title={editingUserId ? 'Edit User Account & Role' : 'Add User Account'}
         description="Configure university email, assign official roles, and designate CESS or IDS origin."
         busy={userBusy}
         footer={
@@ -1286,7 +1302,7 @@ export function UserManagementPage() {
               Cancel
             </Button>
             <Button onClick={handleSaveUser} loading={userBusy} icon={Edit3}>
-              Save Account Changes
+              {editingUserId ? 'Save Account Changes' : 'Create Account'}
             </Button>
           </>
         }
@@ -1488,9 +1504,36 @@ export function UserManagementPage() {
           </Field>
 
           {!editingUserId && (
-            <p className="rounded-lg bg-brand-50 p-3 text-sm text-brand-900">
-              The account holder can set their password using the reset link on the sign-in page.
-            </p>
+            <div className="space-y-3 rounded-xl border border-brand-200/80 bg-brand-50/60 p-4">
+              <Field
+                label="Initial Password"
+                optional
+                hint="8 to 64 characters with at least 1 uppercase letter, 1 lowercase letter, and 1 number."
+                error={userErrors.password}
+              >
+                <Input
+                  type="password"
+                  autoComplete="new-password"
+                  value={uPassword}
+                  onChange={(e) => {
+                    setUPassword(e.target.value)
+                    if (userErrors.password) setUserErrors((prev) => ({ ...prev, password: '' }))
+                  }}
+                  placeholder="Leave blank to let the user set their own password"
+                />
+              </Field>
+              <p className="text-xs leading-relaxed text-brand-900">
+                {uPassword ? (
+                  <>
+                    <strong>Direct sign-in:</strong> Share this initial password securely with the user so they can sign in right away (they can change it anytime under <strong>Account Settings</strong>).
+                  </>
+                ) : (
+                  <>
+                    <strong>Self-service activation:</strong> If left blank, instruct the user to open <strong>Forgot Password</strong> on the sign-in page with their university email (<code>@msunaawan.edu.ph</code>) to claim their account and set a password.
+                  </>
+                )}
+              </p>
+            </div>
           )}
         </form>
       </Dialog>
