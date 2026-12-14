@@ -495,7 +495,6 @@ async function runTests() {
       ['new unlisted', regNewUnlisted],
       ['existing active', regExistingActive],
       ['existing pending', regExistingPending],
-      ['existing inactive', regExistingInactive],
     ]) {
       assert.strictEqual(res.status, 202, `Register (${label}) must return uniform 202, got ${res.status}`);
       assert.deepStrictEqual(
@@ -504,6 +503,10 @@ async function runTests() {
         `Register (${label}) response must match brand-new registration byte-for-byte to prevent enumeration`
       );
     }
+
+    // Previously rejected/deactivated account receives clear 409 ACCOUNT_INACTIVE instead of silent fake 202
+    assert.strictEqual(regExistingInactive.status, 409, `Register (existing inactive) must return 409, got ${regExistingInactive.status}`);
+    assert.strictEqual(regExistingInactive.body.code, 'ACCOUNT_INACTIVE');
 
     // Verify existing active password was NOT overwritten & inactive account stayed Inactive
     const anaSignIn = await request('POST', '/api/auth/login', {

@@ -717,7 +717,7 @@ async function runTests() {
     assert.strictEqual(dupIdAdminCreate.status, 409, 'Admin duplicate idNumber must return 409');
     assert.strictEqual(dupIdAdminCreate.body.code, 'DUPLICATE_ID_NUMBER');
 
-    // Public self-registration with another user's existing idNumber -> neutral 202 (anti-enumeration, no 500, no duplicate row)
+    // Public self-registration with another user's existing idNumber -> clear 409 DUPLICATE_ID_NUMBER (no 500, no duplicate row, no silent fake 202)
     const beforeCount = db.users.size;
     const dupIdPublicReg = await request(port, 'POST', '/api/auth/register', {
       body: {
@@ -729,7 +729,8 @@ async function runTests() {
         requestedRole: 'student',
       },
     });
-    assert.strictEqual(dupIdPublicReg.status, 202, 'Duplicate idNumber on public register must suppress with neutral 202');
+    assert.strictEqual(dupIdPublicReg.status, 409, 'Duplicate idNumber on public register must return clear 409 DUPLICATE_ID_NUMBER');
+    assert.strictEqual(dupIdPublicReg.body.code, 'DUPLICATE_ID_NUMBER');
     assert.strictEqual(db.users.size, beforeCount, 'Duplicate idNumber registration must NOT create a conflicting User row');
 
     console.log('✅ Test 2 passed: idNumber 10-digit cap, format validation, and cross-table duplicate ID uniqueness guard verified.');

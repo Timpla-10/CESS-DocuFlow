@@ -1844,7 +1844,12 @@ const AuthService = {
         targetEmail: cleanEmail,
         reason: 'Deactivated or previously rejected account attempted self-registration.',
       });
-      return neutralPendingResponse();
+      const err = new Error(
+        'This university email is currently deactivated or was previously rejected. Please contact the College Secretary to reactivate or remove the prior record before re-registering.'
+      );
+      err.status = 409;
+      err.code = 'ACCOUNT_INACTIVE';
+      throw err;
     }
 
     // Check if an existing Active account is already claimed vs a legacy pre-loaded unclaimed whitelist row
@@ -1923,7 +1928,12 @@ const AuthService = {
           reason: 'Self-registration attempted with an institutional ID number already assigned to another account.',
           metadata: { providedIdNumber: cleanIdNumber },
         });
-        return neutralPendingResponse();
+        const err = new Error(
+          'This Student / Employee ID number is linked to another institutional record. Please double-check your ID number or contact the College Secretary.'
+        );
+        err.status = 409;
+        err.code = 'DUPLICATE_ID_NUMBER';
+        throw err;
       }
     }
 
@@ -2018,6 +2028,14 @@ const AuthService = {
         accountClaimed: true,
       });
     } catch (provErr) {
+      if (provErr?.code === 'DUPLICATE_ID_NUMBER') {
+        const err = new Error(
+          'This Student / Employee ID number is linked to another institutional record. Please double-check your ID number or contact the College Secretary.'
+        );
+        err.status = 409;
+        err.code = 'DUPLICATE_ID_NUMBER';
+        throw err;
+      }
       if (provErr?.code === 'EMAIL_ALREADY_REGISTERED' || provErr?.status === 409) {
         recordUserManagementEvent({
           action: 'duplicate_account_blocked',

@@ -620,7 +620,56 @@ async function run() {
     assert(!deanDir.body.faculty.some((f) => f.email === 'new.ids.teacher@msunaawan.edu.ph'), 'CESS Dean must NOT see IDS faculty in directory');
     console.log('✅ Test 6 passed: Newly created active Faculty accounts immediately appear in GET /api/directory with strict CESS/IDS unit scoping.');
 
-    console.log('\n🎉 ALL 6 NEW ACCOUNT VISIBILITY & ACCESS TESTS PASSED!\n');
+    // TEST 7: Duplicate ID number & Inactive/rejected email return clear 409 errors (never silent 202, never scrubbed by Frontend regex)
+    const frontendScrubRegex = /already\s+(exists|registered|pending)|account\s+.*already|use\s+forgot\s+password|pending\s+verification/i;
+    const dupIdReg = await req(port, 'POST', '/api/auth/register', {
+      json: {
+        name: 'Reused ID Tester',
+        email: 'reused.id.tester@msunaawan.edu.ph',
+        idNumber: '1088001', // owned by Dr. Liza Navarro
+        password: 'ValidPassword2026',
+        confirmPassword: 'ValidPassword2026',
+        requestedRole: 'student',
+      },
+    });
+    assert.strictEqual(dupIdReg.status, 409, `Expected 409 DUPLICATE_ID_NUMBER, got ${dupIdReg.status}: ${dupIdReg.text}`);
+    assert.strictEqual(dupIdReg.body.code, 'DUPLICATE_ID_NUMBER');
+    assert(!frontendScrubRegex.test(dupIdReg.body.error), `DUPLICATE_ID_NUMBER message must pass through Frontend intact: ${dupIdReg.body.error}`);
+
+    const rejectedReg = await req(port, 'POST', '/api/auth/register', {
+      json: {
+        name: 'Rejected Applicant',
+        email: 'rejected.once@msunaawan.edu.ph',
+        idNumber: '1088099',
+        password: 'RejectedPass2026',
+        confirmPassword: 'RejectedPass2026',
+        requestedRole: 'student',
+      },
+    });
+    assert.strictEqual(rejectedReg.status, 202);
+    const rejectedUser = await UserModel.findByEmail('rejected.once@msunaawan.edu.ph');
+    const rejAction = await req(port, 'POST', `/api/auth/pending/${rejectedUser.id}/reject`, {
+      headers: secHdr,
+      json: { reason: 'Incomplete credentials' },
+    });
+    assert.strictEqual(rejAction.status, 200);
+
+    const retryRejected = await req(port, 'POST', '/api/auth/register', {
+      json: {
+        name: 'Rejected Applicant',
+        email: 'rejected.once@msunaawan.edu.ph',
+        idNumber: '1088099',
+        password: 'RejectedPass2026',
+        confirmPassword: 'RejectedPass2026',
+        requestedRole: 'student',
+      },
+    });
+    assert.strictEqual(retryRejected.status, 409, `Expected 409 ACCOUNT_INACTIVE, got ${retryRejected.status}: ${retryRejected.text}`);
+    assert.strictEqual(retryRejected.body.code, 'ACCOUNT_INACTIVE');
+    assert(!frontendScrubRegex.test(retryRejected.body.error), `ACCOUNT_INACTIVE message must pass through Frontend intact: ${retryRejected.body.error}`);
+    console.log('✅ Test 7 passed: Duplicate ID number and previously rejected/inactive re-registration return clear 409 errors.');
+
+    console.log('\n🎉 ALL 7 NEW ACCOUNT VISIBILITY & ACCESS TESTS PASSED!\n');
   } finally {
     server.close();
   }
