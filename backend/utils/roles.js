@@ -57,6 +57,8 @@ const REGISTRATION_DEPARTMENT_OPTIONS = [
   'BEED General Curriculum',
   'Master of Secondary Mathematics',
   'Master of General Science',
+  'Department of Secondary and Elementary Education',
+  'Department of Social Sciences and Humanities',
   'Integrated Development School (Faculty)',
 ];
 
