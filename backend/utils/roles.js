@@ -33,14 +33,12 @@ const REVIEWER_ROLES = [
  * (College Dean for college-level requests, Chancellor for higher university-level requests).
  * Intermediate reviewers (Chairperson, IDS Principal, OVCAA, VCAF, OVCSAS) may only endorse, return, or reject.
  */
-const FINAL_APPROVAL_ROLES = [ROLES.DEAN, ROLES.CHANCELLOR];
+const FINAL_APPROVAL_ROLES = [ROLES.DEAN, ROLES.VCAF, ROLES.OVCSAS, ROLES.CHANCELLOR];
 const NOTICE_PUBLISHER_ROLES = [ROLES.SECRETARY, ROLES.DEAN];
 const ENDORSE_ONLY_REVIEWER_ROLES = [
   ROLES.CHAIRPERSON,
   ROLES.IDS_PRINCIPAL,
   ROLES.OVCAA,
-  ROLES.VCAF,
-  ROLES.OVCSAS,
 ];
 
 const ORIGIN_LABELS = {
@@ -450,6 +448,45 @@ function getDefaultRouteForRole(role) {
   return '/app/dashboard';
 }
 
+function normalizeOfficeNameAlias(name) {
+  if (!name || typeof name !== 'string') return name || null;
+  const trimmed = name.trim();
+  const lower = trimmed.toLowerCase();
+  if (lower === 'secretary' || lower === 'college secretary' || lower === 'office of the college secretary') {
+    return 'College Secretary';
+  }
+  if (lower === 'chairperson' || lower === 'department chairperson') {
+    return 'Department Chairperson';
+  }
+  if (lower === 'ids_principal' || lower === 'ids principal') {
+    return 'IDS Principal';
+  }
+  if (lower === 'dean' || lower === 'college dean' || lower === 'office of the college dean') {
+    return 'College Dean';
+  }
+  if (lower === 'ovcaa' || lower === 'office of the vice chancellor for academic affairs') {
+    return 'OVCAA';
+  }
+  if (
+    lower === 'vcaf' ||
+    lower === 'ovcaf' ||
+    lower === 'vcaf / finance' ||
+    lower === 'office of the vice chancellor for administration and finance'
+  ) {
+    return 'VCAF';
+  }
+  if (
+    lower === 'ovcsas' ||
+    lower === 'office of the vice chancellor for student affairs and services'
+  ) {
+    return 'OVCSAS';
+  }
+  if (lower === 'chancellor' || lower === 'office of the chancellor') {
+    return 'Office of the Chancellor';
+  }
+  return trimmed;
+}
+
 /**
  * Checks whether the user belongs to the office currently holding the document.
  */
@@ -460,8 +497,9 @@ function isCurrentHoldingOffice(user, doc) {
     if (user.officeIds.includes(doc.current_office_id)) return true;
   }
 
-  const expectedOfficeName = ROLE_TO_OFFICE_NAME[user.role];
-  if (expectedOfficeName && doc.office?.office_name === expectedOfficeName) {
+  const expectedOfficeName = normalizeOfficeNameAlias(ROLE_TO_OFFICE_NAME[user.role]);
+  const docOfficeName = normalizeOfficeNameAlias(doc.office?.office_name);
+  if (expectedOfficeName && docOfficeName === expectedOfficeName) {
     return true;
   }
 
@@ -482,7 +520,7 @@ function hasParticipatedInDocument(user, doc) {
 
   if (historyList.length === 0) return false;
 
-  const expectedOfficeName = ROLE_TO_OFFICE_NAME[user.role];
+  const expectedOfficeName = normalizeOfficeNameAlias(ROLE_TO_OFFICE_NAME[user.role]);
   const userOfficeIds = Array.isArray(user.officeIds) ? user.officeIds : [];
 
   return historyList.some((h) => {
@@ -492,7 +530,9 @@ function hasParticipatedInDocument(user, doc) {
     const actionOfficeId = h.action_office_id || h.office_id;
     if (actionOfficeId && userOfficeIds.includes(actionOfficeId)) return true;
 
-    const histOfficeName = h.office_name || h.office?.office_name || (typeof h.office === 'string' ? h.office : null);
+    const histOfficeName = normalizeOfficeNameAlias(
+      h.office_name || h.office?.office_name || (typeof h.office === 'string' ? h.office : null)
+    );
     if (expectedOfficeName && histOfficeName === expectedOfficeName) return true;
 
     return false;
@@ -695,6 +735,7 @@ function validateRouteTransition(doc, actorRole, action, targetOfficeName, reque
   }
 
   const normAction = String(action || '').toLowerCase();
+  const normalizedTargetOffice = targetOfficeName ? normalizeOfficeNameAlias(targetOfficeName) : targetOfficeName;
   const origin = String(doc.origin || 'CESS').toUpperCase();
   const rawAssignedRoute = getApprovedRoute(origin, doc?.doc_type_id, requesterRole, doc);
   const assignedRoute = Array.isArray(rawAssignedRoute)
@@ -731,8 +772,8 @@ function validateRouteTransition(doc, actorRole, action, targetOfficeName, reque
   // Active review stage (status: 'Under_Review')
   if (doc.current_status === 'Under_Review') {
     // Current stage guard: actor must belong to the office currently assigned to doc
-    const actorOfficeName = ROLE_TO_OFFICE_NAME[actorRole];
-    const currentDocOffice = doc.office?.office_name;
+    const actorOfficeName = normalizeOfficeNameAlias(ROLE_TO_OFFICE_NAME[actorRole]);
+    const currentDocOffice = normalizeOfficeNameAlias(doc.office?.office_name);
     if (currentDocOffice && actorOfficeName && currentDocOffice !== actorOfficeName) {
       return {
         valid: false,
@@ -821,7 +862,7 @@ function validateRouteTransition(doc, actorRole, action, targetOfficeName, reque
     // 3. College Dean
     if (actorRole === ROLES.DEAN) {
       if (normAction === 'approve') {
-        if (targetOfficeName && targetOfficeName !== 'College Secretary') {
+        if (normalizedTargetOffice && normalizedTargetOffice !== 'College Secretary') {
           return {
             valid: false,
             status: 400,
@@ -833,23 +874,25 @@ function validateRouteTransition(doc, actorRole, action, targetOfficeName, reque
       const ALLOWED_DEAN_HIGHER_TARGETS = ['OVCAA', 'VCAF', 'OVCSAS'];
       const deanIdx = assignedRoute.indexOf('College Dean');
       const configuredNextAfterDean =
-        deanIdx !== -1 && deanIdx + 1 < assignedRoute.length ? assignedRoute[deanIdx + 1] : null;
+        deanIdx !== -1 && deanIdx + 1 < assignedRoute.length
+          ? normalizeOfficeNameAlias(assignedRoute[deanIdx + 1])
+          : null;
       const defaultHigherTarget = ALLOWED_DEAN_HIGHER_TARGETS.includes(configuredNextAfterDean)
         ? configuredNextAfterDean
         : 'OVCAA';
 
       if (
         normAction === 'endorse_higher' ||
-        (normAction === 'endorse' && (!targetOfficeName || ALLOWED_DEAN_HIGHER_TARGETS.includes(targetOfficeName)))
+        (normAction === 'endorse' && (!normalizedTargetOffice || ALLOWED_DEAN_HIGHER_TARGETS.includes(normalizedTargetOffice)))
       ) {
-        if (targetOfficeName && !ALLOWED_DEAN_HIGHER_TARGETS.includes(targetOfficeName)) {
+        if (normalizedTargetOffice && !ALLOWED_DEAN_HIGHER_TARGETS.includes(normalizedTargetOffice)) {
           return {
             valid: false,
             status: 400,
             error: `Invalid route sequence. Higher approval endorsements from the College Dean must route to OVCAA, VCAF, or OVCSAS prior to Office of the Chancellor review (attempted: '${targetOfficeName}').`,
           };
         }
-        return { valid: true, targetOffice: targetOfficeName || defaultHigherTarget };
+        return { valid: true, targetOffice: normalizedTargetOffice || defaultHigherTarget };
       }
       return {
         valid: false,
@@ -858,12 +901,24 @@ function validateRouteTransition(doc, actorRole, action, targetOfficeName, reque
       };
     }
 
-    // 4. OVCAA / VCAF / OVCSAS
+    // 4. OVCAA / VCAF (OVCAF) / OVCSAS
     if (actorRole === ROLES.OVCAA || actorRole === ROLES.VCAF || actorRole === ROLES.OVCSAS) {
       const actorOffice = ROLE_TO_OFFICE_NAME[actorRole];
+      // OVCAF (VCAF) and OVCSAS can grant final approval for designated documents (routes to College Secretary)
+      // or endorse upward to the Office of the Chancellor.
+      if (normAction === 'approve' && (actorRole === ROLES.VCAF || actorRole === ROLES.OVCSAS)) {
+        if (normalizedTargetOffice && normalizedTargetOffice !== 'College Secretary') {
+          return {
+            valid: false,
+            status: 400,
+            error: `Invalid route sequence. Approval by ${actorOffice} routes to College Secretary for counter release (attempted: '${targetOfficeName}').`,
+          };
+        }
+        return { valid: true, targetOffice: 'College Secretary' };
+      }
       const offIdx = assignedRoute.indexOf(actorOffice);
       const expectedNext = (offIdx !== -1 && offIdx + 1 < assignedRoute.length) ? assignedRoute[offIdx + 1] : 'Office of the Chancellor';
-      if (targetOfficeName && targetOfficeName !== expectedNext) {
+      if (normalizedTargetOffice && normalizedTargetOffice !== normalizeOfficeNameAlias(expectedNext)) {
         return {
           valid: false,
           status: 400,
@@ -876,7 +931,7 @@ function validateRouteTransition(doc, actorRole, action, targetOfficeName, reque
     // 5. Chancellor
     if (actorRole === ROLES.CHANCELLOR) {
       if (normAction === 'approve') {
-        if (targetOfficeName && targetOfficeName !== 'College Secretary') {
+        if (normalizedTargetOffice && normalizedTargetOffice !== 'College Secretary') {
           return {
             valid: false,
             status: 400,
@@ -981,7 +1036,7 @@ function getPermittedActions(user, doc) {
   ) {
     const nextOffice = getDefaultNextOfficeForEndorsement(user.role, doc.origin);
 
-    // Intermediate offices (Chairperson, IDS Principal, OVCAA, VCAF) can ONLY endorse, return, or reject
+    // Intermediate offices (Chairperson, IDS Principal, OVCAA) can endorse, return, or reject
     if (ENDORSE_ONLY_REVIEWER_ROLES.includes(user.role)) {
       return {
         actions: ['endorse', 'return', 'reject'],
@@ -993,13 +1048,26 @@ function getPermittedActions(user, doc) {
       };
     }
 
-    // College Dean: Designated college-level final authority (can approve, or endorse to higher approval OVCAA/VCAF, return, reject)
+    // OVCAF (VCAF) & OVCSAS: Can approve designated documents OR endorse to Office of the Chancellor
+    if (user.role === ROLES.VCAF || user.role === ROLES.OVCSAS) {
+      return {
+        actions: ['approve', 'endorse', 'return', 'reject'],
+        options: [
+          { action: 'approve', label: 'Approve Document', nextOffice: 'College Secretary', requiresRemarks: false },
+          { action: 'endorse', label: `Endorse to ${nextOffice}`, nextOffice, requiresRemarks: false },
+          { action: 'return', label: 'Return for Revision', nextOffice: null, requiresRemarks: true },
+          { action: 'reject', label: 'Reject / Disapprove', nextOffice: null, requiresRemarks: true },
+        ],
+      };
+    }
+
+    // College Dean: Designated college-level final authority (can approve, or endorse to higher approval OVCAA/OVCAF/OVCSAS, return, reject)
     if (user.role === ROLES.DEAN) {
       return {
         actions: ['approve', 'endorse', 'endorse_higher', 'return', 'reject'],
         options: [
           { action: 'approve', label: 'Approve (Final College Authority)', nextOffice: 'College Secretary', requiresRemarks: false },
-          { action: 'endorse_higher', label: 'Endorse for Higher Approval (OVCAA)', nextOffice: 'OVCAA', requiresRemarks: false },
+          { action: 'endorse_higher', label: 'Endorse for Higher Approval', nextOffice: 'OVCAA', requiresRemarks: false },
           { action: 'return', label: 'Return for Revision', nextOffice: null, requiresRemarks: true },
           { action: 'reject', label: 'Reject / Disapprove', nextOffice: null, requiresRemarks: true },
         ],

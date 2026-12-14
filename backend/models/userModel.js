@@ -496,13 +496,23 @@ const UserModel = {
 
   async getOfficeIdByName(officeName) {
     if (!officeName) return null;
-    const { data, error } = await supabase
-      .from('office')
-      .select('office_id')
-      .eq('office_name', officeName)
-      .maybeSingle();
-    if (error) throw error;
-    return data?.office_id || null;
+    const candidates = [officeName];
+    const lower = String(officeName).trim().toLowerCase();
+    if (lower === 'vcaf') candidates.push('OVCAF');
+    else if (lower === 'ovcaf') candidates.push('VCAF');
+    else if (lower === 'office of the chancellor') candidates.push('Chancellor');
+    else if (lower === 'chancellor') candidates.push('Office of the Chancellor');
+
+    for (const candidate of candidates) {
+      const { data, error } = await supabase
+        .from('office')
+        .select('office_id')
+        .eq('office_name', candidate)
+        .maybeSingle();
+      if (error) throw error;
+      if (data?.office_id) return data.office_id;
+    }
+    return null;
   },
 
   // --- Whitelist Queries (Backed by "User" table with is_whitelisted = true) ---
