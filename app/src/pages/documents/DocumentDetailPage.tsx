@@ -1488,15 +1488,17 @@ export function DocumentDetailPage() {
       </Card>
 
       {signatures.length > 0 && (
-        <Card className="space-y-4 p-4 sm:p-6">
+        <Card className="space-y-5 p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 id="document-signatures" tabIndex={-1} className="scroll-mt-20 text-base font-bold">Electronic signatures</h2>
+            <h2 id="document-signatures" tabIndex={-1} className="scroll-mt-20 text-base font-bold text-ink-950">Signatories</h2>
             <Button variant="secondary" size="sm" icon={Eye} onClick={() => {
               setPreviewAttachmentId('overview')
               setIsPreviewModalOpen(true)
             }}>View signed summary</Button>
           </div>
-          <SignatureList signatures={signatures} />
+          <div className="font-serif">
+            <SignatureList signatures={signatures} doc={doc} />
+          </div>
         </Card>
       )}
 

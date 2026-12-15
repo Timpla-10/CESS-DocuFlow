@@ -1,6 +1,9 @@
 import { downloadStoredFile } from './storedFiles'
-import { OFFICE_LABEL, ROLE_OFFICE, controlNumber, downloadGeneratedPdf } from '../content/language'
+import { OFFICE_LABEL, ROLE_OFFICE, controlNumber } from '../content/language'
+import { signatureHeadingFor, signatureRoleLabelFor } from '../data/documentSignatures'
 import type { DocRecord, User } from '../data/types'
+import { downloadSignedSummaryPdf } from './pdfSummary'
+import { formatDate } from './time'
 
 export type DocumentAccessScope = 'owner' | 'review_office' | 'administrator' | 'denied'
 
@@ -183,7 +186,16 @@ export async function downloadPermittedDocument(
       return { success: false, error: 'The original attachment is unavailable.' }
     }
   } else {
-    downloadGeneratedPdf(
+    const revSignatures = (doc.signatures ?? [])
+      .filter((signature) => signature.revision === doc.revision)
+      .map((signature) => ({
+        actionLabel: signatureHeadingFor(signature, doc),
+        roleLabel: signatureRoleLabelFor(signature, doc),
+        dateSigned: formatDate(signature.signedAt),
+        imageSrc: signature.image,
+      }))
+
+    await downloadSignedSummaryPdf(
       `${ctrlNo}_Official_Routing_Summary.pdf`,
       `Official Routing Summary: ${doc.title}`,
       [
@@ -197,9 +209,6 @@ export async function downloadPermittedDocument(
         `Current Status: ${doc.status.toUpperCase()}`,
         `Current Revision: Rev ${doc.revision}`,
         ...(doc.documentNumber ? [`Document Number: ${doc.documentNumber}`] : []),
-        ...(doc.signatures ?? []).filter((signature) => signature.revision === doc.revision).map(
-          (signature) => `Signed by ${signature.signerName} (${OFFICE_LABEL[signature.office]}) at ${signature.signedAt}`,
-        ),
         `Authorized Viewer: ${user.name} (${user.email})`,
         `Permission Scope: ${check.scopeLabel}`,
         `Generated At: ${timestamp}`,
@@ -208,6 +217,7 @@ export async function downloadPermittedDocument(
         'OFFICIAL AUDIT INFORMATION:',
         'This summary was exported under verified credentials in CESS DocuFlow.',
       ],
+      revSignatures,
     )
   }
 

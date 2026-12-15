@@ -1,5 +1,5 @@
-import { ROLE_OFFICE } from '../content/language'
-import type { DocRecord, User } from './types'
+import { OFFICE_LABEL, ROLE_OFFICE } from '../content/language'
+import type { DocRecord, DocumentSignature, User } from './types'
 
 export const SIGNATURE_WIDTH = 768
 export const SIGNATURE_HEIGHT = 240
@@ -17,4 +17,32 @@ export function canSignDocument(user: User, doc: DocRecord): boolean {
 
 export function isSignatureImage(image: string): boolean {
   return image.length <= SIGNATURE_IMAGE_LIMIT && /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/.test(image)
+}
+
+export function signatureHeadingFor(signature: DocumentSignature, doc?: DocRecord): string {
+  if (doc && signature.signerId && signature.signerId === doc.requesterId) {
+    return 'Prepared by:'
+  }
+  const matchingHistory = doc?.history
+    ?.filter((h) => h.revision === signature.revision && h.actorName === signature.signerName)
+    .at(-1)
+  if (matchingHistory?.action === 'approved') return 'Approved by:'
+  if (matchingHistory?.action === 'endorsed') return 'Endorsed by:'
+  if (matchingHistory?.action === 'checked_complete' || matchingHistory?.action === 'routed') return 'Verified by:'
+  if (matchingHistory?.action === 'released') return 'Released by:'
+
+  if (signature.office === 'dean' || signature.office === 'chancellor') return 'Approved by:'
+  if (signature.office === 'vcaf' || signature.office === 'ovcsas') return 'Approved by:'
+  if (signature.office === 'secretary') return 'Verified by:'
+  if (signature.office === 'chairperson' || signature.office === 'ids_principal' || signature.office === 'ovcaa') {
+    return 'Endorsed by:'
+  }
+  return 'Prepared by:'
+}
+
+export function signatureRoleLabelFor(signature: DocumentSignature, doc?: DocRecord): string {
+  if (doc && signature.signerId && signature.signerId === doc.requesterId) {
+    return doc.requesterRole === 'student' ? 'Student' : 'Faculty'
+  }
+  return OFFICE_LABEL[signature.office] ?? 'Faculty'
 }

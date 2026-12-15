@@ -1,10 +1,17 @@
 import { AlertCircle, Check, FileSignature, PenLine, Trash2, UploadCloud } from 'lucide-react'
-import { useRef, useState, type ChangeEvent, type FormEvent, type PointerEvent } from 'react'
-import { OFFICE_LABEL, controlNumber, revisionLabel } from '../content/language'
-import { SIGNATURE_HEIGHT, SIGNATURE_WIDTH, isSignatureImage } from '../data/documentSignatures'
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type PointerEvent } from 'react'
+import { controlNumber } from '../content/language'
+import {
+  SIGNATURE_HEIGHT,
+  SIGNATURE_WIDTH,
+  isSignatureImage,
+  signatureHeadingFor,
+  signatureRoleLabelFor,
+} from '../data/documentSignatures'
 import { api } from '../data/store'
 import type { DocRecord, DocumentSignature, User } from '../data/types'
-import { formatDateTime } from '../lib/time'
+import { openStoredFile } from '../lib/storedFiles'
+import { formatDate } from '../lib/time'
 import { Dialog } from './Dialog'
 import { Field, Input } from './form'
 import { useToast } from './Toast'
@@ -38,17 +45,72 @@ export async function readSignatureImage(file: File): Promise<string> {
   }
 }
 
-export function SignatureList({ signatures }: { signatures: DocumentSignature[] }) {
+function SignatureImage({ src, alt }: { src: string; alt: string }) {
+  const isInline = src.startsWith('data:') || src.startsWith('blob:')
+  const [resolved, setResolved] = useState<{ source: string; url: string }>()
+
+  useEffect(() => {
+    if (isInline || !src) return
+    let active = true
+    let release: (() => void) | undefined
+    openStoredFile(src)
+      .then((file) => {
+        if (active) {
+          release = file.release
+          setResolved({ source: src, url: file.url })
+        } else {
+          file.release()
+        }
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+      release?.()
+    }
+  }, [isInline, src])
+
+  const effectiveSrc = isInline ? src : resolved?.source === src ? resolved.url : src
   return (
-    <ul className="grid gap-3 sm:grid-cols-2" aria-label="Electronic signatures">
-      {signatures.map((signature) => (
-        <li key={signature.id} className="min-w-0 break-inside-avoid rounded-xl border border-ink-200 bg-white p-3">
-          <img src={signature.image} alt={`Electronic signature of ${signature.signerName}`} className="h-16 max-w-full object-contain object-left" />
-          <p className="mt-2 wrap-anywhere text-sm font-bold text-ink-900">{signature.signerName}</p>
-          <p className="text-xs text-ink-700">{OFFICE_LABEL[signature.office]} · {revisionLabel(signature.revision)}</p>
-          <time dateTime={signature.signedAt} className="text-xs text-ink-700">{formatDateTime(signature.signedAt)} (PHT)</time>
-        </li>
-      ))}
+    <img
+      src={effectiveSrc}
+      alt={alt}
+      className="max-h-16 w-auto max-w-[240px] object-contain object-left select-none"
+    />
+  )
+}
+
+export function SignatureList({
+  signatures,
+  doc,
+}: {
+  signatures: DocumentSignature[]
+  doc?: DocRecord
+}) {
+  return (
+    <ul className="grid gap-x-12 gap-y-10 sm:grid-cols-2" aria-label="Document signatories">
+      {signatures.map((signature) => {
+        const actionLabel = signatureHeadingFor(signature, doc)
+        const roleLabel = signatureRoleLabelFor(signature, doc)
+        return (
+          <li
+            key={signature.id}
+            className="min-w-0 max-w-[280px] break-inside-avoid text-slate-900"
+          >
+            <p className="text-xs font-normal text-slate-900">{actionLabel}</p>
+            <div className="mt-2 flex h-16 items-end pb-0.5">
+              <SignatureImage src={signature.image} alt={`Signature of ${roleLabel}`} />
+            </div>
+            <div className="w-64 max-w-full border-b border-slate-900" aria-hidden="true" />
+            <p className="mt-1.5 text-xs font-normal text-slate-900">{roleLabel}</p>
+            <p className="mt-3 text-xs text-slate-900">
+              <span>Date Signed: </span>
+              <span className="inline-block min-w-[148px] border-b border-slate-900 px-1.5 pb-0.5">
+                <time dateTime={signature.signedAt}>{formatDate(signature.signedAt)}</time>
+              </span>
+            </p>
+          </li>
+        )
+      })}
     </ul>
   )
 }

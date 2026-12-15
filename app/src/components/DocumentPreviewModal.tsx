@@ -562,9 +562,8 @@ export function DocumentPreviewModal({
               </section>
 
               {signatures.length > 0 && (
-                <section className="relative mt-8 space-y-3 font-sans" aria-label="Signatures for this revision">
-                  <h3 className="border-b border-slate-300 pb-1 text-xs font-bold uppercase tracking-wider">Electronic signatures</h3>
-                  <SignatureList signatures={signatures} />
+                <section className="relative mt-10 font-serif" aria-label="Document signatories">
+                  <SignatureList signatures={signatures} doc={doc} />
                 </section>
               )}
 
