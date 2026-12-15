@@ -109,10 +109,9 @@ function IsometricDocumentsPanel() {
         <div
           className="absolute inset-0 opacity-[0.08] [background-image:radial-gradient(var(--color-white)_1px,transparent_1px)] [background-size:22px_22px]"
         />
-        {/* Subtle atmospheric ambient glow matching #191970 */}
-        <div className="absolute -bottom-32 -right-32 size-[460px] rounded-full bg-[#191970]/50 blur-2xl" />
-        <div className="absolute -top-24 -left-24 size-[400px] rounded-full bg-[#191970]/60 blur-2xl" />
-        <div className="absolute top-1/3 right-10 size-[360px] rounded-full bg-[#191970]/40 blur-2xl" />
+        <div className="absolute -bottom-32 -right-32 size-[460px] rounded-full bg-dssh-500/40 blur-2xl animate-aurora-violet" />
+        <div className="absolute -top-24 -left-24 size-[400px] rounded-full bg-ids-400/50 blur-2xl animate-aurora-pink" />
+        <div className="absolute top-1/3 right-10 size-[360px] rounded-full bg-dsee-300/40 blur-2xl animate-aurora-lavender" />
       </div>
 
       {/* 3D Isometric Floating Documents Composition (aspect-preserved overlay) */}
@@ -121,7 +120,7 @@ function IsometricDocumentsPanel() {
           viewBox="0 0 640 640"
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
-          className="w-full max-w-[720px] animate-float drop-shadow-[0_28px_44px_rgba(20,8,42,0.45)]"
+          className="w-full max-w-[720px] overflow-visible drop-shadow-[0_28px_44px_rgba(20,8,42,0.45)]"
         >
           <defs>
             {/* Translucent Frosted Glass Sheets (Bottom Layers) */}
@@ -228,55 +227,64 @@ function IsometricDocumentsPanel() {
           </defs>
 
           {/* ==============================================================
-              1. FOUR TRANSLUCENT FROSTED-GLASS SHEETS (Isometric Stack)
+              1. FOUR TRANSLUCENT FROSTED-GLASS SHEETS (Independent Slinky Stack)
              ============================================================== */}
           {/* Frosted Sheet 4 (Deepest wireframe glass plane) */}
-          <polygon
-            points="82,486 322,348 512,458 272,596"
-            fill="url(#frostedSheetDeep)"
-            stroke="url(#frostedEdge)"
-            strokeWidth="1"
-          />
+          <g className="animate-slinky-sheet slinky-sheet-4">
+            <polygon
+              points="82,486 322,348 512,458 272,596"
+              fill="url(#frostedSheetDeep)"
+              stroke="url(#frostedEdge)"
+              strokeWidth="1"
+            />
+          </g>
 
           {/* Frosted Sheet 3 (Lower glass plane) */}
-          <polygon
-            points="82,442 322,304 512,414 272,552"
-            fill="url(#frostedSheetLow)"
-            stroke="url(#frostedEdge)"
-            strokeWidth="1.2"
-          />
+          <g className="animate-slinky-sheet slinky-sheet-3">
+            <polygon
+              points="82,442 322,304 512,414 272,552"
+              fill="url(#frostedSheetLow)"
+              stroke="url(#frostedEdge)"
+              strokeWidth="1.2"
+            />
+          </g>
 
           {/* Frosted Sheet 2 (Middle glass plane - with subtle routing flow path) */}
-          <polygon
-            points="82,398 322,260 512,370 272,508"
-            fill="url(#frostedSheetMid)"
-            stroke="url(#frostedEdge)"
-            strokeWidth="1.4"
-          />
-          {/* Isometric routing path lines on middle frosted glass */}
-          <polyline
-            points="156,396 248,343 318,383 412,329"
-            stroke="#EDE9FE"
-            strokeOpacity="0.6"
-            strokeWidth="2"
-            strokeDasharray="5 5"
-            strokeLinecap="round"
-          />
-          <circle cx="156" cy="396" r="4" fill="#FDE68A" fillOpacity="0.9" />
-          <circle cx="248" cy="343" r="4" fill="#DDD6FE" fillOpacity="0.9" />
-          <circle cx="318" cy="383" r="4" fill="#FDE68A" fillOpacity="0.9" />
+          <g className="animate-slinky-sheet slinky-sheet-2">
+            <polygon
+              points="82,398 322,260 512,370 272,508"
+              fill="url(#frostedSheetMid)"
+              stroke="url(#frostedEdge)"
+              strokeWidth="1.4"
+            />
+            {/* Isometric routing path lines on middle frosted glass */}
+            <polyline
+              points="156,396 248,343 318,383 412,329"
+              stroke="#EDE9FE"
+              strokeOpacity="0.6"
+              strokeWidth="2"
+              strokeDasharray="5 5"
+              strokeLinecap="round"
+            />
+            <circle cx="156" cy="396" r="4" fill="#FDE68A" fillOpacity="0.9" />
+            <circle cx="248" cy="343" r="4" fill="#DDD6FE" fillOpacity="0.9" />
+            <circle cx="318" cy="383" r="4" fill="#FDE68A" fillOpacity="0.9" />
+          </g>
 
           {/* Frosted Sheet 1 (Upper translucent glass) */}
-          <polygon
-            points="82,354 322,216 512,326 272,464"
-            fill="url(#frostedSheetTop)"
-            stroke="url(#frostedEdge)"
-            strokeWidth="1.5"
-          />
+          <g className="animate-slinky-sheet slinky-sheet-1">
+            <polygon
+              points="82,354 322,216 512,326 272,464"
+              fill="url(#frostedSheetTop)"
+              stroke="url(#frostedEdge)"
+              strokeWidth="1.5"
+            />
+          </g>
 
           {/* ==============================================================
-              2. ISOMETRIC 3D ROUTING PORTFOLIO / DOCUMENT TRAY BASE
+              2. ISOMETRIC 3D ROUTING PORTFOLIO / DOCUMENT TRAY BASE & TOP STACK
              ============================================================== */}
+          <g className="animate-slinky-stack">
           {/* Extruded Left 3D Thickness Wall */}
           <path
             d="M 76 312 L 274 426 L 274 442 L 76 328 Z"
@@ -465,6 +473,7 @@ function IsometricDocumentsPanel() {
             <line x1="162" y1="164" x2="202" y2="140" stroke="#6D28D9" strokeWidth="4" strokeLinecap="round" />
             <line x1="174" y1="170" x2="226" y2="139" stroke="#C4B5FD" strokeWidth="3" strokeLinecap="round" />
             <line x1="186" y1="176" x2="232" y2="149" stroke="#E9D5FF" strokeWidth="3" strokeLinecap="round" />
+          </g>
           </g>
         </svg>
       </div>

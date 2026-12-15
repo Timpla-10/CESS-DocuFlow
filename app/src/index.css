@@ -328,9 +328,199 @@
   .animate-aurora-pink,
   .animate-aurora-lavender,
   .animate-aurora-violet,
-  .animate-slow-orbit {
+  .animate-slow-orbit,
+  .animate-slinky-stack,
+  .animate-slinky-sheet,
+  .animate-status-text-in,
+  .animate-status-bar-fill,
+  .animate-status-bar-fill::after,
+  .animate-envelope-bob,
+  .animate-envelope-shadow,
+  .animate-route-pulse {
     animation: none !important;
   }
+}
+
+/* ---- Landing Hero Card: Cycling Document Status Progress -------------- */
+@keyframes status-text-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes status-bar-fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes status-bar-sheen {
+  0% {
+    transform: translateX(-120%);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.7;
+  }
+  100% {
+    transform: translateX(140%);
+    opacity: 0;
+  }
+}
+
+.animate-status-text-in {
+  animation: status-text-in 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-status-bar-fill {
+  position: relative;
+  overflow: hidden;
+  animation: status-bar-fill 550ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-status-bar-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.45) 50%, transparent 100%);
+  animation: status-bar-sheen 1.1s ease-out 450ms both;
+}
+
+/* ---- Landing Hero Illustration: Synced Route Envelope ----------------- */
+@keyframes envelope-bob {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes envelope-shadow {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.22;
+  }
+  50% {
+    transform: scale(0.86);
+    opacity: 0.13;
+  }
+}
+
+@keyframes route-node-pulse {
+  0% {
+    transform: scale(0.65);
+    opacity: 0.72;
+  }
+  100% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+}
+
+.animate-envelope-bob {
+  animation: envelope-bob 2.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-envelope-shadow {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: envelope-shadow 2.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-route-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: route-node-pulse 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform, opacity;
+}
+
+/* ---- Login Isometric Stack: Slinky Spring Motion ---------------------- */
+@keyframes slinky-stack-float {
+  0%, 100% {
+    transform: translateY(-6px);
+    animation-timing-function: cubic-bezier(0.45, 0.05, 0.55, 0.95);
+  }
+  50% {
+    transform: translateY(4px);
+    animation-timing-function: cubic-bezier(0.45, 0.05, 0.55, 0.95);
+  }
+}
+
+@keyframes slinky-sheet-spring {
+  0% {
+    transform: translateY(var(--slinky-rest, 0px));
+    animation-timing-function: cubic-bezier(0.55, 0, 0.45, 1);
+  }
+  46% {
+    transform: translateY(var(--slinky-down, 20px));
+    animation-timing-function: cubic-bezier(0.32, 0, 0.24, 1);
+  }
+  74% {
+    transform: translateY(var(--slinky-peak, -12px));
+    animation-timing-function: cubic-bezier(0.45, 0.05, 0.55, 0.95);
+  }
+  88% {
+    transform: translateY(var(--slinky-rebound, -6px));
+    animation-timing-function: cubic-bezier(0.45, 0.05, 0.55, 0.95);
+  }
+  100% {
+    transform: translateY(var(--slinky-rest, 0px));
+  }
+}
+
+.animate-slinky-stack {
+  animation: slinky-stack-float 3.8s infinite;
+  animation-delay: -1.8s;
+  will-change: transform;
+}
+
+.animate-slinky-sheet {
+  animation: slinky-sheet-spring 3.8s infinite;
+  animation-delay: var(--slinky-delay, 0s);
+  will-change: transform;
+}
+
+.slinky-sheet-1 {
+  --slinky-rest: -7px;
+  --slinky-down: 13px;
+  --slinky-peak: -9px;
+  --slinky-rebound: -5px;
+  --slinky-delay: -1.38s;
+}
+
+.slinky-sheet-2 {
+  --slinky-rest: -9.5px;
+  --slinky-down: 20.5px;
+  --slinky-peak: -12.5px;
+  --slinky-rebound: -6.6px;
+  --slinky-delay: -0.92s;
+}
+
+.slinky-sheet-3 {
+  --slinky-rest: -12px;
+  --slinky-down: 28px;
+  --slinky-peak: -16px;
+  --slinky-rebound: -8.1px;
+  --slinky-delay: -0.46s;
+}
+
+.slinky-sheet-4 {
+  --slinky-rest: -14.5px;
+  --slinky-down: 35.5px;
+  --slinky-peak: -19.5px;
+  --slinky-rebound: -9.6px;
+  --slinky-delay: 0s;
 }
 
 /* ---- Reusable utilities built only from tokens ------------------------ */
@@ -342,11 +532,11 @@
 }
 
 /* Multi-stop institutional ambient gradient:
-   Base Midnight Blue (#191970) foundation with matching midnight blue ambient radiance */
+   Base Midnight Blue (#191970) foundation; animated living aurora orbs supply the dynamic roaming CESS purple and pink lighting */
 @utility surface-brand-gradient {
   background:
-    /* Center ambient Midnight Blue radiance (#191970) */
-    radial-gradient(85% 60% at 50% 20%, rgb(25 25 112 / 0.45) 0%, transparent 70%),
+    /* Center ambient CESS purple radiance */
+    radial-gradient(85% 60% at 50% 20%, rgb(110 59 191 / 0.32) 0%, transparent 70%),
     /* Base deep Midnight Blue flow */
     linear-gradient(155deg, #191970 0%, #111452 50%, #0a0b33 100%);
 }

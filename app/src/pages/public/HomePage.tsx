@@ -20,7 +20,7 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import cessLogo from '../../assets/cess-logo.png'
 import heroImg from '../../assets/hero-documents.jpg'
@@ -45,6 +45,422 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'faculty-syllabi', label: 'Faculty & Syllabi', shortLabel: 'Faculty', href: '#faculty-syllabi' },
   { id: 'about-cess', label: 'About CESS', shortLabel: 'About', href: '#about-cess' },
 ]
+
+const TRAVEL_ORDER_STAGES = [
+  'Now with the College Secretary',
+  'Now with the Chairperson',
+  'Now with the College Dean',
+  'Now with the Chancellor',
+  'Ready to collect',
+] as const
+
+const TRAVEL_ORDER_STAGE_MS = 3000
+
+/**
+ * Exact traced route segments on hero-documents.jpg (1200 x 896):
+ *  - Stage 0 (Secretary): Building 1 (top-left, beside folders) (440, 348)
+ *  - Stage 1 (Chairperson): Building 1 -> Building 2 (top-right) (806, 315)
+ *  - Stage 2 (College Dean): Building 2 -> center route -> Building 3 (bottom-left) (508, 600)
+ *  - Stage 3 (Chancellor): Building 3 -> Building 4 (bottom-right, grad cap) (810, 656)
+ *  - Stage 4 (Ready to collect): Building 4 -> return along main route -> Building 1 (440, 348)
+ */
+const HERO_ROUTE_SEGMENTS = [
+  {
+    d: 'M 440 348 C 470 368 506 368 535 349 C 562 333 586 319 610 307 C 642 289 672 289 703 307 C 725 319 745 331 764 341 C 780 331 792 323 806 315',
+    durationMs: 2000,
+  },
+  {
+    d: 'M 806 315 C 792 323 780 331 764 341 C 824 370 822 398 784 417 C 760 429 744 438 725 447 C 676 471 628 494 580 517 C 560 527 544 536 526 545 C 489 565 489 590 508 600',
+    durationMs: 2200,
+  },
+  {
+    d: 'M 508 600 C 518 605 524 608 528 610 C 546 620 564 631 581 640 C 600 652 618 664 634 674 C 678 701 726 701 764 681 C 781 672 796 664 810 656',
+    durationMs: 1900,
+  },
+  {
+    d: 'M 810 656 C 796 664 781 672 764 681 C 726 701 678 701 634 674 C 618 664 600 652 581 640 C 564 631 546 620 528 610 C 524 608 518 605 508 600 C 489 590 489 565 526 545 C 544 536 560 527 580 517 C 628 494 676 471 725 447 C 744 438 760 429 784 417 C 822 398 824 370 764 341 C 745 331 725 319 703 307 C 672 289 642 289 610 307 C 586 319 562 333 535 349 C 506 368 470 368 440 348',
+    durationMs: 2500,
+  },
+] as const
+
+const HERO_STAGE_STOPS: readonly { x: number; y: number }[] = [
+  { x: 440, y: 348 },
+  { x: 806, y: 315 },
+  { x: 508, y: 600 },
+  { x: 810, y: 656 },
+  { x: 440, y: 348 },
+]
+
+const REDUCED_MOTION_CENTER = { x: 652, y: 483 }
+
+function easeInOutCubic(t: number): number {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
+}
+
+function HeroDocumentJourney() {
+  const uid = useId()
+  const [reducedMotion, setReducedMotion] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(prefers-reduced-motion: reduce)').matches : false,
+  )
+  const [activeStage, setActiveStage] = useState<number>(() => (reducedMotion ? 2 : 0))
+
+  const segmentPathRefs = useRef<(SVGPathElement | null)[]>([])
+  const activeTrailRef = useRef<SVGPathElement | null>(null)
+  const envelopeGroupRef = useRef<SVGGElement | null>(null)
+  const hasMountedRef = useRef(false)
+
+  // Listen to OS reduced-motion preference & run single synced stage clock
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)')
+    let timerId: number | undefined
+
+    const syncClock = (isReduced: boolean) => {
+      if (timerId !== undefined) window.clearInterval(timerId)
+      if (isReduced) return
+      timerId = window.setInterval(() => {
+        setActiveStage((prev) => (prev + 1) % TRAVEL_ORDER_STAGES.length)
+      }, TRAVEL_ORDER_STAGE_MS)
+    }
+
+    syncClock(media.matches)
+    const handleChange = (event: MediaQueryListEvent) => {
+      setReducedMotion(event.matches)
+      setActiveStage(event.matches ? 2 : 0)
+      syncClock(event.matches)
+    }
+
+    media.addEventListener('change', handleChange)
+    return () => {
+      if (timerId !== undefined) window.clearInterval(timerId)
+      media.removeEventListener('change', handleChange)
+    }
+  }, [])
+
+  // Animate the isometric envelope along the exact SVG route segment synced to activeStage
+  useEffect(() => {
+    const group = envelopeGroupRef.current
+    const trail = activeTrailRef.current
+    if (!group) return
+
+    if (reducedMotion) {
+      group.setAttribute('transform', `translate(${REDUCED_MOTION_CENTER.x}, ${REDUCED_MOTION_CENTER.y})`)
+      if (trail) {
+        trail.removeAttribute('d')
+        trail.style.opacity = '0'
+      }
+      return
+    }
+
+    // Stage 0 rests at Building 1 (top-left), which is also where Stage 4's return ends seamlessly
+    if (activeStage === 0) {
+      const stop = HERO_STAGE_STOPS[0]
+      group.setAttribute('transform', `translate(${stop.x}, ${stop.y})`)
+      if (trail) {
+        trail.style.opacity = '0'
+      }
+      hasMountedRef.current = true
+      return
+    }
+
+    const segmentIndex = activeStage - 1
+    const pathEl = segmentPathRefs.current[segmentIndex]
+    const segment = HERO_ROUTE_SEGMENTS[segmentIndex]
+    if (!pathEl || !segment) return
+
+    const totalLength = pathEl.getTotalLength()
+    const duration = segment.durationMs
+
+    // Skip tween only if somehow landing directly on non-zero stage before mount
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true
+      const endPt = pathEl.getPointAtLength(totalLength)
+      group.setAttribute('transform', `translate(${endPt.x.toFixed(1)}, ${endPt.y.toFixed(1)})`)
+      return
+    }
+
+    if (trail) {
+      trail.setAttribute('d', segment.d)
+      trail.setAttribute('stroke-dasharray', `${totalLength}`)
+      trail.setAttribute('stroke-dashoffset', `${totalLength}`)
+      trail.style.opacity = '0.85'
+    }
+
+    let rafId = 0
+    let startTime: number | null = null
+
+    const step = (now: number) => {
+      if (startTime === null) startTime = now
+      const elapsed = now - startTime
+      const progress = Math.min(elapsed / duration, 1)
+      const eased = easeInOutCubic(progress)
+      const dist = eased * totalLength
+      const pt = pathEl.getPointAtLength(dist)
+
+      group.setAttribute('transform', `translate(${pt.x.toFixed(1)}, ${pt.y.toFixed(1)})`)
+
+      if (trail) {
+        trail.setAttribute('stroke-dashoffset', `${(totalLength - dist).toFixed(1)}`)
+        if (progress > 0.85) {
+          const fade = Math.max(0, (1 - progress) / 0.15)
+          trail.style.opacity = `${(0.85 * fade).toFixed(2)}`
+        }
+      }
+
+      if (progress < 1) {
+        rafId = window.requestAnimationFrame(step)
+      } else if (trail) {
+        trail.style.opacity = '0'
+      }
+    }
+
+    rafId = window.requestAnimationFrame(step)
+    return () => {
+      window.cancelAnimationFrame(rafId)
+    }
+  }, [activeStage, reducedMotion])
+
+  const startPos = reducedMotion
+    ? REDUCED_MOTION_CENTER
+    : activeStage === 0
+      ? HERO_STAGE_STOPS[0]
+      : HERO_STAGE_STOPS[activeStage - 1]
+  const activeStop = reducedMotion ? REDUCED_MOTION_CENTER : HERO_STAGE_STOPS[activeStage]
+  const isReadyStage = activeStage === TRAVEL_ORDER_STAGES.length - 1
+
+  const bodyGradId = `${uid}-env-body`
+  const flapGradId = `${uid}-env-flap`
+  const rimGradId = `${uid}-env-rim`
+  const badgeGradId = `${uid}-env-badge`
+  const readyGradId = `${uid}-env-ready`
+
+  return (
+    <div className="relative mx-auto mb-6 lg:mb-0 w-full max-w-lg lg:max-w-none">
+      {/* Outer Glow & Card Container */}
+      <div className="relative overflow-hidden rounded-3xl sm:rounded-[2.25rem] bg-white p-2.5 sm:p-4 shadow-2xl ring-1 ring-white/20">
+        <div className="relative overflow-hidden rounded-2xl sm:rounded-[1.75rem]">
+          <img
+            src={heroImg}
+            alt="Illustration of documents travelling along a path between college offices"
+            className="block w-full object-cover"
+            width={1200}
+            height={896}
+          />
+
+          {/* 1:1 Responsive SVG Overlay locked to hero-documents.jpg (1200 x 896) */}
+          <svg
+            viewBox="0 0 1200 896"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+            className="pointer-events-none absolute inset-0 h-full w-full"
+            aria-hidden="true"
+          >
+            <defs>
+              <linearGradient id={rimGradId} x1="-42" y1="-88" x2="36" y2="-10" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#ECE3FE" />
+                <stop offset="100%" stopColor="#D4C0F7" />
+              </linearGradient>
+              <linearGradient id={bodyGradId} x1="-36" y1="-10" x2="36" y2="-88" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#6B3EC0" />
+                <stop offset="55%" stopColor="#8A61D4" />
+                <stop offset="100%" stopColor="#9A73DF" />
+              </linearGradient>
+              <linearGradient id={flapGradId} x1="-34" y1="-54" x2="34" y2="-88" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#D7C4F9" />
+                <stop offset="100%" stopColor="#C1A5F0" />
+              </linearGradient>
+              <linearGradient id={badgeGradId} x1="25" y1="-100" x2="45" y2="-74" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#7A52D4" />
+                <stop offset="100%" stopColor="#5630A8" />
+              </linearGradient>
+              <linearGradient id={readyGradId} x1="25" y1="-100" x2="45" y2="-74" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#22C55E" />
+                <stop offset="100%" stopColor="#15803D" />
+              </linearGradient>
+            </defs>
+
+            {/* Hidden geometry paths used for exact arc-length motion sampling */}
+            <g opacity="0">
+              {HERO_ROUTE_SEGMENTS.map((seg, idx) => (
+                <path
+                  key={idx}
+                  ref={(el) => {
+                    segmentPathRefs.current[idx] = el
+                  }}
+                  d={seg.d}
+                />
+              ))}
+            </g>
+
+            {/* Soft glowing progress trail following the moving envelope */}
+            <path
+              ref={activeTrailRef}
+              stroke={isReadyStage ? '#16A34A' : '#5B3A99'}
+              strokeWidth="4.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              opacity="0"
+            />
+
+            {/* Subtle pulsing checkpoint ring at the active building entrance */}
+            {!reducedMotion && (
+              <ellipse
+                key={`pulse-${activeStage}`}
+                cx={activeStop.x}
+                cy={activeStop.y}
+                rx="16"
+                ry="9.5"
+                stroke={isReadyStage ? '#16A34A' : '#6B3EC0'}
+                strokeWidth="2.5"
+                fill="none"
+                className="animate-route-pulse"
+              />
+            )}
+
+            {/* Moving Isometric 3D Envelope */}
+            <g
+              ref={envelopeGroupRef}
+              transform={`translate(${startPos.x}, ${startPos.y})`}
+            >
+              {/* Soft isometric ground shadow anchored on the purple road */}
+              <ellipse
+                cx="5"
+                cy="2"
+                rx="30"
+                ry="10"
+                fill="#7A52D4"
+                className="animate-envelope-shadow"
+              />
+
+              {/* Floating envelope body */}
+              <g transform="scale(0.84)">
+                <g className="animate-envelope-bob">
+                {/* 3D Left & Top Beveled Rim */}
+                <path
+                  d="M -41 -13 L -41 -52 Q -41 -58 -35 -61 L 30 -93 Q 36 -96 39 -92 L 35 -87 L -33 -52 L -33 -9 Z"
+                  fill={`url(#${rimGradId})`}
+                />
+
+                {/* Main Isometric Envelope Body */}
+                <path
+                  d="M -35 -54 L 33 -88 Q 37 -90 37 -85 L 37 -47 Q 37 -42 33 -40 L -33 -7 Q -37 -5 -37 -10 L -37 -49 Q -37 -52 -35 -54 Z"
+                  fill={`url(#${bodyGradId})`}
+                />
+
+                {/* Bottom Diagonal Fold Creases */}
+                <path
+                  d="M -34 -9 L -7 -45 M 34 -42 L 10 -55"
+                  stroke="#532B9C"
+                  strokeWidth="2.8"
+                  strokeLinecap="round"
+                  opacity="0.72"
+                />
+
+                {/* Subtle Underside Shadow beneath the V-Flap */}
+                <path
+                  d="M -35 -51 L 0 -39 Q 3 -38 5 -41 L 35 -85 L 35 -81 L 5 -36 Q 2 -33 -2 -35 L -35 -48 Z"
+                  fill="#492290"
+                  opacity="0.48"
+                />
+
+                {/* Top Triangular V-Flap */}
+                <path
+                  d="M -35 -53 L 33 -87 Q 36 -88 35 -85 L 4 -41 Q 2 -38 -2 -39 L -35 -51 Q -37 -52 -35 -53 Z"
+                  fill={`url(#${flapGradId})`}
+                />
+
+                {/* Crisp Specular Highlight along Top Bevel */}
+                <path
+                  d="M -35 -54 L 31 -87"
+                  stroke="#FFFFFF"
+                  strokeOpacity="0.65"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                />
+
+                {/* 3D Notification Sphere Badge (Purple while routing -> Green checkmark when Ready to collect) */}
+                <g>
+                  <ellipse
+                    cx="32"
+                    cy="-89"
+                    rx="11.5"
+                    ry="14.5"
+                    transform="rotate(14 32 -89)"
+                    fill={isReadyStage ? '#14532D' : '#3C1B80'}
+                  />
+                  <ellipse
+                    cx="36"
+                    cy="-88"
+                    rx="11.5"
+                    ry="14.5"
+                    transform="rotate(14 36 -88)"
+                    fill={`url(#${isReadyStage ? readyGradId : badgeGradId})`}
+                  />
+                  {isReadyStage && (
+                    <polyline
+                      points="30,-88 34.5,-83.5 42,-92.5"
+                      stroke="#FFFFFF"
+                      strokeWidth="3"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      fill="none"
+                    />
+                  )}
+                </g>
+                </g>
+              </g>
+            </g>
+          </svg>
+        </div>
+      </div>
+
+      {/* Ready to collect badge */}
+      <div
+        className={cn(
+          'absolute -top-3.5 right-3 sm:-top-4 sm:right-6 z-20 flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 sm:px-4 sm:py-2 shadow-lg ring-1 whitespace-nowrap animate-float transition-all duration-500',
+          isReadyStage ? 'ring-[#16a34a]/45 shadow-[0_10px_28px_-6px_rgba(22,163,74,0.35)]' : 'ring-black/10',
+        )}
+      >
+        <FileCheck2 className="size-4 shrink-0 text-[#16a34a]" aria-hidden="true" />
+        <span className="text-xs sm:text-sm font-bold text-[#15803d]">Ready to collect</span>
+      </div>
+
+      {/* Travel Order progress card (synced with envelope route) */}
+      <div className="absolute -bottom-6 left-2 sm:-bottom-7 sm:left-4 w-64 sm:w-72 max-w-[calc(100%-1rem)] rounded-2xl bg-white p-3.5 sm:p-4 shadow-xl ring-1 ring-black/5 animate-float [animation-delay:1.5s]">
+        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">TRAVEL ORDER</p>
+        <div className="mt-1 overflow-hidden">
+          <p
+            key={activeStage}
+            className="animate-status-text-in truncate text-sm font-bold text-slate-900"
+          >
+            {TRAVEL_ORDER_STAGES[activeStage]}
+          </p>
+        </div>
+        <div className="mt-3 flex gap-1.5" aria-hidden="true">
+          {TRAVEL_ORDER_STAGES.map((stage, index) => {
+            const isCompleted = index < activeStage
+            const isCurrent = index === activeStage
+            return (
+              <span
+                key={stage}
+                className="relative h-1.5 flex-1 overflow-hidden rounded-full bg-slate-200"
+              >
+                <span
+                  className={cn(
+                    'block h-full w-full origin-left rounded-full bg-[#191970]',
+                    isCurrent && 'animate-status-bar-fill',
+                    isCompleted && 'scale-x-100',
+                    !isCompleted && !isCurrent && 'scale-x-0 transition-transform duration-300 ease-out',
+                  )}
+                />
+              </span>
+            )
+          })}
+        </div>
+      </div>
+    </div>
+  )
+}
 
 type AboutTab = 'vmgo' | 'programs' | 'units'
 type UnitCode = 'DSEE' | 'DSSH' | 'MSUN-IDS'
@@ -454,10 +870,10 @@ export function HomePage() {
         {/* Subtle dot matrix grid */}
         <div className="pointer-events-none absolute inset-0 opacity-[0.12] [background-image:radial-gradient(rgba(255,255,255,0.7)_1px,transparent_1px)] [background-size:22px_22px]" aria-hidden />
 
-        {/* Ambient atmospheric glow in institutional midnight blue (#191970) */}
-        <div className="pointer-events-none absolute -right-36 -top-36 size-[560px] rounded-full bg-[#191970]/50 blur-3xl" aria-hidden />
-        <div className="pointer-events-none absolute -bottom-28 -left-28 size-[520px] rounded-full bg-[#191970]/60 blur-3xl" aria-hidden />
-        <div className="pointer-events-none absolute right-1/3 top-1/2 size-[420px] -translate-y-1/2 rounded-full bg-[#191970]/40 blur-3xl" aria-hidden />
+        {/* Living Aurora ambient moving glow orbs in official CESS department colors (IDS Pink, DSEE Lavender, DSSH Violet) */}
+        <div className="pointer-events-none absolute -right-36 -top-36 size-[560px] rounded-full bg-dsee-300/45 blur-3xl animate-aurora-lavender" aria-hidden />
+        <div className="pointer-events-none absolute -bottom-28 -left-28 size-[520px] rounded-full bg-ids-400/50 blur-3xl animate-aurora-pink" aria-hidden />
+        <div className="pointer-events-none absolute right-1/3 top-1/2 size-[420px] -translate-y-1/2 rounded-full bg-dssh-500/40 blur-3xl animate-aurora-violet" aria-hidden />
 
         <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           {/* Centered Brand Emblem */}
@@ -529,37 +945,7 @@ export function HomePage() {
               </div>
             </div>
 
-            <div className="relative mx-auto mb-6 lg:mb-0 w-full max-w-lg lg:max-w-none">
-              {/* Outer Glow & Card Container */}
-              <div className="relative overflow-hidden rounded-3xl sm:rounded-[2.25rem] bg-white p-2.5 sm:p-4 shadow-2xl ring-1 ring-white/20">
-                <img
-                  src={heroImg}
-                  alt="Illustration of documents travelling along a path between college offices"
-                  className="w-full rounded-2xl sm:rounded-[1.75rem] object-cover"
-                  width={1200}
-                  height={900}
-                />
-              </div>
-
-              {/* Ready to collect badge */}
-              <div className="absolute -top-3.5 right-3 sm:-top-4 sm:right-6 z-20 flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 sm:px-4 sm:py-2 shadow-lg ring-1 ring-black/10 animate-float whitespace-nowrap">
-                <FileCheck2 className="size-4 shrink-0 text-[#16a34a]" aria-hidden="true" />
-                <span className="text-xs sm:text-sm font-bold text-[#15803d]">Ready to collect</span>
-              </div>
-
-              {/* Travel Order progress card */}
-              <div className="absolute -bottom-6 left-2 sm:-bottom-7 sm:left-4 w-60 sm:w-72 max-w-[calc(100%-1rem)] rounded-2xl bg-white p-3.5 sm:p-4 shadow-xl ring-1 ring-black/5 animate-float [animation-delay:1.5s]">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">TRAVEL ORDER</p>
-                <p className="mt-1 text-sm font-bold text-slate-900">Now with the College Dean</p>
-                <div className="mt-3 flex gap-1.5" aria-hidden="true">
-                  <span className="h-1.5 flex-1 rounded-full bg-[#191970]" />
-                  <span className="h-1.5 flex-1 rounded-full bg-[#191970]" />
-                  <span className="h-1.5 flex-1 rounded-full bg-[#191970]" />
-                  <span className="h-1.5 flex-1 rounded-full bg-slate-200" />
-                  <span className="h-1.5 flex-1 rounded-full bg-slate-200" />
-                </div>
-              </div>
-            </div>
+            <HeroDocumentJourney />
           </div>
         </div>
       </section>
@@ -1130,8 +1516,8 @@ export function HomePage() {
       {/* CTA */}
       <section className="mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-20 lg:px-8">
         <div className="surface-brand-gradient relative overflow-hidden rounded-2xl sm:rounded-3xl px-6 py-10 text-center sm:px-16 sm:py-12 text-white shadow-xl">
-          <div className="pointer-events-none absolute -left-20 -top-20 size-72 rounded-full bg-[#191970]/40 blur-2xl" aria-hidden />
-          <div className="pointer-events-none absolute -bottom-20 -right-20 size-72 rounded-full bg-[#191970]/50 blur-2xl" aria-hidden />
+          <div className="pointer-events-none absolute -left-20 -top-20 size-72 rounded-full bg-dssh-500/40 blur-2xl animate-aurora-violet" aria-hidden />
+          <div className="pointer-events-none absolute -bottom-20 -right-20 size-72 rounded-full bg-ids-400/45 blur-2xl animate-aurora-pink" aria-hidden />
           <div className="pointer-events-none absolute inset-0 opacity-[0.12] [background-image:radial-gradient(rgba(255,255,255,0.7)_1px,transparent_1px)] [background-size:22px_22px]" aria-hidden />
           <h2 className="relative text-balance font-display text-2xl sm:text-3xl font-semibold text-white">Ready to submit or check a request?</h2>
           <p className="relative mx-auto mt-3 max-w-xl text-sm sm:text-base text-indigo-100/90">Sign in with your MSU at Naawan email address.</p>
