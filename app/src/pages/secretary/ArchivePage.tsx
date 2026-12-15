@@ -1003,7 +1003,7 @@ export function ArchivePage() {
                         </div>
 
                         {/* Clear, Prominent Real-DB Metrics */}
-                        <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl bg-ink-50/80 p-3.5 ring-1 ring-inset ring-ink-100">
+                        <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl bg-ink-50/80 p-3.5 ring-1 ring-inset ring-ink-100 min-[360px]:grid-cols-2">
                           <div>
                             <p className="text-xs font-medium text-ink-600">
                               Archived Records
@@ -1093,7 +1093,7 @@ export function ArchivePage() {
                 </div>
 
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-center lg:shrink-0">
-                  <div className="grid grid-cols-2 gap-4 rounded-xl bg-white/90 px-4 py-3 ring-1 ring-inset ring-ink-200/80">
+                  <div className="grid grid-cols-1 gap-3 rounded-xl bg-white/90 px-4 py-3 ring-1 ring-inset ring-ink-200/80 min-[360px]:grid-cols-2 sm:gap-4">
                     <div>
                       <p className="text-xs font-medium text-ink-600">
                         Total Archived Records

@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useNavigate } from 'react-router-dom'
 import { api, getDb, useActiveUser } from '../data/store'
 import type { User } from '../data/types'
-import { getAuthToken, hasRememberedAuthToken } from '../lib/authApi'
+import { getAuthToken, hasRememberedAuthToken, pinTabAuthToken } from '../lib/authApi'
 
 /** Idle timeout for sessions without Remember me. */
 export const IDLE_LIMIT_MS = 30 * 60 * 1000
@@ -27,10 +27,41 @@ const SessionContext = createContext<SessionValue | null>(null)
 
 function readSession(): PersistedSession | null {
   try {
-    const raw = localStorage.getItem(KEY)
+    const raw = sessionStorage.getItem(KEY) ?? localStorage.getItem(KEY)
     return raw ? JSON.parse(raw) : null
   } catch {
     return null
+  }
+}
+
+function writeSession(session: PersistedSession, rememberMe: boolean) {
+  const serialized = JSON.stringify(session)
+  try {
+    sessionStorage.setItem(KEY, serialized)
+    if (rememberMe) {
+      localStorage.setItem(KEY, serialized)
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+function clearSessionForUser(userId: string | null) {
+  try {
+    sessionStorage.removeItem(KEY)
+    const rawShared = localStorage.getItem(KEY)
+    if (rawShared) {
+      const parsed = JSON.parse(rawShared) as Partial<PersistedSession>
+      if (!userId || !parsed.userId || parsed.userId === userId) {
+        localStorage.removeItem(KEY)
+      }
+    }
+  } catch {
+    try {
+      localStorage.removeItem(KEY)
+    } catch {
+      // Ignore
+    }
   }
 }
 
@@ -38,7 +69,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate()
   const [userId, setUserId] = useState<string | null>(() => {
     const s = readSession()
-    if (!s || !getAuthToken()) return null
+    const token = getAuthToken()
+    if (!s || !token) return null
     const now = Date.now()
     const sessionAge = now - (s.signedInAt ?? s.lastActive)
     const idleTime = now - s.lastActive
@@ -47,35 +79,44 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       ? sessionAge > REMEMBERED_SESSION_LIMIT_MS || idleTime > REMEMBERED_SESSION_LIMIT_MS
       : idleTime > IDLE_LIMIT_MS
     if (expired) {
-      localStorage.removeItem(KEY)
+      clearSessionForUser(s.userId)
       return null
     }
-    return getDb().users.some((u) => u.id === s.userId && u.active) ? s.userId : null
+    const valid = getDb().users.some((u) => u.id === s.userId && u.active)
+    if (!valid) return null
+    // Pin restored session & token into this tab's sessionStorage so another tab logging into
+    // a different account can never overwrite this tab's identity or API Bearer token.
+    pinTabAuthToken(token)
+    writeSession(s, false)
+    return s.userId
   })
   const lastActive = useRef(Date.now())
   const user = useActiveUser(userId)
 
   const signIn = useCallback((u: User, rememberMe: boolean) => {
     lastActive.current = Date.now()
-    localStorage.setItem(KEY, JSON.stringify({
-      userId: u.id,
-      lastActive: lastActive.current,
+    writeSession(
+      {
+        userId: u.id,
+        lastActive: lastActive.current,
+        rememberMe,
+        signedInAt: lastActive.current,
+      },
       rememberMe,
-      signedInAt: lastActive.current,
-    }))
+    )
     setUserId(u.id)
   }, [])
 
   const signOut = useCallback(() => {
     void api.signOut()
-    localStorage.removeItem(KEY)
+    clearSessionForUser(userId)
     try {
       sessionStorage.clear()
     } catch {
       /* ignore */
     }
     setUserId(null)
-  }, [])
+  }, [userId])
 
   // Track activity and expire idle sessions.
   useEffect(() => {
@@ -96,16 +137,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const rememberedLifetimeExpired = rememberMe && Date.now() - signedInAt > REMEMBERED_SESSION_LIMIT_MS
       if (idle > limit || rememberedLifetimeExpired) {
         void api.signOut()
-        localStorage.removeItem(KEY)
+        clearSessionForUser(userId)
         setUserId(null)
         navigate('/session-expired', { replace: true })
       } else {
-        localStorage.setItem(KEY, JSON.stringify({
-          userId,
-          lastActive: lastActive.current,
-          rememberMe,
-          signedInAt,
-        }))
+        writeSession(
+          {
+            userId,
+            lastActive: lastActive.current,
+            rememberMe,
+            signedInAt,
+          },
+          false,
+        )
       }
     }, 15_000)
     return () => {

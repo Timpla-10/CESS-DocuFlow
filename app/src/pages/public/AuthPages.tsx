@@ -516,7 +516,7 @@ type RegistrationFeedback = {
 }
 
 type SignInLocationState = {
-  from?: string | { pathname?: string }
+  from?: string | { pathname?: string; search?: string; hash?: string }
   signedOut?: boolean
   registrationNotice?: RegistrationFeedback
 }
@@ -713,7 +713,17 @@ export function SignInPage() {
     try {
       const u = await api.signIn(cleanEmail, password, rememberMe)
       signIn(u, rememberMe)
-      navigate(homeFor(u.role), { replace: true })
+      const fromTarget =
+        typeof state.from === 'string'
+          ? state.from
+          : state.from?.pathname
+            ? `${state.from.pathname}${state.from.search ?? ''}${state.from.hash ?? ''}`
+            : null
+      const destination =
+        fromTarget && fromTarget.startsWith('/app/documents/')
+          ? fromTarget
+          : homeFor(u.role)
+      navigate(destination, { replace: true })
     } catch (err) {
       setErrors({ form: friendlyError(err) })
     } finally {
@@ -1119,7 +1129,7 @@ export function SignInPage() {
                   </p>
                 )}
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[#1E1035]">Role</label>
                   <div className="group relative">

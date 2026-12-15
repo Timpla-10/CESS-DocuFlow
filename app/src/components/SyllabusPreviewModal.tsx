@@ -1,5 +1,5 @@
 import { Download } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { FacultyEntry, Subject, SyllabusTemplate } from '../data/types'
 import { API_BASE_URL, apiFetch } from '../lib/authApi'
 import { downloadStoredFile, openStoredFile } from '../lib/storedFiles'
@@ -19,15 +19,36 @@ interface SyllabusPreviewModalProps {
   template?: SyllabusTemplate
 }
 
+function toHtmlPreviewUrl(source?: string, explicitHtmlUrl?: string): string | undefined {
+  if (explicitHtmlUrl) return explicitHtmlUrl
+  if (!source) return undefined
+  if (source.includes('/preview')) {
+    return source.replace(/([?&])raw=true(&|$)/i, (_, p1, p2) => (p1 === '?' && p2 === '&' ? '?' : '')).replace(/\?$/, '')
+  }
+  return undefined
+}
+
 export function SyllabusPreviewModal({ open, onClose, faculty, subject, fileUrl, previewUrl, isTemplate, template }: SyllabusPreviewModalProps) {
   const toast = useToast()
   const downloadSource = isTemplate ? template?.downloadUrl || template?.fileUrl : fileUrl
-  const source = isTemplate ? template?.previewUrl || downloadSource : previewUrl || fileUrl
+  const rawSource = isTemplate ? template?.previewUrl || downloadSource : previewUrl || fileUrl
   const name = isTemplate ? template?.fileName : subject?.syllabusFile
   const pdf = /\.pdf$/i.test(name ?? '')
   const image = /\.(png|jpe?g|webp)$/i.test(name ?? '')
   const docx = /\.docx$/i.test(name ?? '')
   const previewable = pdf || image || docx
+  const htmlFallbackUrl = docx
+    ? toHtmlPreviewUrl(rawSource, isTemplate ? template?.htmlPreviewUrl : undefined)
+    : undefined
+  // Default to Clean Reader (server Mammoth HTML) when available for Word templates/syllabi so complex tables never break,
+  // with a one-click toggle to view Original Word Layout via docx-preview.
+  const sourceKey = `${open ? 'open' : 'closed'}:${rawSource ?? ''}:${htmlFallbackUrl ?? ''}`
+  const [docxModeOverride, setDocxModeOverride] = useState<{ sourceKey: string; mode: 'html' | 'word' } | null>(null)
+  const docxMode: 'html' | 'word' =
+    docxModeOverride?.sourceKey === sourceKey
+      ? docxModeOverride.mode
+      : (htmlFallbackUrl ? 'html' : 'word')
+  const source = docx && docxMode === 'html' && htmlFallbackUrl ? htmlFallbackUrl : rawSource
   const [preview, setPreview] = useState<{
     source: string
     url?: string
@@ -65,8 +86,15 @@ export function SyllabusPreviewModal({ open, onClose, faculty, subject, fileUrl,
     return () => { active = false; release?.() }
   }, [open, source, previewable])
 
+  const handleWordRenderError = useCallback(() => {
+    if (htmlFallbackUrl && docxMode !== 'html') {
+      setDocxModeOverride({ sourceKey, mode: 'html' })
+    }
+  }, [htmlFallbackUrl, docxMode, sourceKey])
+
   const url = preview?.source === source ? preview?.url : undefined
-  const unavailable = !source || (preview?.source === source && !url)
+  const html = preview?.source === source ? preview?.html : undefined
+  const unavailable = !source || (preview?.source === source && !url && !html)
 
   return (
     <Dialog
@@ -75,29 +103,53 @@ export function SyllabusPreviewModal({ open, onClose, faculty, subject, fileUrl,
       title={isTemplate ? 'Course Syllabus Template' : (subject?.title ?? 'Course Syllabus')}
       description={isTemplate ? name : [subject?.code, faculty?.name, name].filter(Boolean).join(' · ')}
       size="xl"
-      footer={downloadSource && (
-        <Button icon={Download} onClick={() => downloadStoredFile(downloadSource, name).catch(() =>
-          toast.error('Download unavailable', 'The original file is unavailable.'),
-        )}>
-          Download File
-        </Button>
-      )}
+      footer={
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
+          {docx && htmlFallbackUrl ? (
+            <div className="inline-flex rounded-lg bg-ink-100 p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setDocxModeOverride({ sourceKey, mode: 'html' })}
+                className={`rounded-md px-2.5 py-1 font-semibold transition ${docxMode === 'html' ? 'bg-white text-brand-800 shadow-2xs' : 'text-ink-600 hover:text-ink-900'}`}
+              >
+                Clean Reader View
+              </button>
+              <button
+                type="button"
+                onClick={() => setDocxModeOverride({ sourceKey, mode: 'word' })}
+                className={`rounded-md px-2.5 py-1 font-semibold transition ${docxMode === 'word' ? 'bg-white text-brand-800 shadow-2xs' : 'text-ink-600 hover:text-ink-900'}`}
+              >
+                Original Word Layout
+              </button>
+            </div>
+          ) : (
+            <div />
+          )}
+          {downloadSource && (
+            <Button icon={Download} onClick={() => downloadStoredFile(downloadSource, name).catch(() =>
+              toast.error('Download unavailable', 'The original file is unavailable.'),
+            )}>
+              Download File
+            </Button>
+          )}
+        </div>
+      }
     >
       {unavailable ? (
         <p role="status" className="text-sm text-ink-600">The original file is unavailable.</p>
-      ) : preview?.source === source && preview.html ? (
+      ) : html ? (
         <iframe
-          srcDoc={preview.html}
+          srcDoc={html}
           title={`${name || 'Word document'} preview`}
           sandbox=""
-          className="h-[65vh] w-full rounded border border-ink-200 bg-white"
+          className="h-[65vh] sm:h-[70vh] w-full rounded-lg border border-ink-200 bg-white"
         />
       ) : (preview?.mimeType === 'application/pdf' || pdf) && url ? (
-        <iframe src={url} title={name} className="h-[65vh] w-full rounded border border-ink-200" />
+        <iframe src={url} title={name} className="h-[65vh] sm:h-[70vh] w-full rounded-lg border border-ink-200" />
       ) : (preview?.mimeType?.startsWith('image/') || image) && url ? (
-        <img src={url} alt={name} className="mx-auto max-h-[65vh] object-contain" />
+        <img src={url} alt={name} className="mx-auto max-h-[65vh] sm:max-h-[70vh] object-contain" />
       ) : docx && url ? (
-        <DocxViewer url={url} />
+        <DocxViewer url={url} onRenderError={handleWordRenderError} />
       ) : (
         <p role="status" className="text-sm text-ink-600">
           {previewable ? 'Loading preview…' : 'Preview is unavailable for this file format. Use Download File to view it.'}

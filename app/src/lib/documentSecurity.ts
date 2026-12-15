@@ -117,42 +117,83 @@ export function generateNonPublicSecureLink(
 }
 
 /**
+ * Reliable clipboard copy helper with legacy fallback for non-HTTPS or mobile browsers.
+ */
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      // Fall through to legacy textarea copy
+    }
+  }
+  if (typeof document === 'undefined') return false
+  try {
+    const textarea = document.createElement('textarea')
+    textarea.value = text
+    textarea.setAttribute('readonly', '')
+    textarea.style.position = 'fixed'
+    textarea.style.opacity = '0'
+    textarea.style.pointerEvents = 'none'
+    document.body.appendChild(textarea)
+    textarea.focus()
+    textarea.select()
+    const ok = document.execCommand('copy')
+    document.body.removeChild(textarea)
+    return ok
+  } catch {
+    return false
+  }
+}
+
+/**
  * Validates a secure token parameter from a non-public document link.
  */
 export function verifyNonPublicSecureToken(
   token: string | null | undefined,
   docId: string,
   user: User,
-): { valid: boolean; reason?: string } {
+  doc?: DocRecord,
+): { valid: boolean; reason?: string; attachmentId?: string; expiresAt?: string } {
   if (!token) {
     return { valid: false, reason: 'Missing non-public authentication token.' }
   }
 
   try {
-    const raw = typeof atob !== 'undefined'
-      ? atob(token.replace(/-/g, '+').replace(/_/g, '/'))
-      : ''
+    const base64 = token.replace(/-/g, '+').replace(/_/g, '/')
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=')
+    const raw = typeof atob !== 'undefined' ? atob(padded) : ''
     const parts = raw.split(':')
     if (parts.length < 4) {
       return { valid: false, reason: 'Invalid secure token structure.' }
     }
 
-    const [tokenUserId, tokenDocId, , expiresMsStr] = parts
+    const [tokenUserId, tokenDocId, tokenAttachmentId, expiresMsStr] = parts
     const expiresMs = Number(expiresMsStr)
 
     if (tokenDocId !== docId) {
       return { valid: false, reason: 'Secure token was issued for a different document.' }
     }
 
-    if (Date.now() > expiresMs) {
+    if (!Number.isFinite(expiresMs) || Date.now() > expiresMs) {
       return { valid: false, reason: 'This non-public secure link has expired. Please obtain a fresh authenticated link.' }
     }
 
-    if (tokenUserId !== user.id && user.role !== 'secretary' && user.role !== 'dean') {
+    if (doc) {
+      const access = checkDocumentAccess(user, doc)
+      if (!access.permitted) {
+        return { valid: false, reason: access.reason || 'Your account does not have permission to view this non-public document.' }
+      }
+    } else if (tokenUserId !== user.id && user.role !== 'secretary' && user.role !== 'dean') {
       return { valid: false, reason: 'This non-public link is bound to another user account.' }
     }
 
-    return { valid: true }
+    return {
+      valid: true,
+      attachmentId: tokenAttachmentId && tokenAttachmentId !== 'all' ? tokenAttachmentId : undefined,
+      expiresAt: new Date(expiresMs).toISOString(),
+    }
   } catch {
     return { valid: false, reason: 'Malformed secure token.' }
   }

@@ -1182,7 +1182,7 @@ export function SyllabusManagementPage() {
             <p className="text-2xs text-brand-800 leading-relaxed">
               Verify that the syllabus matches the official CESS OBE Syllabus Template standards:
             </p>
-            <div className="grid grid-cols-2 gap-2 text-2xs text-brand-950">
+            <div className="grid grid-cols-1 gap-2 text-2xs text-brand-950 sm:grid-cols-2">
               <div className="flex items-center gap-1.5">
                 <Check className="size-3 text-emerald-600 shrink-0" /> Course ILOs & PEOs
               </div>

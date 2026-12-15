@@ -625,6 +625,7 @@ export const api = {
           origin: user.origin || 'CESS',
           files: input.files.filter((file) => !file.file).map((file) => ({
             form_id: file.requirementId && /^\d+$/.test(file.requirementId) ? Number(file.requirementId) : undefined,
+            ...(file.requirementId ? { requirementId: file.requirementId } : {}),
             file_name: file.name,
             file_url: file.fileUrl,
             file_size_kb: file.sizeKb,
@@ -638,7 +639,10 @@ export const api = {
             const body = new FormData()
             body.append('file', file.file!, file.name)
             body.append('file_name', file.name)
-            if (file.requirementId && /^\d+$/.test(file.requirementId)) body.append('form_id', file.requirementId)
+            if (file.requirementId) {
+              body.append('requirementId', file.requirementId)
+              if (/^\d+$/.test(file.requirementId)) body.append('form_id', file.requirementId)
+            }
             const uploadResponse = await apiFetch(`/api/documents/${document.id}/attachments`, {
               method: 'POST',
               body,
@@ -648,9 +652,15 @@ export const api = {
               throw new FriendlyError(payload?.error || `Could not upload ${file.name}.`)
             }
             const attachment = payload.attachment
+            const resolvedRequirementId =
+              attachment.requirementId != null && String(attachment.requirementId).trim() !== ''
+                ? String(attachment.requirementId).trim()
+                : attachment.form_id == null
+                  ? file.requirementId
+                  : String(attachment.form_id)
             document.attachments.push({
               id: String(attachment.attachment_id ?? attachment.id),
-              requirementId: attachment.form_id == null ? file.requirementId : String(attachment.form_id),
+              requirementId: resolvedRequirementId,
               name: attachment.file_name ?? file.name,
               fileUrl: attachment.previewUrl ?? attachment.file_url,
               downloadUrl: attachment.downloadUrl,
@@ -1104,8 +1114,9 @@ export const api = {
   },
 
   /** Save or remove the signed-in user's profile picture and sync to backend/Supabase. */
-  updateProfilePicture: (user: User, avatarUrl: string | null) => {
-    const updated = mutate((d) => {
+  updateProfilePicture: async (user: User, avatarUrl: string | null) => {
+    await syncUserAvatar(user.id, avatarUrl)
+    const updated = await mutate((d) => {
       const u = d.users.find((x) => x.id === user.id)
       if (!u) throw new FriendlyError('Account not found.')
       if (avatarUrl) {
@@ -1116,13 +1127,13 @@ export const api = {
       return u
     }, true)
     invalidateSyncCache('accountManagement', 'directory')
-    void syncUserAvatar(user.id, avatarUrl)
     return updated
   },
 
   /** Save or remove an approver's or faculty member's electronic signature and sync to backend/Supabase. */
-  updateUserSignature: (user: User, signatureImage: string | null) => {
-    const updated = mutate((d) => {
+  updateUserSignature: async (user: User, signatureImage: string | null) => {
+    await syncUserSignature(user.id, signatureImage)
+    const updated = await mutate((d) => {
       const u = d.users.find((x) => x.id === user.id)
       if (!u) throw new FriendlyError('Account not found.')
       if (signatureImage) {
@@ -1133,7 +1144,6 @@ export const api = {
       return u
     }, true)
     invalidateSyncCache('accountManagement', 'directory')
-    void syncUserSignature(user.id, signatureImage)
     return updated
   },
 
@@ -1849,6 +1859,7 @@ export const api = {
       fileUrl: saved.fileUrl || saved.downloadUrl || nextTemplate.fileUrl,
       downloadUrl: saved.downloadUrl || saved.fileUrl || nextTemplate.downloadUrl,
       previewUrl: saved.previewUrl || nextTemplate.previewUrl,
+      htmlPreviewUrl: saved.htmlPreviewUrl || nextTemplate.htmlPreviewUrl,
     }
     mutate((d) => {
       d.syllabusTemplate = savedTemplate
@@ -1875,6 +1886,7 @@ export const api = {
                   fileUrl: res.template.fileUrl,
                   downloadUrl: res.template.downloadUrl,
                   previewUrl: res.template.previewUrl,
+                  htmlPreviewUrl: res.template.htmlPreviewUrl,
                   updatedAt: res.template.updatedAt || d.syllabusTemplate?.updatedAt || new Date().toISOString(),
                   uploadedBy: res.template.uploadedBy,
                   fileSize: res.template.fileSize,

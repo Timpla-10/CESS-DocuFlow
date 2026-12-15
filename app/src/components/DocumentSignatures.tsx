@@ -206,7 +206,7 @@ export function SignDocumentDialog({ doc, user, onClose }: { doc: DocRecord; use
     try {
       await api.signDocument(user, target.id, { revision: target.revision, image })
       if (mode !== 'saved' && saveToProfile) {
-        api.updateUserSignature(user, image)
+        await api.updateUserSignature(user, image)
       }
       toast.success('Signature applied', `Recorded for ${target.control}.`)
       onClose()
@@ -302,7 +302,7 @@ export function UploadUserSignatureButton({
     setBusy(true)
     try {
       const normalized = await readSignatureImage(file)
-      api.updateUserSignature(user, normalized)
+      await api.updateUserSignature(user, normalized)
       onUploaded?.(normalized)
       toast.success('E-Signature Saved', 'Your electronic signature has been uploaded and saved to your account.')
     } catch (err: unknown) {
@@ -424,9 +424,13 @@ export function SignatureMethodSelector({
                   size="sm"
                   variant="ghost"
                   icon={Trash2}
-                  onClick={() => {
-                    api.updateUserSignature(user, null)
-                    toast.info('E-Signature Removed', 'Your saved electronic signature was cleared.')
+                  onClick={async () => {
+                    try {
+                      await api.updateUserSignature(user, null)
+                      toast.info('E-Signature Removed', 'Your saved electronic signature was cleared.')
+                    } catch (err: unknown) {
+                      toast.error('Removal Failed', err instanceof Error ? err.message : 'Unable to clear e-signature.')
+                    }
                   }}
                 >
                   Remove

@@ -1074,7 +1074,7 @@ export function UserManagementPage() {
                     </Button>
                   </div>
 
-                  <div className="max-h-60 overflow-y-auto rounded-lg border border-ink-200 bg-white">
+                  <div className="max-h-60 overflow-auto rounded-lg border border-ink-200 bg-white">
                     <table className="w-full text-left text-xs">
                       <thead className="bg-ink-50 sticky top-0 border-b border-ink-200 font-semibold text-ink-600">
                         <tr>
@@ -1378,7 +1378,7 @@ export function UserManagementPage() {
             />
           </Field>
 
-          <div className="grid grid-cols-2 gap-5">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5">
             <Field label="Official Role" required>
               <Select value={uRole} onChange={(e) => handleRoleChange(e.target.value as Role)}>
                 {ALL_ROLES.map((r) => (

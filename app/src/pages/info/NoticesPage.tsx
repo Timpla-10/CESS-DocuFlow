@@ -35,7 +35,8 @@ import {
 } from '../../components/ui'
 import { downloadGeneratedPdf } from '../../content/language'
 import { api, useDb } from '../../data/store'
-import type { Notice, NoticeAudience, NoticeStatus, User } from '../../data/types'
+import type { Notice, NoticeAttachment, NoticeAudience, NoticeStatus, User } from '../../data/types'
+import { downloadStoredFile } from '../../lib/storedFiles'
 import { formatDate, formatDateTime, timeAgo } from '../../lib/time'
 
 const AUDIENCE_LABELS: Record<NoticeAudience, string> = {
@@ -655,32 +656,59 @@ export function NoticesPage() {
     }
   }
 
+  const getStoredAttachments = (n: Notice): NoticeAttachment[] => {
+    const list = Array.isArray(n.attachments)
+      ? n.attachments.filter((att) => Boolean(att?.fileName && (att.downloadUrl || att.fileUrl) && att.hasStoredAttachment !== false))
+      : []
+    if (list.length > 0) return list
+    if (n.hasStoredAttachment && n.attachmentDownloadUrl && n.fileName) {
+      return [
+        {
+          id: 'primary',
+          fileName: n.fileName,
+          downloadUrl: n.attachmentDownloadUrl,
+          previewUrl: n.attachmentPreviewUrl ?? undefined,
+          hasStoredAttachment: true,
+        },
+      ]
+    }
+    return []
+  }
+
+  const handleDownloadAttachment = async (att: NoticeAttachment) => {
+    try {
+      await downloadStoredFile(att.downloadUrl || att.fileUrl || undefined, att.fileName)
+      toast.info('Attachment Downloaded', att.fileName)
+    } catch (err: unknown) {
+      toast.error('Download Failed', err instanceof Error ? err.message : `Could not download ${att.fileName}.`)
+    }
+  }
+
   const handleDownload = (n: Notice) => {
     const categoryLabel = getNoticeCategoryLabel(n)
+    const attachedNames = getStoredAttachments(n).map((a) => a.fileName)
     downloadGeneratedPdf(
-      n.title.replace(/\s+/g, '_') + '_Summary.pdf',
-      `${categoryLabel.toUpperCase()}: ${n.title}`,
+      n.title.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) + '_Summary.pdf',
+      `${categoryLabel}: ${n.title}`,
       [
-        'MINDANAO STATE UNIVERSITY AT NAAWAN',
-        'COLLEGE OF EDUCATION AND SOCIAL SCIENCES',
-        'OFFICIAL COLLEGE ANNOUNCEMENT & CIRCULAR',
-        '',
+        'OFFICIAL COLLEGE ANNOUNCEMENT & CIRCULAR:',
         `Category: ${categoryLabel}`,
         `Title: ${n.title}`,
         `Target Audience: ${formatTargetAudienceFull(n, facultyNameById)}`,
         `Released By: ${n.postedBy} (${n.postedByOffice})`,
         `Effective Date: ${n.publishDate ? formatDate(n.publishDate) : formatDate(n.postedAt)}`,
         n.expiryDate ? `Validity End Date: ${formatDate(n.expiryDate)}` : 'Validity: Open-ended',
+        ...(attachedNames.length > 0 ? [`Supporting Files: ${attachedNames.join(', ')}`] : []),
         '',
         'SUMMARY / AGENDA:',
         n.summary || 'Official announcement released through CESS DocuFlow.',
         '',
         ...(n.content ? ['DETAILED ANNOUNCEMENT BODY:', n.content, ''] : []),
         'INSTITUTIONAL RECORD CERTIFICATION:',
-        'This electronic circular was published through the CESS DocuFlow Announcements system.',
+        'This official electronic circular was published through the MSU-Naawan CESS DocuFlow Announcements system.',
       ],
     )
-    toast.info('Summary Downloaded', n.title)
+    toast.info('PDF Summary Downloaded', n.title)
   }
 
   return (
@@ -850,20 +878,63 @@ export function NoticesPage() {
                     </div>
 
                     {/* Attachment and Full View shortcuts */}
-                    <div className="flex flex-wrap items-center gap-3 pt-2">
-                      {n.fileName && (
-                        <div className="inline-flex items-center gap-1.5 rounded-lg bg-ink-50 px-2.5 py-1 text-xs font-semibold text-ink-700 ring-1 ring-ink-200">
-                          <FileText className="size-3.5 text-brand-600" />
-                          <span>{n.fileName}</span>
+                    <div className="flex flex-wrap items-center gap-2.5 pt-2">
+                      {(() => {
+                        const storedAtts = getStoredAttachments(n)
+                        if (storedAtts.length > 0) {
+                          return (
+                            <>
+                              {storedAtts.map((att, attIdx) => (
+                                <div
+                                  key={att.id || `${att.fileName}-${attIdx}`}
+                                  className="inline-flex max-w-full items-center gap-1.5 rounded-lg bg-ink-50 px-2.5 py-1 text-xs font-semibold text-ink-700 ring-1 ring-ink-200"
+                                >
+                                  <FileText className="size-3.5 shrink-0 text-brand-600" />
+                                  <span className="truncate max-w-[200px] sm:max-w-xs">{att.fileName}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDownloadAttachment(att)}
+                                    className="ml-1 shrink-0 text-brand-700 hover:underline inline-flex items-center gap-0.5"
+                                  >
+                                    <Download className="size-3" /> Download
+                                  </button>
+                                </div>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={() => handleDownload(n)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-ink-700 ring-1 ring-ink-200 hover:bg-ink-50 transition"
+                              >
+                                <Download className="size-3 text-brand-600" /> PDF Summary
+                              </button>
+                            </>
+                          )
+                        }
+                        if (n.fileName) {
+                          return (
+                            <div className="inline-flex max-w-full items-center gap-1.5 rounded-lg bg-ink-50 px-2.5 py-1 text-xs font-semibold text-ink-700 ring-1 ring-ink-200">
+                              <FileText className="size-3.5 shrink-0 text-brand-600" />
+                              <span className="truncate max-w-[200px] sm:max-w-xs">{n.fileName}</span>
+                              <button
+                                type="button"
+                                onClick={() => handleDownload(n)}
+                                className="ml-1 shrink-0 text-brand-700 hover:underline inline-flex items-center gap-0.5"
+                              >
+                                <Download className="size-3" /> Download PDF
+                              </button>
+                            </div>
+                          )
+                        }
+                        return (
                           <button
                             type="button"
                             onClick={() => handleDownload(n)}
-                            className="ml-1 text-brand-700 hover:underline inline-flex items-center gap-0.5"
+                            className="inline-flex items-center gap-1 rounded-lg bg-ink-50 px-2.5 py-1 text-xs font-semibold text-ink-700 ring-1 ring-ink-200 hover:bg-ink-100 transition"
                           >
-                            <Download className="size-3" /> Download
+                            <Download className="size-3 text-brand-600" /> Download PDF Summary
                           </button>
-                        </div>
-                      )}
+                        )
+                      })()}
 
                       {n.content && (
                         <button
@@ -1489,7 +1560,7 @@ export function NoticesPage() {
           title={viewingNotice.title}
           description={`Released by ${viewingNotice.postedBy} (${viewingNotice.postedByOffice}) · ${formatDate(viewingNotice.publishDate || viewingNotice.postedAt)}`}
           footer={
-            <div className="flex w-full items-center justify-between">
+            <div className="flex w-full flex-wrap items-center justify-between gap-2">
               <Button
                 variant="secondary"
                 icon={Download}
@@ -1547,6 +1618,25 @@ export function NoticesPage() {
                 <p className="font-bold text-ink-900 text-xs">Official Resolution & Full Body:</p>
                 <div className="rounded-xl border border-ink-200 bg-white p-4 text-xs text-ink-800 leading-relaxed whitespace-pre-wrap font-sans">
                   {viewingNotice.content}
+                </div>
+              </div>
+            )}
+
+            {getStoredAttachments(viewingNotice).length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-ink-100">
+                <p className="font-bold text-ink-900 text-xs">Attached Supporting Files:</p>
+                <div className="flex flex-wrap gap-2">
+                  {getStoredAttachments(viewingNotice).map((att, idx) => (
+                    <button
+                      key={att.id || `${att.fileName}-${idx}`}
+                      type="button"
+                      onClick={() => void handleDownloadAttachment(att)}
+                      className="inline-flex max-w-full items-center gap-1.5 rounded-lg bg-brand-50 px-3 py-1.5 text-xs font-semibold text-brand-800 ring-1 ring-inset ring-brand-200 hover:bg-brand-100 transition"
+                    >
+                      <Download className="size-3.5 shrink-0" />
+                      <span className="truncate max-w-[240px] sm:max-w-xs">{att.fileName}</span>
+                    </button>
+                  ))}
                 </div>
               </div>
             )}

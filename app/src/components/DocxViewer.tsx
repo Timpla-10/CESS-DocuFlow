@@ -5,9 +5,10 @@ import './DocxViewer.css'
 interface DocxViewerProps {
   url: string
   className?: string
+  onRenderError?: (message: string) => void
 }
 
-export function DocxViewer({ url, className }: DocxViewerProps) {
+export function DocxViewer({ url, className, onRenderError }: DocxViewerProps) {
   const container = useRef<HTMLDivElement>(null)
   const [state, setState] = useState<{ url: string; loading: boolean; error?: string }>({ url, loading: true })
 
@@ -26,6 +27,10 @@ export function DocxViewer({ url, className }: DocxViewerProps) {
       .then(async (buffer) => {
         await renderAsync(buffer, target, target, {
           className: 'syllabus-docx',
+          inWrapper: true,
+          ignoreWidth: false,
+          ignoreHeight: false,
+          ignoreFonts: false,
           renderHeaders: true,
           renderFooters: true,
           renderFootnotes: true,
@@ -39,11 +44,13 @@ export function DocxViewer({ url, className }: DocxViewerProps) {
       .catch((error: unknown) => {
         target.replaceChildren()
         if (active) {
+          const message = error instanceof Error ? error.message : 'Unable to preview this Word document.'
           setState({
             url,
             loading: false,
-            error: error instanceof Error ? error.message : 'Unable to preview this Word document.',
+            error: message,
           })
+          onRenderError?.(message)
         }
       })
 
@@ -51,12 +58,12 @@ export function DocxViewer({ url, className }: DocxViewerProps) {
       active = false
       target.replaceChildren()
     }
-  }, [url])
+  }, [url, onRenderError])
 
   const loading = state.url !== url || state.loading
 
   return (
-    <div className={`max-h-[65vh] overflow-auto rounded-lg border border-ink-200 bg-ink-100/70 p-3 sm:p-5 ${className ?? ''}`}>
+    <div className={`max-h-[68vh] w-full overflow-auto rounded-lg border border-ink-200 bg-ink-100/70 p-2 sm:p-4 ${className ?? ''}`}>
       {loading && (
         <p role="status" className="p-6 text-center text-sm text-ink-600">Loading document preview…</p>
       )}

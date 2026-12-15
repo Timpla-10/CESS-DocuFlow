@@ -30,6 +30,7 @@ import { cn } from './ui'
 import { useSession } from '../app/session'
 import {
   checkDocumentAccess,
+  copyTextToClipboard,
   downloadPermittedDocument,
   generateNonPublicSecureLink,
 } from '../lib/documentSecurity'
@@ -165,11 +166,15 @@ export function DocumentPreviewModal({
     }
   }
 
-  const handleCopySecureLink = () => {
+  const handleCopySecureLink = async () => {
     if (!user) return
     try {
       const linkInfo = generateNonPublicSecureLink(doc, user, activeAttachment?.id)
-      navigator.clipboard.writeText(linkInfo.url)
+      const copied = await copyTextToClipboard(linkInfo.url)
+      if (!copied) {
+        toast.error('Copy Failed', 'Your browser blocked clipboard access. Use the Non-Public Link dialog to copy it manually.')
+        return
+      }
       setIsCopiedLink(true)
       setTimeout(() => setIsCopiedLink(false), 2500)
       toast.success(
@@ -212,14 +217,14 @@ export function DocumentPreviewModal({
       className="document-preview-root fixed inset-0 z-[100] flex flex-col bg-brand-950/95 backdrop-blur-md text-white select-none animate-in fade-in duration-200"
     >
       {/* Top Header Control Bar */}
-      <div className="flex h-16 shrink-0 items-center justify-between border-b border-white/15 bg-brand-900 px-4 sm:px-6 shadow-lg">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-md bg-white/15 text-brand-200 ring-1 ring-white/20">
+      <div className="flex min-h-14 sm:h-16 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/15 bg-brand-900 px-3 py-2 sm:flex-nowrap sm:px-6 sm:py-0 shadow-lg">
+        <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
+          <span className="shrink-0 font-mono text-[11px] sm:text-xs font-bold px-2 sm:px-2.5 py-1 rounded-md bg-white/15 text-brand-200 ring-1 ring-white/20">
             {controlNumber(doc)}
           </span>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h2 className="truncate text-sm font-bold text-white max-w-[220px] sm:max-w-xs md:max-w-md">
+              <h2 className="truncate text-xs sm:text-sm font-bold text-white max-w-[160px] sm:max-w-xs md:max-w-md">
                 {doc.title}
               </h2>
               {user && user.role !== 'student' && <span className="hidden items-center gap-1 rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 ring-1 ring-emerald-400/30 md:inline-flex">
@@ -298,10 +303,11 @@ export function DocumentPreviewModal({
           <button
             type="button"
             onClick={handleDownload}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm ring-1 ring-white/20 hover:bg-brand-500 transition active:scale-95"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm ring-1 ring-white/20 hover:bg-brand-500 transition active:scale-95"
             title="Download PDF Copy (Permission Verified)"
           >
-            <Download className="size-3.5" /> Download
+            <Download className="size-3.5" />
+            <span className="hidden sm:inline">Download</span>
           </button>
 
           <div className="h-5 w-px bg-white/20 mx-1 hidden sm:block" aria-hidden="true" />
@@ -374,20 +380,20 @@ export function DocumentPreviewModal({
       </div>
 
       {/* Main Canvas Scroll Area */}
-      <div className="document-print-area flex flex-1 justify-start overflow-auto bg-brand-950/80 p-4 sm:p-8 xl:justify-center">
+      <div className="document-print-area flex flex-1 justify-start overflow-auto bg-brand-950/80 p-2.5 sm:p-6 md:p-8 xl:justify-center">
         <div
           style={{
             transform: `scale(${zoom})`,
             transformOrigin: 'top center',
             transition: 'transform 0.15s ease-out',
           }}
-          className="document-print-zoom relative my-auto"
+          className="document-print-zoom relative my-auto w-full max-w-[794px]"
         >
           {/* Real uploaded blob rendering (if session contains active uploaded file) */}
           {blobUrl && activeAttachment ? (
-            <div className="document-print-sheet w-[794px] min-h-[960px] bg-white rounded-sm shadow-2xl p-6 text-slate-900 select-text">
-              <div className="mb-4 flex items-center justify-between border-b pb-3 text-xs text-ink-500 print:hidden">
-                <span className="font-semibold text-ink-900">{activeAttachment.name}</span>
+            <div className="document-print-sheet w-full lg:w-[794px] print:w-[794px] min-h-[65vh] sm:min-h-[860px] bg-white rounded-sm shadow-2xl p-3 sm:p-6 text-slate-900 select-text">
+              <div className="mb-3 sm:mb-4 flex flex-wrap items-center justify-between gap-2 border-b pb-3 text-xs text-ink-500 print:hidden">
+                <span className="font-semibold text-ink-900 break-all">{activeAttachment.name}</span>
                 <span>Uploaded by {activeAttachment.uploadedBy}</span>
               </div>
               {activeAttachment.name.match(/\.pdf$/i) ? (
@@ -395,15 +401,15 @@ export function DocumentPreviewModal({
                   ref={iframeRef}
                   src={`${blobUrl}#toolbar=0`}
                   title={activeAttachment.name}
-                  className="size-full min-h-[860px] w-full rounded border-0"
+                  className="size-full min-h-[65vh] sm:min-h-[820px] w-full rounded border-0"
                 />
-              ) : <ActualFilePreview url={blobUrl} fileName={activeAttachment.name} className="min-h-[860px] w-full rounded border-0 bg-white" />}
+              ) : <ActualFilePreview url={blobUrl} fileName={activeAttachment.name} className="min-h-[65vh] sm:min-h-[820px] w-full rounded border-0 bg-white" />}
             </div>
           ) : activeAttachment ? (
             <p role="status" className="rounded-lg bg-white p-6 text-sm text-ink-700">{source && preview?.source !== source ? 'Loading attachment…' : 'The original attachment is unavailable for preview.'}</p>
           ) : (
             /* Routing summary */
-            <div className="document-print-sheet relative min-h-[1123px] w-[794px] select-text rounded-sm bg-white p-12 font-serif text-slate-900 shadow-2xl">
+            <div className="document-print-sheet relative min-h-[75vh] sm:min-h-[1123px] w-full lg:w-[794px] print:w-[794px] select-text rounded-sm bg-white p-5 sm:p-10 md:p-12 font-serif text-slate-900 shadow-2xl">
               {/* Official Translucent Watermark */}
               <div
                 className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden opacity-[0.06] select-none"

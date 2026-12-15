@@ -414,63 +414,282 @@ export class FriendlyError extends Error {}
  * (REQ-REQT-9, REQ-REC-6, REQ-INFO-4)
  * ------------------------------------------------------------------------- */
 
+function normalizePdfText(s: string): string {
+  return String(s ?? '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/\u2026/g, '...')
+    .replace(/[\u2022\u00B7]/g, '|')
+    .replace(/\u00A0/g, ' ')
+}
+
 function escapePdfText(s: string): string {
-  return s
-    .replace(/[^\x20-\x7E]/g, '-')
+  return normalizePdfText(s)
+    .replace(/[^\x20-\x7E]/g, ' ')
     .replace(/\\/g, '\\\\')
     .replace(/\(/g, '\\(')
     .replace(/\)/g, '\\)')
 }
 
-export function downloadGeneratedPdf(fileName: string, heading: string, lines: string[]) {
-  const safeHeading = escapePdfText(heading)
-  const contentOps: string[] = [
-    'BT',
-    '/F1 14 Tf',
-    '54 740 Td',
-    '(MINDANAO STATE UNIVERSITY AT NAAWAN) Tj',
-    '0 -18 Td',
-    '/F1 11 Tf',
-    '(College of Education and Social Sciences - CESS DocuFlow) Tj',
-    '0 -28 Td',
-    '/F1 13 Tf',
-    `(${safeHeading}) Tj`,
-    '0 -22 Td',
-    '/F1 10 Tf',
-  ]
-  for (const line of lines) {
-    contentOps.push(`(${escapePdfText(line)}) Tj`)
-    contentOps.push('0 -15 Td')
-  }
-  contentOps.push('ET')
-  const stream = contentOps.join('\n')
+function wrapPdfLine(text: string, maxChars: number): string[] {
+  const clean = normalizePdfText(text).replace(/[^\x20-\x7E]/g, ' ').trimEnd()
+  if (!clean) return ['']
+  const leadingSpaces = clean.match(/^\s+/)?.[0] ?? ''
+  const words = clean.trim().split(/\s+/)
+  const out: string[] = []
+  let current = leadingSpaces
 
-  const objects = [
+  for (const word of words) {
+    if (word.length > maxChars) {
+      if (current.trim()) {
+        out.push(current)
+        current = leadingSpaces
+      }
+      for (let i = 0; i < word.length; i += maxChars) {
+        out.push(leadingSpaces + word.slice(i, i + maxChars))
+      }
+      continue
+    }
+    const candidate = current.trim() ? `${current} ${word}` : `${current}${word}`
+    if (candidate.length > maxChars && current.trim()) {
+      out.push(current)
+      current = `${leadingSpaces}${word}`
+    } else {
+      current = candidate
+    }
+  }
+  if (current.trim() || out.length === 0) out.push(current)
+  return out
+}
+
+export function downloadGeneratedPdf(fileName: string, heading: string, lines: string[]) {
+  const PAGE_W = 612
+  const PAGE_H = 792
+  const MARGIN_X = 54
+  const RIGHT_X = PAGE_W - MARGIN_X
+  const TOP_Y = 744
+  const BOTTOM_Y = 64
+  const BODY_MAX_CHARS = 86
+  const HEADING_MAX_CHARS = 58
+  const encoder = new TextEncoder()
+
+  const pages: string[][] = [[]]
+  let ops = pages[0]
+  let y = TOP_Y
+
+  const startNewPage = () => {
+    ops = []
+    pages.push(ops)
+    y = TOP_Y
+    ops.push(
+      'BT',
+      '/F2 9 Tf',
+      '0.35 0.35 0.42 rg',
+      `${MARGIN_X} ${y} Td`,
+      `(CESS DocuFlow - ${escapePdfText(heading.slice(0, 72))}) Tj`,
+      'ET',
+      '0 0 0 rg',
+      '0.85 0.85 0.90 RG 0.5 w',
+      `${MARGIN_X} ${y - 8} m ${RIGHT_X} ${y - 8} l S`,
+      '0 0 0 RG',
+    )
+    y -= 26
+  }
+
+  const ensureSpace = (needed: number) => {
+    if (y - needed < BOTTOM_Y) startNewPage()
+  }
+
+  // Page 1 Institutional Masthead
+  ops.push(
+    'BT',
+    '/F2 13 Tf',
+    '0.10 0.10 0.44 rg',
+    `${MARGIN_X} ${y} Td`,
+    '(MINDANAO STATE UNIVERSITY AT NAAWAN) Tj',
+    '0 -16 Td',
+    '/F1 10 Tf',
+    '0.32 0.32 0.40 rg',
+    '(College of Education and Social Sciences - CESS DocuFlow) Tj',
+    'ET',
+    '0 0 0 rg',
+    '0.10 0.10 0.44 RG 1.2 w',
+    `${MARGIN_X} ${y - 26} m ${RIGHT_X} ${y - 26} l S`,
+    '0 0 0 RG',
+  )
+  y -= 44
+
+  // Wrapped Bold Document Heading
+  const headingLines = wrapPdfLine(heading, HEADING_MAX_CHARS)
+  for (const hLine of headingLines) {
+    ensureSpace(18)
+    ops.push(
+      'BT',
+      '/F2 13 Tf',
+      '0.08 0.08 0.14 rg',
+      `${MARGIN_X} ${y} Td`,
+      `(${escapePdfText(hLine)}) Tj`,
+      'ET',
+    )
+    y -= 18
+  }
+  ops.push(
+    '0.84 0.84 0.89 RG 0.6 w',
+    `${MARGIN_X} ${y + 4} m ${RIGHT_X} ${y + 4} l S`,
+    '0 0 0 RG 0 0 0 rg',
+  )
+  y -= 16
+
+  // Body lines with newline splitting, word-wrapping, section header styling, and pagination
+  for (const rawLine of lines) {
+    const paragraphs = normalizePdfText(rawLine).split('\n')
+    for (const para of paragraphs) {
+      const trimmed = para.trim()
+      if (!trimmed) {
+        y -= 9
+        continue
+      }
+
+      const isSectionHeading =
+        trimmed.length <= 64 &&
+        trimmed.endsWith(':') &&
+        trimmed === trimmed.toUpperCase() &&
+        /[A-Z]/.test(trimmed)
+
+      if (isSectionHeading) {
+        ensureSpace(24)
+        y -= 4
+        ops.push(
+          'BT',
+          '/F2 10 Tf',
+          '0.10 0.10 0.44 rg',
+          `${MARGIN_X} ${y} Td`,
+          `(${escapePdfText(trimmed)}) Tj`,
+          'ET',
+          '0 0 0 rg',
+        )
+        y -= 15
+        continue
+      }
+
+      const kvMatch = trimmed.match(/^([A-Za-z][A-Za-z0-9 /&-]{1,22}):\s+(.+)$/)
+      if (kvMatch) {
+        const label = `${kvMatch[1]}:`
+        const valueIndent = Math.min(Math.max(label.length * 5.8 + 12, 74), 146)
+        const valueMaxChars = Math.max(42, Math.floor((RIGHT_X - (MARGIN_X + valueIndent)) / 5.35))
+        const valueWrapped = wrapPdfLine(kvMatch[2], valueMaxChars)
+        valueWrapped.forEach((vLine, idx) => {
+          ensureSpace(15)
+          if (idx === 0) {
+            ops.push(
+              'BT',
+              '/F2 9.5 Tf',
+              '0.15 0.15 0.22 rg',
+              `${MARGIN_X} ${y} Td`,
+              `(${escapePdfText(label)}) Tj`,
+              'ET',
+              'BT',
+              '/F1 9.5 Tf',
+              '0.12 0.12 0.16 rg',
+              `${(MARGIN_X + valueIndent).toFixed(1)} ${y} Td`,
+              `(${escapePdfText(vLine)}) Tj`,
+              'ET',
+            )
+          } else {
+            ops.push(
+              'BT',
+              '/F1 9.5 Tf',
+              '0.12 0.12 0.16 rg',
+              `${(MARGIN_X + valueIndent).toFixed(1)} ${y} Td`,
+              `(${escapePdfText(vLine)}) Tj`,
+              'ET',
+            )
+          }
+          y -= 14.5
+        })
+        continue
+      }
+
+      const wrapped = wrapPdfLine(para, BODY_MAX_CHARS)
+      for (const wLine of wrapped) {
+        ensureSpace(15)
+        ops.push(
+          'BT',
+          '/F1 10 Tf',
+          '0.12 0.12 0.16 rg',
+          `${MARGIN_X} ${y} Td`,
+          `(${escapePdfText(wLine)}) Tj`,
+          'ET',
+        )
+        y -= 14.5
+      }
+    }
+  }
+
+  // Add subtle page footer with page numbers on every page
+  const totalPages = pages.length
+  pages.forEach((pageOps, idx) => {
+    pageOps.push(
+      '0.85 0.85 0.90 RG 0.5 w',
+      `${MARGIN_X} 46 m ${RIGHT_X} 46 l S`,
+      '0 0 0 RG',
+      'BT',
+      '/F1 8.5 Tf',
+      '0.45 0.45 0.52 rg',
+      `${MARGIN_X} 34 Td`,
+      `(Generated via CESS DocuFlow | Official Institutional Record) Tj`,
+      'ET',
+      'BT',
+      '/F1 8.5 Tf',
+      '0.45 0.45 0.52 rg',
+      `${RIGHT_X - 58} 34 Td`,
+      `(Page ${idx + 1} of ${totalPages}) Tj`,
+      'ET',
+    )
+  })
+
+  // Assemble multi-page PDF 1.4 objects
+  // Obj 1: Catalog, Obj 2: Pages, Obj 3: F1 Helvetica, Obj 4: F2 Helvetica-Bold
+  // Pages: 5, 7, 9...  Contents: 6, 8, 10...
+  const pageIds = pages.map((_, i) => 5 + i * 2)
+  const objects: string[] = [
     '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
-    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
-    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n',
-    `4 0 obj\n<< /Length ${stream.length} >>\nstream\n${stream}\nendstream\nendobj\n`,
-    '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+    `2 0 obj\n<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pages.length} >>\nendobj\n`,
+    '3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+    '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n',
   ]
+
+  pages.forEach((pageOps, i) => {
+    const pageId = 5 + i * 2
+    const contentId = pageId + 1
+    const stream = pageOps.join('\n')
+    const streamLen = encoder.encode(stream).length
+    objects.push(
+      `${pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Contents ${contentId} 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> >>\nendobj\n`,
+      `${contentId} 0 obj\n<< /Length ${streamLen} >>\nstream\n${stream}\nendstream\nendobj\n`,
+    )
+  })
 
   let pdf = '%PDF-1.4\n'
   const offsets: number[] = [0]
   for (const obj of objects) {
-    offsets.push(pdf.length)
+    offsets.push(encoder.encode(pdf).length)
     pdf += obj
   }
-  const xrefPos = pdf.length
+  const xrefPos = encoder.encode(pdf).length
   pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`
   for (let i = 1; i < offsets.length; i++) {
     pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`
   }
   pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`
 
-  const blob = new Blob([pdf], { type: 'application/pdf' })
+  const blob = new Blob([encoder.encode(pdf)], { type: 'application/pdf' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  a.download = fileName.endsWith('.pdf') || fileName.endsWith('.png') || fileName.endsWith('.jpg') ? fileName : `${fileName}.pdf`
+  a.download = fileName.toLowerCase().endsWith('.pdf') ? fileName : `${fileName}.pdf`
   document.body.appendChild(a)
   a.click()
   document.body.removeChild(a)

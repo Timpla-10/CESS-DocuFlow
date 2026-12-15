@@ -52,7 +52,7 @@ import {
 import { Avatar, Badge, EmptyState, Tooltip, cn } from './ui'
 import { useUser } from '../app/session'
 import { useToast } from './Toast'
-import { downloadPermittedDocument, generateNonPublicSecureLink } from '../lib/documentSecurity'
+import { copyTextToClipboard, downloadPermittedDocument, generateNonPublicSecureLink } from '../lib/documentSecurity'
 
 /* ------------------------------------------------------------------------ */
 /* Status                                                                    */
@@ -1088,10 +1088,14 @@ export function AttachmentList({ db, doc }: { db: Database; doc: DocRecord }) {
     }
   }
 
-  const handleCopyLink = (a: Attachment) => {
+  const handleCopyLink = async (a: Attachment) => {
     try {
       const linkInfo = generateNonPublicSecureLink(doc, user, a.id)
-      navigator.clipboard.writeText(linkInfo.url)
+      const copied = await copyTextToClipboard(linkInfo.url)
+      if (!copied) {
+        toast.error('Copy Failed', 'Your browser blocked clipboard access. Please try again.')
+        return
+      }
       toast.success(
         'Non-Public Secure Link Copied',
         `Authenticated token link copied (valid for ${linkInfo.expiresInMinutes} mins). Recipient must have permission to open this record.`,
@@ -1114,32 +1118,34 @@ export function AttachmentList({ db, doc }: { db: Database; doc: DocRecord }) {
             {byRev.get(rev)!.map((a) => {
               const req = type?.requirements.find((r) => r.id === a.requirementId)
               return (
-                <li key={a.id} className="flex items-center gap-3 bg-white px-3 py-2.5">
-                  <span
-                    className={cn(
-                      'grid size-9 shrink-0 place-items-center rounded-lg',
-                      a.isSignedCopy ? 'bg-success-50 text-success-600' : 'bg-brand-50 text-brand-600',
-                    )}
-                  >
-                    {a.isSignedCopy ? <FileCheck2 className="size-4" aria-hidden /> : <FileText className="size-4" aria-hidden />}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="truncate text-sm font-semibold text-ink-900">{a.name}</p>
-                      {a.isSignedCopy && (
-                        <Badge tone="success" dot={false}>
-                          Final Signed Copy
-                        </Badge>
+                <li key={a.id} className="flex flex-col gap-2.5 bg-white px-3 py-3 sm:flex-row sm:items-center sm:gap-3">
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <span
+                      className={cn(
+                        'grid size-9 shrink-0 place-items-center rounded-lg',
+                        a.isSignedCopy ? 'bg-success-50 text-success-600' : 'bg-brand-50 text-brand-600',
                       )}
-                      {user.role !== 'student' && <span className="inline-flex items-center gap-1 rounded bg-ink-50 px-2 py-0.5 text-[10px] font-semibold text-ink-600 ring-1 ring-inset ring-ink-200">
-                        <Lock className="size-2.5 text-ink-500" /> Non-Public Protected
-                      </span>}
+                    >
+                      {a.isSignedCopy ? <FileCheck2 className="size-4" aria-hidden /> : <FileText className="size-4" aria-hidden />}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="truncate text-sm font-semibold text-ink-900">{a.name}</p>
+                        {a.isSignedCopy && (
+                          <Badge tone="success" dot={false}>
+                            Final Signed Copy
+                          </Badge>
+                        )}
+                        {user.role !== 'student' && <span className="inline-flex items-center gap-1 rounded bg-ink-50 px-2 py-0.5 text-[10px] font-semibold text-ink-600 ring-1 ring-inset ring-ink-200">
+                          <Lock className="size-2.5 text-ink-500" /> Non-Public Protected
+                        </span>}
+                      </div>
+                      <p className="truncate text-xs text-ink-500">
+                        {a.isSignedCopy ? 'Scanned signed document attached upon release' : (req ? req.label : 'Additional file')} · {formatSize(a.sizeKb)} · added {timeAgo(a.uploadedAt)} by {a.uploadedBy}
+                      </p>
                     </div>
-                    <p className="truncate text-xs text-ink-500">
-                      {a.isSignedCopy ? 'Scanned signed document attached upon release' : (req ? req.label : 'Additional file')} · {formatSize(a.sizeKb)} · added {timeAgo(a.uploadedAt)} by {a.uploadedBy}
-                    </p>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center justify-end gap-2 sm:shrink-0">
                     {user.role !== 'student' && <Tooltip content="Copy authenticated non-public link (15-min token)">
                       <button
                         type="button"

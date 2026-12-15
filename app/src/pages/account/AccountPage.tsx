@@ -103,7 +103,7 @@ export function AccountPage() {
         }
         reader.readAsDataURL(file)
       })
-      api.updateProfilePicture(user, dataUrl)
+      await api.updateProfilePicture(user, dataUrl)
       toast.success('Profile Picture Updated', 'Your new profile picture has been saved.')
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Unable to upload profile picture.'
@@ -113,9 +113,17 @@ export function AccountPage() {
     }
   }
 
-  const handleRemoveAvatar = () => {
-    api.updateProfilePicture(user, null)
-    toast.info('Profile Picture Removed', 'Your avatar has been reset to your initials.')
+  const handleRemoveAvatar = async () => {
+    setAvatarBusy(true)
+    try {
+      await api.updateProfilePicture(user, null)
+      toast.info('Profile Picture Removed', 'Your avatar has been reset to your initials.')
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Unable to remove profile picture.'
+      toast.error('Removal Failed', msg)
+    } finally {
+      setAvatarBusy(false)
+    }
   }
 
   const handleSaveNotifPref = async (e: FormEvent) => {

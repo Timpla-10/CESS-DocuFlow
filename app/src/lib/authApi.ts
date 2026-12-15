@@ -35,10 +35,41 @@ export function hasRememberedAuthToken(): boolean {
   }
 }
 
+/**
+ * Pins the current tab's active Bearer token in `sessionStorage` so signing into
+ * a second account in another tab (which updates `localStorage` when Remember Me
+ * is enabled) never hijacks this tab's API identity.
+ */
+export function pinTabAuthToken(token: string | null) {
+  try {
+    if (token) sessionStorage.setItem(TOKEN_KEY, token)
+    else sessionStorage.removeItem(TOKEN_KEY)
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 export function storeAuthToken(token: string | null, rememberMe = false) {
-  sessionStorage.removeItem(TOKEN_KEY)
-  localStorage.removeItem(TOKEN_KEY)
-  if (token) (rememberMe ? localStorage : sessionStorage).setItem(TOKEN_KEY, token)
+  try {
+    const previousTabToken = sessionStorage.getItem(TOKEN_KEY)
+    sessionStorage.removeItem(TOKEN_KEY)
+    if (token) {
+      // Always pin the active token in this tab's sessionStorage to prevent cross-tab collisions
+      sessionStorage.setItem(TOKEN_KEY, token)
+      if (rememberMe) {
+        localStorage.setItem(TOKEN_KEY, token)
+      } else {
+        localStorage.removeItem(TOKEN_KEY)
+      }
+    } else {
+      const sharedToken = localStorage.getItem(TOKEN_KEY)
+      if (!previousTabToken || previousTabToken === sharedToken) {
+        localStorage.removeItem(TOKEN_KEY)
+      }
+    }
+  } catch {
+    // Ignore storage access errors
+  }
 }
 
 export function apiFetch(path: string, options?: RequestInit) {

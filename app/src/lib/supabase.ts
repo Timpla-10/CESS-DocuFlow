@@ -110,7 +110,9 @@ export interface SupabaseDocumentRequest {
   document_attachment?: Array<{
     attachment_id: string | number
     id?: string | number
-    form_id?: string | null
+    form_id?: string | number | null
+    formId?: string | number | null
+    requirementId?: string | null
     revision_no?: number
     file_name?: string
     file_url?: string
@@ -300,19 +302,26 @@ export function mapSupabaseToDocRecord(
               0,
               route.findIndex((step) => step.stage === 'review' && step.office === currentOffice),
             )
-  const attachments = (raw.document_attachment ?? []).map((attachment) => ({
-    id: String(attachment.attachment_id),
-    requirementId: attachment.form_id ?? undefined,
-    name: attachment.file_name ?? 'Attached file',
-    fileUrl: attachment.previewUrl ?? attachment.file_url,
-    downloadUrl: attachment.downloadUrl,
-    previewUrl: attachment.previewUrl,
-    sizeKb: Number(attachment.file_size_kb ?? attachment.sizeKb ?? 0),
-    revision: Number(attachment.revision_no ?? raw.current_revision_no ?? 1),
-    uploadedAt: attachment.uploaded_at ?? raw.submitted_at,
-    uploadedBy: attachment.uploaded_by ?? 'Requester',
-    isSignedCopy: attachment.is_signed_copy,
-  }))
+  const attachments = (raw.document_attachment ?? []).map((attachment) => {
+    const rawReqId = attachment.requirementId ?? attachment.form_id ?? attachment.formId
+    const requirementId =
+      rawReqId !== undefined && rawReqId !== null && String(rawReqId).trim() !== ''
+        ? String(rawReqId).trim()
+        : undefined
+    return {
+      id: String(attachment.attachment_id),
+      requirementId,
+      name: attachment.file_name ?? 'Attached file',
+      fileUrl: attachment.previewUrl ?? attachment.file_url,
+      downloadUrl: attachment.downloadUrl,
+      previewUrl: attachment.previewUrl,
+      sizeKb: Number(attachment.file_size_kb ?? attachment.sizeKb ?? 0),
+      revision: Number(attachment.revision_no ?? raw.current_revision_no ?? 1),
+      uploadedAt: attachment.uploaded_at ?? raw.submitted_at,
+      uploadedBy: attachment.uploaded_by ?? 'Requester',
+      isSignedCopy: attachment.is_signed_copy,
+    }
+  })
   const history = (raw.document_history ?? []).map((entry) => {
     const actionName = entry.action_type.toLowerCase()
     const action = actionName.includes('submit') ? 'submitted'
@@ -865,39 +874,61 @@ export async function syncFolderArchive(payload: {
 }
 
 export async function syncUserAvatar(userId: string, avatarUrl: string | null): Promise<void> {
-  try {
-    const res = await apiFetch('/api/auth/me/avatar', {
+  if (!API_BASE_URL) return
+  const res = await apiFetch('/api/auth/me/avatar', {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-expected-user-id': userId,
+    },
+    body: JSON.stringify({ avatar_url: avatarUrl, expectedUserId: userId }),
+  })
+  if (res.status === 409) {
+    const payload = await res.json().catch(() => null)
+    throw new FriendlyError(
+      payload?.error || 'Your session changed to another account. Please refresh the page before updating your profile photo.',
+    )
+  }
+  if (res.status === 404) {
+    await apiFetch(`/api/auth/users/${encodeURIComponent(userId)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ avatar_url: avatarUrl }),
     })
-    if (res.status === 404) {
-      await apiFetch(`/api/auth/users/${encodeURIComponent(userId)}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ avatar_url: avatarUrl }),
-      })
-    }
-  } catch {
-    // Backend endpoint optional — local store remains authoritative when offline
+    return
+  }
+  if (!res.ok) {
+    const payload = await res.json().catch(() => null)
+    throw new FriendlyError(payload?.error || 'Unable to save profile picture to the server.')
   }
 }
 
 export async function syncUserSignature(userId: string, signatureUrl: string | null): Promise<void> {
-  try {
-    const res = await apiFetch('/api/auth/me/signature', {
+  if (!API_BASE_URL) return
+  const res = await apiFetch('/api/auth/me/signature', {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-expected-user-id': userId,
+    },
+    body: JSON.stringify({ signature_url: signatureUrl, expectedUserId: userId }),
+  })
+  if (res.status === 409) {
+    const payload = await res.json().catch(() => null)
+    throw new FriendlyError(
+      payload?.error || 'Your session changed to another account. Please refresh the page before updating your e-signature.',
+    )
+  }
+  if (res.status === 404) {
+    await apiFetch(`/api/auth/users/${encodeURIComponent(userId)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ signature_url: signatureUrl }),
     })
-    if (res.status === 404) {
-      await apiFetch(`/api/auth/users/${encodeURIComponent(userId)}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ signature_url: signatureUrl }),
-      })
-    }
-  } catch {
-    // Backend endpoint optional — local store remains authoritative when offline
+    return
+  }
+  if (!res.ok) {
+    const payload = await res.json().catch(() => null)
+    throw new FriendlyError(payload?.error || 'Unable to save e-signature to the server.')
   }
 }

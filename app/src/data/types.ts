@@ -288,6 +288,18 @@ export interface NotificationLog {
 export type NoticeAudience = 'all' | 'students' | 'faculty' | 'selected_faculty' | 'reviewers' | 'staff'
 export type NoticeStatus = 'draft' | 'published'
 
+export interface NoticeAttachment {
+  id?: string
+  fileName: string
+  fileUrl?: string | null
+  downloadUrl?: string | null
+  previewUrl?: string | null
+  htmlPreviewUrl?: string | null
+  mimeType?: string | null
+  sizeKb?: number | null
+  hasStoredAttachment?: boolean
+}
+
 export interface Notice {
   id: string
   kind: 'notice' | 'minutes'
@@ -295,6 +307,10 @@ export interface Notice {
   title: string
   summary: string
   fileName: string
+  attachments?: NoticeAttachment[]
+  attachmentDownloadUrl?: string | null
+  attachmentPreviewUrl?: string | null
+  hasStoredAttachment?: boolean
   postedBy: string
   postedByOffice: string
   postedAt: string
@@ -325,6 +341,7 @@ export interface SyllabusTemplate {
   fileUrl?: string
   downloadUrl?: string
   previewUrl?: string
+  htmlPreviewUrl?: string
   updatedAt: string
   uploadedBy: string
   fileSize?: string

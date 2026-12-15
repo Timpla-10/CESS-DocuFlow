@@ -23,7 +23,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react'
-import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
@@ -70,11 +70,11 @@ import { feedbackForDocument } from '../../data/serviceFeedback'
 import { api, useDb } from '../../data/store'
 import { EXTERNAL_RETURN_OUTCOMES, type ExternalOfficeId, type ExternalReturnOutcome, type OfficeId } from '../../data/types'
 import { formatDate, formatDateTime, plural } from '../../lib/time'
-import { checkDocumentAccess, downloadPermittedDocument, generateNonPublicSecureLink } from '../../lib/documentSecurity'
+import { checkDocumentAccess, copyTextToClipboard, downloadPermittedDocument, generateNonPublicSecureLink, verifyNonPublicSecureToken } from '../../lib/documentSecurity'
 
 export function DocumentDetailPage() {
   const { id } = useParams<{ id: string }>()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const user = useUser()
   const isStudent = user.role === 'student'
   const db = useDb()
@@ -160,9 +160,42 @@ export function DocumentDetailPage() {
   const [targetFolderId, setTargetFolderId] = useState(doc?.folderId ?? '')
   const [moveFolderBusy, setMoveFolderBusy] = useState(false)
 
-  // Non-public link dialog state
+  // Non-public link dialog state & incoming secure-token verification
   const [isSecureLinkDialogOpen, setIsSecureLinkDialogOpen] = useState(false)
   const [copiedLink, setCopiedLink] = useState(false)
+  const [dismissedAttachmentLinkKey, setDismissedAttachmentLinkKey] = useState<string | null>(null)
+  const secureTokenParam = searchParams.get('token')
+  const attachmentParam = searchParams.get('attachment')
+
+  const tokenVerification = useMemo(() => {
+    if (!secureTokenParam || !doc) return null
+    return verifyNonPublicSecureToken(secureTokenParam, doc.id, user, doc)
+  }, [secureTokenParam, doc, user])
+
+  const secureLinkInfo = useMemo(() => {
+    if (!isSecureLinkDialogOpen || !doc) return null
+    try {
+      return generateNonPublicSecureLink(doc, user)
+    } catch {
+      return null
+    }
+  }, [isSecureLinkDialogOpen, doc, user])
+
+  // Auto-open the targeted attachment when arriving via a valid Non-Public Link (?token=...&attachment=...)
+  const linkedAttachment = useMemo(() => {
+    if (!doc) return null
+    if (secureTokenParam && tokenVerification && !tokenVerification.valid) return null
+    const targetId = attachmentParam || tokenVerification?.attachmentId
+    if (!targetId) return null
+    const matched = doc.attachments.find((a) => String(a.id) === String(targetId))
+    return matched ? { key: `${doc.id}:${matched.id}`, id: matched.id } : null
+  }, [doc, secureTokenParam, attachmentParam, tokenVerification])
+
+  const autoOpenLinkedAttachment = Boolean(
+    linkedAttachment && dismissedAttachmentLinkKey !== linkedAttachment.key,
+  )
+  const previewModalOpen = isPreviewModalOpen || autoOpenLinkedAttachment
+  const activePreviewAttachmentId = isPreviewModalOpen ? previewAttachmentId : linkedAttachment?.id
 
   if (!doc) {
     if (loadingDoc) {
@@ -635,6 +668,30 @@ export function DocumentDetailPage() {
           <span className="text-xs text-ink-500 font-mono">Control Ref: {controlNumber(doc)}</span>
         </div>
       </div>
+
+      {/* Non-Public Link Token Verification Notice */}
+      {tokenVerification && !tokenVerification.valid && (
+        <Callout tone="danger" icon={ShieldAlert} title="Non-Public Link Expired or Invalid">
+          <p className="text-xs leading-relaxed">
+            {tokenVerification.reason} Because your signed-in account has direct access to this record, you can continue viewing it below or generate a fresh link.
+          </p>
+          <div className="mt-2.5">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                const next = new URLSearchParams(searchParams)
+                next.delete('token')
+                next.delete('expires')
+                next.delete('attachment')
+                setSearchParams(next, { replace: true })
+              }}
+            >
+              Dismiss Expired Link Notice
+            </Button>
+          </div>
+        </Callout>
+      )}
 
       {/* Permission Verification & Non-Public Access Indicator Banner */}
       {!isStudent && <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-slate-900 px-4 py-3 text-white shadow-xs">
@@ -2330,18 +2387,22 @@ export function DocumentDetailPage() {
           </div>
 
           <Field label="Authenticated Time-Limited Link (15-Minute Token)">
-            <div className="flex gap-2">
+            <div className="flex flex-col gap-2 sm:flex-row">
               <Input
                 readOnly
-                value={generateNonPublicSecureLink(doc, user).url}
+                value={secureLinkInfo?.url ?? ''}
                 className="font-mono text-xs bg-ink-50 select-all"
               />
               <Button
                 type="button"
                 variant={copiedLink ? 'primary' : 'secondary'}
-                onClick={() => {
-                  const info = generateNonPublicSecureLink(doc, user)
-                  navigator.clipboard.writeText(info.url)
+                onClick={async () => {
+                  const url = secureLinkInfo?.url ?? generateNonPublicSecureLink(doc, user).url
+                  const copied = await copyTextToClipboard(url)
+                  if (!copied) {
+                    toast.error('Copy Failed', 'Your browser blocked clipboard access. Select the link text above and copy it manually.')
+                    return
+                  }
                   setCopiedLink(true)
                   setTimeout(() => setCopiedLink(false), 2500)
                   toast.success('Non-Public Link Copied', 'Token link copied. Valid for 15 minutes for permitted accounts.')
@@ -2365,13 +2426,16 @@ export function DocumentDetailPage() {
       {isSignatureOpen && <SignDocumentDialog key={doc.id} doc={doc} user={user} onClose={() => setIsSignatureOpen(false)} />}
 
       {/* 5. In-App Document & Attachment Previewer Modal (Zero-download inspection) */}
-      {isPreviewModalOpen && doc && (
+      {previewModalOpen && doc && (
         <DocumentPreviewModal
-          open={isPreviewModalOpen}
-          onClose={() => setIsPreviewModalOpen(false)}
+          open={previewModalOpen}
+          onClose={() => {
+            setIsPreviewModalOpen(false)
+            if (linkedAttachment) setDismissedAttachmentLinkKey(linkedAttachment.key)
+          }}
           doc={doc}
           db={db}
-          initialAttachmentId={previewAttachmentId}
+          initialAttachmentId={activePreviewAttachmentId}
         />
       )}
     </div>
