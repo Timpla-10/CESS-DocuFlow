@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const fs = require('fs');
 const path = require('path');
 const supabase = require('../config/database');
 const UserModel = require('./userModel');
@@ -170,6 +171,40 @@ const BASELINE_FACULTY = [
 ];
 
 const OFFICIAL_TEMPLATE_STORAGE_PREFIX = 'official-syllabus-template/current';
+const BUNDLED_OFFICIAL_TEMPLATE_PATH = path.join(
+  __dirname,
+  '..',
+  'templates',
+  'CESS_Official_Course_Syllabus_Template.docx'
+);
+let cachedBundledTemplateBuffer;
+
+function loadBundledOfficialTemplateBuffer() {
+  if (cachedBundledTemplateBuffer !== undefined) {
+    return cachedBundledTemplateBuffer;
+  }
+  try {
+    const buf = fs.readFileSync(
+      path.join(__dirname, '..', 'templates', 'CESS_Official_Course_Syllabus_Template.docx')
+    );
+    cachedBundledTemplateBuffer = Buffer.isBuffer(buf) && buf.length > 0 ? buf : null;
+  } catch {
+    cachedBundledTemplateBuffer = null;
+  }
+  return cachedBundledTemplateBuffer;
+}
+
+function getBundledTemplateSizeLabel() {
+  try {
+    const stat = fs.statSync(BUNDLED_OFFICIAL_TEMPLATE_PATH);
+    if (stat && stat.size > 0) {
+      return `${Math.max(1, Math.ceil(stat.size / 1024))} KB`;
+    }
+  } catch {
+    // Ignore missing stat
+  }
+  return '142 KB';
+}
 
 function buildOfficialTemplatePreviewUrl(fileName, mimeType) {
   return FileStorageService.isDocxFile(fileName, mimeType)
@@ -188,13 +223,13 @@ const INITIAL_TEMPLATE_SNAPSHOT = {
   htmlPreviewUrl: '/api/directory/template/preview',
   storagePath: null,
   mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  description: 'Standard MSU-Naawan CESS Outcomes-Based Education (OBE) course syllabus template.',
+  description: 'Official MSU-Naawan CESS Outcomes-Based Education (OBE) course syllabus template (MSUN-CESS-SYL-000-2025-REV00).',
   academicTerm: '2026-2027 (1st Semester)',
   effectiveDate: '2026-03-01',
   updatedAt: '2026-03-01T08:00:00.000Z',
   uploadedBy: 'Ms. Carmela Ortiz (College Secretary)',
   uploadedByUserId: null,
-  fileSize: '142 KB',
+  fileSize: getBundledTemplateSizeLabel(),
   changeNotes: 'Initial institutional baseline template release.',
 };
 
@@ -524,7 +559,22 @@ const DirectoryModel = {
       }
     }
 
-    // Generate a genuine, standards-compliant OOXML `.docx` starter template so users can always open & view it
+    const fallbackName = /\.docx$/i.test(current.fileName || '')
+      ? current.fileName
+      : 'CESS_Official_Course_Syllabus_Template_2026.docx';
+
+    // Prefer the bundled official MSU-Naawan CESS Course Syllabus Template `.docx` when available
+    const bundledBuffer = loadBundledOfficialTemplateBuffer();
+    if (bundledBuffer) {
+      return {
+        buffer: bundledBuffer,
+        mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        fileName: fallbackName,
+        version: current.version || 1,
+      };
+    }
+
+    // Generate a genuine, standards-compliant OOXML `.docx` starter template if the bundled file is absent
     const starterBuffer = FileStorageService.buildValidDocxBuffer({
       title: 'MSU-Naawan CESS Official Course Syllabus Template',
       subtitle: `${current.academicTerm || 'Academic Year 2026-2027'} • Version v${current.version || 1}`,
@@ -560,10 +610,6 @@ const DirectoryModel = {
         },
       ],
     });
-
-    const fallbackName = /\.docx$/i.test(current.fileName || '')
-      ? current.fileName
-      : 'CESS_Official_Course_Syllabus_Template_2026.docx';
 
     return {
       buffer: starterBuffer,

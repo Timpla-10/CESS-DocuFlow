@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const path = require('path');
 const mammoth = require('mammoth');
+const { renderDocxBufferToFaithfulHtml } = require('../utils/docxHtmlRenderer');
 const defaultSupabase = require('../config/database');
 const { isProductionRuntime } = require('../config/server');
 
@@ -761,8 +762,19 @@ const FileStorageService = {
   /**
    * Converts a `.docx` binary buffer to a self-contained, sanitized HTML preview document
    * so browsers & iframes can view Word documents directly without downloading `index.html`.
+   * Uses the faithful OOXML renderer first (preserving landscape width, cropped headers/footers,
+   * cell shadings, table column widths, nested tables, and numbering), falling back to `mammoth`.
    */
   async convertDocxBufferToSafeHtml(buffer, fileName = 'document.docx') {
+    try {
+      const faithfulHtml = await renderDocxBufferToFaithfulHtml(buffer, fileName);
+      if (faithfulHtml) {
+        return faithfulHtml;
+      }
+    } catch {
+      // Fall back to mammoth HTML conversion below
+    }
+
     const escapeHtml = (str) =>
       String(str ?? '')
         .replace(/&/g, '&amp;')

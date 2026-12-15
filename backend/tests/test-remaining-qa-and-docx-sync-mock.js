@@ -839,11 +839,15 @@ async function runTests() {
     assert.strictEqual(defaultTplBin.buffer[0], 0x50);
     assert.strictEqual(defaultTplBin.buffer[1], 0x4b);
 
-    // Default preview renders HTML via mammoth
+    // Default preview renders faithful OOXML HTML with the bundled official CESS syllabus template
     const defaultTplPrev = await request(port, 'GET', '/api/directory/template/preview', { token: TOKENS.fac });
     assert.strictEqual(defaultTplPrev.status, 200);
     assert(defaultTplPrev.headers['content-type'].includes('text/html'));
-    assert(defaultTplPrev.text.includes('MSU-Naawan CESS Official Course Syllabus Template'));
+    assert(
+      defaultTplPrev.text.includes('College of Education and Social Sciences') &&
+        defaultTplPrev.text.includes('COURSE SYLLABUS IN'),
+      'Default official syllabus template preview must render bundled MSU-Naawan CESS syllabus content'
+    );
 
     // Secretary updates Official Syllabus Template via Frontend's 2-step flow (PUT /api/directory/template with uploaded fileUrl)
     const updateTplRes = await request(port, 'PUT', '/api/directory/template', {
