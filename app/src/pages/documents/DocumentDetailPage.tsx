@@ -9,7 +9,6 @@ import {
   FileText,
   Folder,
   FolderOpen,
-  Link2,
   Lock,
   MessageSquare,
   PackageCheck,
@@ -70,7 +69,7 @@ import { feedbackForDocument } from '../../data/serviceFeedback'
 import { api, useDb } from '../../data/store'
 import { EXTERNAL_RETURN_OUTCOMES, type ExternalOfficeId, type ExternalReturnOutcome, type OfficeId } from '../../data/types'
 import { formatDate, formatDateTime, plural } from '../../lib/time'
-import { checkDocumentAccess, copyTextToClipboard, downloadPermittedDocument, generateNonPublicSecureLink, verifyNonPublicSecureToken } from '../../lib/documentSecurity'
+import { checkDocumentAccess, downloadPermittedDocument, verifyNonPublicSecureToken } from '../../lib/documentSecurity'
 
 export function DocumentDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -160,9 +159,7 @@ export function DocumentDetailPage() {
   const [targetFolderId, setTargetFolderId] = useState(doc?.folderId ?? '')
   const [moveFolderBusy, setMoveFolderBusy] = useState(false)
 
-  // Non-public link dialog state & incoming secure-token verification
-  const [isSecureLinkDialogOpen, setIsSecureLinkDialogOpen] = useState(false)
-  const [copiedLink, setCopiedLink] = useState(false)
+  // Incoming secure-token verification
   const [dismissedAttachmentLinkKey, setDismissedAttachmentLinkKey] = useState<string | null>(null)
   const secureTokenParam = searchParams.get('token')
   const attachmentParam = searchParams.get('attachment')
@@ -171,15 +168,6 @@ export function DocumentDetailPage() {
     if (!secureTokenParam || !doc) return null
     return verifyNonPublicSecureToken(secureTokenParam, doc.id, user, doc)
   }, [secureTokenParam, doc, user])
-
-  const secureLinkInfo = useMemo(() => {
-    if (!isSecureLinkDialogOpen || !doc) return null
-    try {
-      return generateNonPublicSecureLink(doc, user)
-    } catch {
-      return null
-    }
-  }, [isSecureLinkDialogOpen, doc, user])
 
   // Auto-open the targeted attachment when arriving via a valid Non-Public Link (?token=...&attachment=...)
   const linkedAttachment = useMemo(() => {
@@ -656,15 +644,6 @@ export function DocumentDetailPage() {
               {feedbackForDocument(db, user.id, doc.id) ? 'View evaluation receipt' : 'Evaluate this service'}
             </ButtonLink>
           )}
-          {!isStudent && <Button
-            size="sm"
-            variant="secondary"
-            icon={Link2}
-            onClick={() => setIsSecureLinkDialogOpen(true)}
-            title="View & copy non-public authenticated link"
-          >
-            Non-Public Link
-          </Button>}
           <span className="text-xs text-ink-500 font-mono">Control Ref: {controlNumber(doc)}</span>
         </div>
       </div>
@@ -692,34 +671,6 @@ export function DocumentDetailPage() {
           </div>
         </Callout>
       )}
-
-      {/* Permission Verification & Non-Public Access Indicator Banner */}
-      {!isStudent && <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-slate-900 px-4 py-3 text-white shadow-xs">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="flex size-8 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/30 shrink-0">
-            <Lock className="size-4" />
-          </div>
-          <div className="min-w-0">
-            <p className="text-xs font-bold text-white flex flex-wrap items-center gap-2">
-              Non-Public Institutional Record
-              <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 ring-1 ring-emerald-400/30">
-                Permission Verified
-              </span>
-            </p>
-            <p className="text-[11px] text-slate-300 truncate">
-              Access Scope: <strong>{access.scopeLabel}</strong> · Non-public authenticated links enforced
-            </p>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={() => setIsSecureLinkDialogOpen(true)}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20 transition active:scale-95 ring-1 ring-white/15"
-        >
-          <Link2 className="size-3.5 text-emerald-300" />
-          Get Non-Public Link
-        </button>
-      </div>}
 
       {/* Submission Confirmation Banner (REQ-SUB-5, REQ-SUB-6, REQ-REC-1, REQ-REC-2) */}
       {!isStudent && searchParams.get('submitted') === 'true' && (
@@ -2362,66 +2313,6 @@ export function DocumentDetailPage() {
           </Field>
         </form>
       </Dialog>
-
-      {/* Non-Public Secure Link Dialog */}
-      {!isStudent && isSecureLinkDialogOpen && <Dialog
-        open={isSecureLinkDialogOpen}
-        onClose={() => setIsSecureLinkDialogOpen(false)}
-        title="Non-Public Authenticated Link"
-        description="Time-limited session token link for permitted document participants"
-        footer={
-          <Button variant="secondary" onClick={() => setIsSecureLinkDialogOpen(false)}>
-            Close
-          </Button>
-        }
-      >
-        <div className="space-y-4 text-xs">
-          <div className="rounded-xl bg-brand-50 p-3.5 ring-1 ring-brand-100 text-brand-950 space-y-1">
-            <p className="font-bold flex items-center gap-1.5 text-brand-900">
-              <Lock className="size-4 text-brand-700" />
-              Non-Public Institutional Document Protection
-            </p>
-            <p className="text-[11px] leading-relaxed text-brand-800">
-              This document is protected by role-based permission verification. Anyone opening this link must sign in with an authorized account (requester, reviewing office, or college records administrator). Public scraping or unauthenticated direct access is blocked.
-            </p>
-          </div>
-
-          <Field label="Authenticated Time-Limited Link (15-Minute Token)">
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <Input
-                readOnly
-                value={secureLinkInfo?.url ?? ''}
-                className="font-mono text-xs bg-ink-50 select-all"
-              />
-              <Button
-                type="button"
-                variant={copiedLink ? 'primary' : 'secondary'}
-                onClick={async () => {
-                  const url = secureLinkInfo?.url ?? generateNonPublicSecureLink(doc, user).url
-                  const copied = await copyTextToClipboard(url)
-                  if (!copied) {
-                    toast.error('Copy Failed', 'Your browser blocked clipboard access. Select the link text above and copy it manually.')
-                    return
-                  }
-                  setCopiedLink(true)
-                  setTimeout(() => setCopiedLink(false), 2500)
-                  toast.success('Non-Public Link Copied', 'Token link copied. Valid for 15 minutes for permitted accounts.')
-                }}
-                className="shrink-0"
-              >
-                {copiedLink ? 'Copied!' : 'Copy Link'}
-              </Button>
-            </div>
-          </Field>
-
-          <div className="rounded-lg bg-ink-50 p-3 text-ink-600 space-y-1">
-            <p className="font-semibold text-ink-800">Security Parameters:</p>
-            <p>• Access Scope: <strong>{access.scopeLabel}</strong></p>
-            <p>• Token Expiration: <strong>15 minutes from generation</strong></p>
-            <p>• Access Policy: <strong>Permission-checked upon each view & download</strong></p>
-          </div>
-        </div>
-      </Dialog>}
 
       {isSignatureOpen && <SignDocumentDialog key={doc.id} doc={doc} user={user} onClose={() => setIsSignatureOpen(false)} />}
 

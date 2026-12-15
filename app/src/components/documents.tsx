@@ -10,7 +10,6 @@ import {
   FileText,
   Hourglass,
   LayoutGrid,
-  Link2,
   List,
   Lock,
   Paperclip,
@@ -52,7 +51,7 @@ import {
 import { Avatar, Badge, EmptyState, Tooltip, cn } from './ui'
 import { useUser } from '../app/session'
 import { useToast } from './Toast'
-import { copyTextToClipboard, downloadPermittedDocument, generateNonPublicSecureLink } from '../lib/documentSecurity'
+import { downloadPermittedDocument } from '../lib/documentSecurity'
 
 /* ------------------------------------------------------------------------ */
 /* Status                                                                    */
@@ -1088,23 +1087,6 @@ export function AttachmentList({ db, doc }: { db: Database; doc: DocRecord }) {
     }
   }
 
-  const handleCopyLink = async (a: Attachment) => {
-    try {
-      const linkInfo = generateNonPublicSecureLink(doc, user, a.id)
-      const copied = await copyTextToClipboard(linkInfo.url)
-      if (!copied) {
-        toast.error('Copy Failed', 'Your browser blocked clipboard access. Please try again.')
-        return
-      }
-      toast.success(
-        'Non-Public Secure Link Copied',
-        `Authenticated token link copied (valid for ${linkInfo.expiresInMinutes} mins). Recipient must have permission to open this record.`,
-      )
-    } catch (err: unknown) {
-      toast.error('Unable to Copy Link', err instanceof Error ? err.message : 'Permission check failed.')
-    }
-  }
-
   return (
     <div className="space-y-5">
       {revs.map((rev) => (
@@ -1146,16 +1128,6 @@ export function AttachmentList({ db, doc }: { db: Database; doc: DocRecord }) {
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center justify-end gap-2 sm:shrink-0">
-                    {user.role !== 'student' && <Tooltip content="Copy authenticated non-public link (15-min token)">
-                      <button
-                        type="button"
-                        onClick={() => handleCopyLink(a)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-ink-50 p-1.5 text-xs font-medium text-ink-600 hover:bg-ink-100 hover:text-ink-900 transition-colors"
-                        aria-label={`Copy secure non-public link for ${a.name}`}
-                      >
-                        <Link2 className="size-3.5 text-brand-600" aria-hidden />
-                      </button>
-                    </Tooltip>}
                     <Tooltip content="Preview this document on screen">
                       <button
                         type="button"
