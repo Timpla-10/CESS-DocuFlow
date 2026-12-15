@@ -1,4 +1,5 @@
 const DirectoryModel = require('../models/directoryModel');
+const UserModel = require('../models/userModel');
 const FileStorageService = require('../services/fileStorageService');
 const {
   ROLES,
@@ -10,6 +11,25 @@ const {
   canManageSyllabus,
   canPerformAction,
 } = require('../utils/roles');
+
+async function resolveSyllabusPreparedBy(faculty) {
+  if (!faculty) return null;
+  let userRecord = null;
+  try {
+    if (faculty.userId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(faculty.userId))) {
+      userRecord = await UserModel.findById(faculty.userId);
+    }
+    if (!userRecord && faculty.email) {
+      userRecord = await UserModel.findByEmail(faculty.email);
+    }
+  } catch {
+    // Graceful fallback to directory faculty metadata if user lookup fails
+  }
+  const name = String(userRecord?.name || faculty.name || '').trim();
+  const signatureUrl = userRecord?.signatureUrl || userRecord?.signature_url || null;
+  if (!name && !signatureUrl) return null;
+  return { name, signatureUrl };
+}
 
 function formatSyllabusWithLinks(syllabus) {
   if (!syllabus) return null;
@@ -715,11 +735,14 @@ const DirectoryController = {
         });
       }
 
+      const preparedBy = await resolveSyllabusPreparedBy(found.faculty);
+
       return FileStorageService.streamPreviewResponse(res, {
         buffer: binary.buffer,
         mimeType: binary.mimeType,
         fileName: binary.fileName || found.syllabus.fileName,
         raw: req.query.raw === 'true',
+        preparedBy,
       });
     } catch (err) {
       if (err.status) {
@@ -727,6 +750,39 @@ const DirectoryController = {
       }
       console.error('previewSyllabus error:', err);
       return res.status(500).json({ error: 'Failed to preview syllabus file.' });
+    }
+  },
+
+  /**
+   * GET /api/directory/syllabi/:syllabusId/signatory
+   * Returns the owning Faculty member's printed name and Account Settings signature image
+   * for display in the "Prepared by" section of syllabus previews (Original Word Layout / PDF).
+   */
+  async getSyllabusSignatory(req, res) {
+    try {
+      const { syllabusId } = req.params;
+      const found = await DirectoryModel.findSyllabusById(syllabusId);
+      if (!found) {
+        return res.status(404).json({ error: 'Syllabus not found.' });
+      }
+      const perm = canViewSyllabus(req.user, found.faculty, found.subject);
+      if (!perm.allowed) {
+        return res.status(403).json({
+          error: perm.reason || 'Forbidden: You are not permitted to access this syllabus.',
+        });
+      }
+
+      const preparedBy = await resolveSyllabusPreparedBy(found.faculty);
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json({
+        preparedBy: preparedBy || { name: found.faculty?.name || '', signatureUrl: null },
+      });
+    } catch (err) {
+      if (err.status) {
+        return res.status(err.status).json({ error: err.message, code: err.code || undefined });
+      }
+      console.error('getSyllabusSignatory error:', err);
+      return res.status(500).json({ error: 'Failed to resolve syllabus signatory.' });
     }
   },
 

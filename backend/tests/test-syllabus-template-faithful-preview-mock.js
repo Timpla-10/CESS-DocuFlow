@@ -86,7 +86,64 @@ const FileStorageService = require('../services/fileStorageService');
     assert(portraitHtml.includes('Course Description'), 'Must render section headings');
     console.log('✅ Test 3 passed: Portrait OOXML DOCX renders cleanly and escapes unsafe HTML.');
 
-    console.log('\n🎉 ALL 3 SYLLABUS TEMPLATE & FAITHFUL DOCX PREVIEW TESTS PASSED!');
+    // 4. Faculty Syllabus Preview injects Faculty Account Settings e-signature & Name into "Prepared by:" cell
+    const sampleSigDataUrl =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0AEYBxVSF+FAP5FDvcfRYWgAAAAAElFTkSuQmCC';
+    const facultyHtml = await FileStorageService.convertDocxBufferToSafeHtml(
+      binary.buffer,
+      'GEC101_Understanding_the_Self.docx',
+      {
+        preparedBy: {
+          name: 'Hannah Lou S. Onganiza',
+          signatureUrl: sampleSigDataUrl,
+        },
+      }
+    );
+    assert(facultyHtml.includes('class="doc-prepared-signatory"'), 'Must inject prepared-by signatory wrapper');
+    assert(facultyHtml.includes(sampleSigDataUrl), 'Must render uploaded Faculty e-signature image');
+    assert(
+      facultyHtml.includes('<p class="doc-prepared-name">Hannah Lou S. Onganiza</p>'),
+      'Must display Faculty printed name in Prepared by section'
+    );
+    assert(
+      !facultyHtml.includes('Prepared by:</span></p><p><span style="font-family:\'Palatino Linotype\', \'Book Antiqua\', Palatino, Georgia, serif"><strong>____________________________________</strong>'),
+      'Must replace the blank underscore placeholder in Prepared by cell'
+    );
+    assert(!facultyHtml.includes('<section class="doc-prepared-fallback"'), 'Should inject inline into Prepared by cell, not fallback');
+    assert(!html.includes('class="doc-prepared-signatory"'), 'Official Template preview must keep Prepared by blank');
+    console.log('✅ Test 4 passed: Faculty e-signature & Name automatically appear in Prepared by cell while Official Template stays blank.');
+
+    // 5. Faculty without uploaded signature still displays Name cleanly without broken <img>, and unsafe payloads are sanitized
+    const nameOnlyHtml = await FileStorageService.convertDocxBufferToSafeHtml(
+      binary.buffer,
+      'GEC101.docx',
+      {
+        preparedBy: {
+          name: 'Prof. <script>x</script> Ana Lim',
+          signatureUrl: 'javascript:alert(1)',
+        },
+      }
+    );
+    assert(nameOnlyHtml.includes('Prof. &lt;script&gt;x&lt;/script&gt; Ana Lim'), 'Must HTML-escape Faculty name');
+    assert(!nameOnlyHtml.includes('javascript:alert'), 'Must strip unsafe non-data:image signature URLs');
+    assert(!nameOnlyHtml.includes('class="doc-prepared-sig-img"'), 'Must omit <img> when no valid data:image signature exists');
+
+    // 6. Custom DOCX without a Prepared by table cell appends the fallback Prepared by block
+    const customFallbackHtml = await FileStorageService.convertDocxBufferToSafeHtml(
+      portraitDocx,
+      'Custom_Syllabus.docx',
+      {
+        preparedBy: {
+          name: 'Hannah Lou S. Onganiza',
+          signatureUrl: sampleSigDataUrl,
+        },
+      }
+    );
+    assert(customFallbackHtml.includes('class="doc-prepared-fallback"'), 'Must append Prepared by fallback block for non-template DOCX');
+    assert(customFallbackHtml.includes(sampleSigDataUrl), 'Fallback block must render signature image');
+    console.log('✅ Test 5 & 6 passed: Name-only rendering, XSS/URL sanitization, and non-template fallback verified.');
+
+    console.log('\n🎉 ALL 6 SYLLABUS TEMPLATE & PREPARED-BY SIGNATURE PREVIEW TESTS PASSED!');
   } finally {
     FileStorageService.listFilesInFolder = originalListFiles;
   }

@@ -765,9 +765,9 @@ const FileStorageService = {
    * Uses the faithful OOXML renderer first (preserving landscape width, cropped headers/footers,
    * cell shadings, table column widths, nested tables, and numbering), falling back to `mammoth`.
    */
-  async convertDocxBufferToSafeHtml(buffer, fileName = 'document.docx') {
+  async convertDocxBufferToSafeHtml(buffer, fileName = 'document.docx', options = {}) {
     try {
-      const faithfulHtml = await renderDocxBufferToFaithfulHtml(buffer, fileName);
+      const faithfulHtml = await renderDocxBufferToFaithfulHtml(buffer, fileName, options);
       if (faithfulHtml) {
         return faithfulHtml;
       }
@@ -1093,9 +1093,9 @@ const FileStorageService = {
    * - `.docx` -> converts to sanitized read-only HTML via `mammoth` so browsers & iframes display it directly
    * - PDF / PNG / JPG / WEBP / DOC (or `?raw=true`) -> streams inline binary directly
    */
-  async streamPreviewResponse(res, { buffer, mimeType, fileName, raw = false }) {
+  async streamPreviewResponse(res, { buffer, mimeType, fileName, raw = false, preparedBy = null }) {
     if (!raw && this.isDocxFile(fileName, mimeType)) {
-      const html = await this.convertDocxBufferToSafeHtml(buffer, fileName);
+      const html = await this.convertDocxBufferToSafeHtml(buffer, fileName, { preparedBy });
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Content-Disposition', 'inline');
       res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -1103,7 +1103,7 @@ const FileStorageService = {
         'Content-Security-Policy',
         "default-src 'none'; style-src 'unsafe-inline'; img-src data:;"
       );
-      res.setHeader('Cache-Control', 'private, max-age=60');
+      res.setHeader('Cache-Control', preparedBy ? 'private, no-store' : 'private, max-age=60');
       return res.status(200).send(html);
     }
 

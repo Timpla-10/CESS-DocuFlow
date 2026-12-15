@@ -20,6 +20,90 @@ const MIME_BY_EXT = {
 };
 
 const SAFE_HEX_RE = /^[0-9a-fA-F]{6}$/;
+const SAFE_DATA_IMAGE_RE = /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+
+function sanitizePreparedBy(preparedBy) {
+  if (!preparedBy || typeof preparedBy !== 'object') return null;
+  const name = String(preparedBy.name || '').trim().slice(0, 160);
+  const rawSig = typeof preparedBy.signatureUrl === 'string'
+    ? preparedBy.signatureUrl.trim().replace(/\s+/g, '')
+    : '';
+  const signatureUrl = rawSig && SAFE_DATA_IMAGE_RE.test(rawSig) ? rawSig : null;
+  if (!name && !signatureUrl) return null;
+  return { name, signatureUrl };
+}
+
+function htmlToPlainText(fragment) {
+  return String(fragment || '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .trim();
+}
+
+function buildPreparedBySignatoryHtml(preparedBy, { includeName = true } = {}) {
+  const safeName = preparedBy.name ? escapeHtml(preparedBy.name) : '';
+  const sigHtml = preparedBy.signatureUrl
+    ? `<div class="doc-prepared-sig-wrap"><img src="${preparedBy.signatureUrl}" alt="Signature of ${safeName || 'Faculty'}" class="doc-prepared-sig-img" /></div>`
+    : '';
+  const nameHtml = includeName && safeName
+    ? `<p class="doc-prepared-name">${safeName}</p>`
+    : '';
+  if (!sigHtml && !nameHtml) return '';
+  return `<div class="doc-prepared-signatory">${sigHtml}${nameHtml}</div>`;
+}
+
+function injectPreparedByIntoCellParts(cellParts, preparedBy) {
+  if (!preparedBy || !Array.isArray(cellParts) || cellParts.length === 0) {
+    return { injected: false, parts: cellParts };
+  }
+  const plains = cellParts.map(htmlToPlainText);
+  const labelIdx = plains.findIndex((txt) => /^prepared\s+by\s*:?/i.test(txt));
+  if (labelIdx === -1) {
+    return { injected: false, parts: cellParts };
+  }
+
+  const nextParts = [...cellParts];
+  const isRoleOrDateLine = (txt) => /^(?:faculty|instructor|professor|teacher|date\s+signed\s*:)/i.test(txt);
+  const isBlankLinePlaceholder = (txt) => /^[_\-\u2013\u2014.\s]{4,}$/.test(txt);
+
+  // Look for a blank signature placeholder line (e.g. "____________________________________") after "Prepared by:"
+  let placeholderIdx = -1;
+  let existingNameIdx = -1;
+  for (let i = labelIdx + 1; i < plains.length; i += 1) {
+    const txt = plains[i];
+    if (!txt) continue;
+    if (isRoleOrDateLine(txt)) break;
+    if (isBlankLinePlaceholder(txt)) {
+      placeholderIdx = i;
+      break;
+    }
+    existingNameIdx = i;
+    break;
+  }
+
+  if (placeholderIdx !== -1) {
+    const block = buildPreparedBySignatoryHtml(preparedBy, { includeName: true });
+    if (block) nextParts.splice(placeholderIdx, 1, block);
+    return { injected: true, parts: nextParts };
+  }
+
+  if (existingNameIdx !== -1) {
+    // Faculty already typed their name in the Word cell; place their signature directly above it without duplicating the name
+    const sigOnly = buildPreparedBySignatoryHtml(preparedBy, { includeName: false });
+    if (sigOnly) nextParts.splice(existingNameIdx, 0, sigOnly);
+    return { injected: true, parts: nextParts };
+  }
+
+  // No placeholder or name between "Prepared by:" and "Faculty" -> insert signature + name right after "Prepared by:"
+  const block = buildPreparedBySignatoryHtml(preparedBy, { includeName: true });
+  if (block) nextParts.splice(labelIdx + 1, 0, block);
+  return { injected: true, parts: nextParts };
+}
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -778,7 +862,16 @@ async function renderTable(tblEl, ctx) {
         }
       }
 
-      const content = cellParts.join('');
+      let finalCellParts = cellParts;
+      if (ctx.preparedBy && !ctx.nestedTable) {
+        const result = injectPreparedByIntoCellParts(cellParts, ctx.preparedBy);
+        if (result.injected) {
+          ctx.preparedByInjected = true;
+          finalCellParts = result.parts;
+        }
+      }
+
+      const content = finalCellParts.join('');
       if (content.replace(/<[^>]+>|&nbsp;|\s/g, '').length > 0) {
         rowHasContent = true;
       }
@@ -816,7 +909,7 @@ async function renderTable(tblEl, ctx) {
  *
  * Returns `null` if the buffer cannot be parsed via OOXML so the caller can fall back to `mammoth`.
  */
-async function renderDocxBufferToFaithfulHtml(buffer, fileName = 'document.docx') {
+async function renderDocxBufferToFaithfulHtml(buffer, fileName = 'document.docx', options = {}) {
   if (!JSZip || !DOMParser || !Buffer.isBuffer(buffer) || buffer.length < 4) {
     return null;
   }
@@ -856,6 +949,7 @@ async function renderDocxBufferToFaithfulHtml(buffer, fileName = 'document.docx'
     ? Math.min(Math.max(Math.round(pgW / 15), 1060), 1260)
     : Math.min(Math.max(Math.round(pgW / 15), 820), 920);
 
+  const preparedBy = sanitizePreparedBy(options?.preparedBy);
   const ctx = {
     zip,
     relsMap,
@@ -866,6 +960,8 @@ async function renderDocxBufferToFaithfulHtml(buffer, fileName = 'document.docx'
     inTableCell: false,
     nestedTable: false,
     skipDrawings: false,
+    preparedBy,
+    preparedByInjected: false,
   };
 
   // Resolve active default header & footer referenced by <w:sectPr>
@@ -919,6 +1015,19 @@ async function renderDocxBufferToFaithfulHtml(buffer, fileName = 'document.docx'
       consecutiveSpacers = 0;
       const tHtml = await renderTable(child, ctx);
       if (tHtml) bodyParts.push(tHtml);
+    }
+  }
+
+  if (preparedBy && !ctx.preparedByInjected) {
+    const fallbackSig = buildPreparedBySignatoryHtml(preparedBy, { includeName: true });
+    if (fallbackSig) {
+      bodyParts.push(
+        `<section class="doc-prepared-fallback">` +
+          `<p class="doc-prepared-fallback-label">Prepared by:</p>` +
+          fallbackSig +
+          `<p class="doc-prepared-fallback-role">Faculty</p>` +
+          `</section>`
+      );
     }
   }
 
@@ -1097,6 +1206,50 @@ async function renderDocxBufferToFaithfulHtml(buffer, fileName = 'document.docx'
     }
     .doc-table tr.doc-empty-row > td {
       height: 28px;
+    }
+    .doc-prepared-signatory {
+      margin: 4px 0 4px;
+    }
+    .doc-prepared-sig-wrap {
+      min-height: 44px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: flex-start;
+      margin-bottom: -4px;
+    }
+    .doc-prepared-sig-img {
+      max-height: 52px;
+      max-width: 195px;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      object-position: left bottom;
+      mix-blend-mode: multiply;
+      display: block;
+    }
+    .sheet-body p.doc-prepared-name {
+      margin: 2px 0 2px;
+      font-weight: 700;
+      text-transform: uppercase;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+      letter-spacing: 0.015em;
+      color: #111827;
+    }
+    .doc-prepared-fallback {
+      margin-top: 18px;
+      padding: 12px 14px;
+      border: 1px solid #334155;
+      max-width: 320px;
+      background: #ffffff;
+    }
+    .sheet-body p.doc-prepared-fallback-label {
+      margin: 0 0 4px;
+      font-size: 12px;
+    }
+    .sheet-body p.doc-prepared-fallback-role {
+      margin: 2px 0 0;
+      font-size: 12px;
     }
   </style>
 </head>

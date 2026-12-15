@@ -44,6 +44,7 @@ router.get('/syllabi', DirectoryController.listSyllabi);
 router.get('/syllabi/:syllabusId/history', DirectoryController.getSyllabusHistory);
 router.get('/syllabi/:syllabusId/download', DirectoryController.downloadSyllabus);
 router.get('/syllabi/:syllabusId/preview', DirectoryController.previewSyllabus);
+router.get('/syllabi/:syllabusId/signatory', DirectoryController.getSyllabusSignatory);
 router.get('/syllabi/:syllabusId', DirectoryController.getSyllabusDetail);
 router.post('/syllabi', optionalSingleFile(['file', 'syllabus', 'syllabusFile']), DirectoryController.uploadOrReplaceSyllabus);
 router.put('/syllabi/:syllabusId', optionalSingleFile(['file', 'syllabus', 'syllabusFile']), DirectoryController.updateSyllabus);
