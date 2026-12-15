@@ -753,17 +753,28 @@ export function FacultyDirectory({ profiles }: {
                   const profileSubjects = fields?.subjects ?? []
                   const list =
                     profileSubjects.length > 0
-                      ? profileSubjects.map((s) => ({
-                          code: s.code,
-                          title: s.title,
-                          term: [s.semester, s.academicYear].filter(Boolean).join(' · '),
-                          syllabusFile: s.syllabusFile,
-                        }))
+                      ? profileSubjects.map((s) => {
+                          const dirSubj = viewingFaculty.subjects.find(
+                            (entry) => entry.code.trim().toLowerCase() === s.code.trim().toLowerCase(),
+                          )
+                          return {
+                            code: s.code,
+                            title: s.title,
+                            term: [s.semester, s.academicYear].filter(Boolean).join(' · '),
+                            syllabusFile: s.syllabusFile || dirSubj?.syllabusFile,
+                            syllabusUrl: dirSubj?.syllabusUrl,
+                            syllabusDownloadUrl: dirSubj?.syllabusDownloadUrl,
+                            syllabusPreviewUrl: dirSubj?.syllabusPreviewUrl,
+                          }
+                        })
                       : viewingFaculty.subjects.map((s) => ({
                           code: s.code,
                           title: s.title,
                           term: [s.semester, s.academicYear].filter(Boolean).join(' · '),
                           syllabusFile: s.syllabusFile,
+                          syllabusUrl: s.syllabusUrl,
+                          syllabusDownloadUrl: s.syllabusDownloadUrl,
+                          syllabusPreviewUrl: s.syllabusPreviewUrl,
                         }))
                   if (list.length === 0) {
                     return <p className="text-xs text-ink-500">No subjects assigned yet.</p>
@@ -795,7 +806,14 @@ export function FacultyDirectory({ profiles }: {
                               onClick={() =>
                                 setPreviewSyllabus({
                                   faculty: viewingFaculty,
-                                  subject: { code: subj.code, title: subj.title, syllabusFile: subj.syllabusFile },
+                                  subject: {
+                                    code: subj.code,
+                                    title: subj.title,
+                                    syllabusFile: subj.syllabusFile,
+                                    syllabusUrl: subj.syllabusUrl,
+                                    syllabusDownloadUrl: subj.syllabusDownloadUrl,
+                                    syllabusPreviewUrl: subj.syllabusPreviewUrl,
+                                  },
                                 })
                               }
                             >
