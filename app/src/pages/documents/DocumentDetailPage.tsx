@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Building2,
   CheckCircle2,
+  Clock,
   Download,
   Eye,
   FileCheck2,
@@ -63,7 +64,7 @@ import {
 import { CUSTOM_DOCUMENT_TYPE_LIMIT, customDocumentTypeError, isCustomDocumentType } from '../../data/customDocumentTypes'
 import { documentNumberError } from '../../data/documentNumbers'
 import { canSignDocument } from '../../data/documentSignatures'
-import { ACCEPTED_EXT, MAX_FILE_MB, reviewOptions, type NewFile, type ReviewKind } from '../../data/engine'
+import { ACCEPTED_EXT, APPROVE_DEFER_ROLES, MAX_FILE_MB, reviewOptions, type NewFile, type ReviewKind } from '../../data/engine'
 import { daysWaiting, isDelayed, typeOf, userById } from '../../data/selectors'
 import { feedbackForDocument } from '../../data/serviceFeedback'
 import { api, useDb } from '../../data/store'
@@ -104,6 +105,8 @@ export function DocumentDetailPage() {
   const [isResubmitOpen, setIsResubmitOpen] = useState(false)
   const [isCheckOpen, setIsCheckOpen] = useState(false)
   const [isReviewOpen, setIsReviewOpen] = useState(false)
+  const [isApproveDialogOpen, setIsApproveDialogOpen] = useState(false)
+  const [isDeferDialogOpen, setIsDeferDialogOpen] = useState(false)
   const [isExternalOpen, setIsExternalOpen] = useState(false)
   const [isExternalReturnOpen, setIsExternalReturnOpen] = useState(false)
   const [isReleaseOpen, setIsReleaseOpen] = useState(false)
@@ -132,6 +135,17 @@ export function DocumentDetailPage() {
   const [reviewRemarks, setReviewRemarks] = useState('')
   const [reviewBusy, setReviewBusy] = useState(false)
   const [reviewErrors, setReviewErrors] = useState<{ remarks?: string; signature?: string }>({})
+
+  // Dedicated Approve & Defer dialog states (Department Chairperson, College Dean, OVCAF, OVCSAS)
+  const [approveTargetOffice, setApproveTargetOffice] = useState<OfficeId | ''>('')
+  const [approveSignatureMethod, setApproveSignatureMethod] = useState<'wet' | 'electronic'>('wet')
+  const [approveRemarks, setApproveRemarks] = useState('')
+  const [approveBusy, setApproveBusy] = useState(false)
+  const [approveErrors, setApproveErrors] = useState<{ signature?: string }>({})
+  const [deferReason, setDeferReason] = useState('')
+  const [deferBusy, setDeferBusy] = useState(false)
+  const [deferError, setDeferError] = useState('')
+  const [reopenBusy, setReopenBusy] = useState(false)
 
   // External Office form state (Record transfer to HRMO, Registrar, Budget, etc.)
   const [externalOffice, setExternalOffice] = useState<ExternalOfficeId>(db.externalOffices[0]?.id ?? 'hrmo')
@@ -258,7 +272,7 @@ export function DocumentDetailPage() {
       : null
 
   // Action authorizations
-  const canResubmit = isDocRequester && doc.status === 'returned'
+  const canResubmit = isDocRequester && (doc.status === 'returned' || doc.status === 'deferred')
   const canSecretaryCheck = user.role === 'secretary' && doc.status === 'submitted'
   const currentStep = doc.route[doc.routeIndex]
   const userOffice = ROLE_OFFICE[user.role]
@@ -266,6 +280,24 @@ export function DocumentDetailPage() {
   const allowedReviewOpts =
     userOffice && !isDocRequester ? reviewOptions(db, doc, userOffice) : []
   const isReviewerForDoc = allowedReviewOpts.length > 0
+  const isApproveDeferRole = APPROVE_DEFER_ROLES.includes(user.role)
+  const canApproveDefer = isReviewerForDoc && isApproveDeferRole
+  const canResumeDeferred =
+    doc.status === 'deferred' && (user.role === 'secretary' || user.role === 'dean')
+
+  const nextRouteStep = doc.route[doc.routeIndex + 1]
+  const automaticNextOffice: OfficeId =
+    user.role === 'chairperson'
+      ? nextRouteStep && nextRouteStep.stage === 'review'
+        ? nextRouteStep.office
+        : doc.origin === 'IDS'
+        ? 'ids_principal'
+        : 'dean'
+      : 'secretary'
+  const resolvedApproveNextOffice: OfficeId =
+    (user.role === 'dean' || user.role === 'vcaf' || user.role === 'ovcsas') && approveTargetOffice
+      ? approveTargetOffice
+      : automaticNextOffice
 
   const canSecretaryFinalize =
     user.role === 'secretary' &&
@@ -346,6 +378,105 @@ export function DocumentDetailPage() {
     setReviewRemarks('')
     setReviewErrors({})
     setIsReviewOpen(true)
+  }
+
+  const handleOpenApprove = () => {
+    if (!canApproveDefer) return
+    setApproveTargetOffice('')
+    setApproveSignatureMethod(user.signatureImage ? 'electronic' : 'wet')
+    setApproveRemarks('')
+    setApproveErrors({})
+    setIsApproveDialogOpen(true)
+  }
+
+  const handleOpenDefer = () => {
+    if (!canApproveDefer) return
+    setDeferReason('')
+    setDeferError('')
+    setIsDeferDialogOpen(true)
+  }
+
+  const handleApproveSubmit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!canApproveDefer || approveBusy) return
+    setApproveErrors({})
+    if (approveSignatureMethod === 'electronic' && !user.signatureImage) {
+      setApproveErrors({ signature: 'Please upload your e-signature above or switch to Wet Signature.' })
+      toast.error('E-Signature Required', 'Upload your electronic signature before approving with e-signature.')
+      return
+    }
+    setApproveBusy(true)
+    try {
+      const explicitTarget =
+        (user.role === 'dean' || user.role === 'vcaf' || user.role === 'ovcsas') && approveTargetOffice
+          ? approveTargetOffice
+          : undefined
+      await api.recordReview(user, doc.id, {
+        kind: 'approve',
+        remarks: approveRemarks.trim(),
+        targetOffice: explicitTarget,
+        signatureMethod: approveSignatureMethod,
+        signatureImage: approveSignatureMethod === 'electronic' ? user.signatureImage : undefined,
+      })
+      toast.success(
+        'Document Approved',
+        `Your approval has been recorded and the document was routed to ${OFFICE_LABEL[resolvedApproveNextOffice]}.`,
+      )
+      setIsApproveDialogOpen(false)
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Unable to approve this document.'
+      toast.error('Approval Failed', msg)
+    } finally {
+      setApproveBusy(false)
+    }
+  }
+
+  const handleDeferSubmit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!canApproveDefer || deferBusy) return
+    const cleanReason = deferReason.trim()
+    if (!cleanReason) {
+      setDeferError('Please enter a reason for deferring this document.')
+      toast.error('Defer Reason Required', 'Enter a reason before deferring this document.')
+      return
+    }
+    setDeferError('')
+    setDeferBusy(true)
+    try {
+      await api.recordReview(user, doc.id, {
+        kind: 'defer',
+        remarks: cleanReason,
+      })
+      toast.success(
+        'Document Deferred',
+        'The document status was updated to Deferred and the previous handler and requester were notified.',
+      )
+      setIsDeferDialogOpen(false)
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Unable to defer this document.'
+      toast.error('Defer Failed', msg)
+    } finally {
+      setDeferBusy(false)
+    }
+  }
+
+  const handleResumeDeferred = async () => {
+    if (!canResumeDeferred || reopenBusy) return
+    setReopenBusy(true)
+    try {
+      await api.reopenDocument(user, doc.id, {
+        reason: `Deferred document resumed for review by ${user.name}.`,
+      })
+      toast.success(
+        'Deferred Document Resumed',
+        'The document has been returned to active review.',
+      )
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Unable to resume this deferred document.'
+      toast.error('Resume Failed', msg)
+    } finally {
+      setReopenBusy(false)
+    }
   }
 
   const handleOpenRelease = () => {
@@ -825,6 +956,7 @@ export function DocumentDetailPage() {
                   const isPast = idx < doc.routeIndex
                   const isCurrent = idx === doc.routeIndex
                   const isReturnedStep = doc.status === 'returned' && isCurrent
+                  const isDeferredStep = doc.status === 'deferred' && isCurrent
                   const isDone = doc.status === 'released' || (doc.status === 'ready' && idx === doc.route.length - 1)
 
                   return (
@@ -835,6 +967,8 @@ export function DocumentDetailPage() {
                           ? 'border-emerald-200 bg-emerald-50/50 text-emerald-900'
                           : isReturnedStep
                           ? 'border-danger-300 bg-danger-50/70 text-danger-900 ring-2 ring-danger-200'
+                          : isDeferredStep
+                          ? 'border-warning-300 bg-warning-50/70 text-warning-900 ring-2 ring-warning-200'
                           : isCurrent
                           ? 'border-brand-300 bg-brand-50/70 text-brand-950 ring-2 ring-brand-200'
                           : 'border-ink-200 bg-ink-50/50 text-ink-500'
@@ -842,14 +976,14 @@ export function DocumentDetailPage() {
                     >
                       <div className="flex items-center gap-1.5 font-bold text-2xs">
                         <span className={`flex size-4 items-center justify-center rounded-full text-3xs ${
-                          isDone || isPast ? 'bg-emerald-600 text-white' : isCurrent ? 'bg-brand-600 text-white' : 'bg-ink-200 text-ink-700'
+                          isDone || isPast ? 'bg-emerald-600 text-white' : isDeferredStep ? 'bg-warning-600 text-white' : isCurrent ? 'bg-brand-600 text-white' : 'bg-ink-200 text-ink-700'
                         }`}>
                           {isDone || isPast ? '✓' : idx + 1}
                         </span>
                         <span className="truncate">{step.label ?? OFFICE_LABEL[step.office]}</span>
                       </div>
                       <p className="mt-1 text-3xs truncate">
-                        {isDone || isPast ? 'Completed' : isReturnedStep ? 'Returned for Revision' : isCurrent ? 'Active Stage' : 'Upcoming'}
+                        {isDone || isPast ? 'Completed' : isReturnedStep ? 'Returned for Revision' : isDeferredStep ? 'Deferred' : isCurrent ? 'Active Stage' : 'Upcoming'}
                       </p>
                     </div>
                   )
@@ -882,7 +1016,7 @@ export function DocumentDetailPage() {
                     Archived (Read-Only)
                   </Badge>
                 )}
-                {!isStudent && isReqUser && doc.requesterId === user.id && doc.status !== 'returned' && doc.status !== 'rejected' && (
+                {!isStudent && isReqUser && doc.requesterId === user.id && doc.status !== 'returned' && doc.status !== 'deferred' && doc.status !== 'rejected' && (
                   <span className="inline-flex items-center gap-1 rounded-md bg-ink-100 px-2.5 py-0.5 text-xs font-semibold text-ink-800 ring-1 ring-inset ring-ink-200">
                     <Lock className="size-3 text-ink-600" aria-hidden />
                     Locked during routing
@@ -892,6 +1026,12 @@ export function DocumentDetailPage() {
                   <Badge tone="danger" dot={false} className="gap-1 font-bold">
                     <RotateCcw className="size-3" aria-hidden />
                     Unlocked for Revision
+                  </Badge>
+                )}
+                {doc.status === 'deferred' && (
+                  <Badge tone="warning" dot={false} className="gap-1 font-bold">
+                    <Clock className="size-3" aria-hidden />
+                    Deferred
                   </Badge>
                 )}
                 {doc.status === 'rejected' && (
@@ -926,16 +1066,37 @@ export function DocumentDetailPage() {
             tone={
               doc.status === 'returned' || doc.status === 'rejected'
                 ? 'danger'
+                : doc.status === 'deferred'
+                ? 'warning'
                 : doc.status === 'ready'
                 ? 'success'
                 : delayed
                 ? 'warning'
                 : 'brand'
             }
-            defaultOpen={doc.status === 'returned' || doc.status === 'rejected'}
+            defaultOpen={doc.status === 'returned' || doc.status === 'rejected' || doc.status === 'deferred'}
             title={message.title}
           >
             <p>{message.body}</p>
+
+            {/* Specific deferred info details */}
+            {doc.status === 'deferred' && doc.deferInfo && (
+              <div className="mt-3 rounded-lg bg-white p-4 ring-1 ring-warning-300 shadow-2xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-warning-100 pb-2">
+                  <p className="text-xs font-bold uppercase tracking-wider text-warning-800 flex items-center gap-1.5">
+                    <Clock className="size-3.5 text-warning-700" aria-hidden />
+                    Deferred by {doc.deferInfo.office}
+                  </p>
+                  <span className="text-2xs font-semibold text-ink-500">
+                    Recorded {formatDateTime(doc.deferInfo.at)} by {doc.deferInfo.by}
+                  </span>
+                </div>
+                <div className="mt-2.5">
+                  <p className="text-xs font-bold text-ink-800">Reason for Deferral:</p>
+                  <p className="mt-1 text-sm font-medium text-ink-950 whitespace-pre-wrap">{doc.deferInfo.reasons}</p>
+                </div>
+              </div>
+            )}
 
             {/* Specific return info details (REQ-MON-3) */}
             {doc.status === 'returned' && doc.returnInfo && (
@@ -979,7 +1140,7 @@ export function DocumentDetailPage() {
           </Callout>}
 
           {/* Strict Edit Lock Notice for Requesters (REQ-SUB-LOCK) */}
-          {!isStudent && isReqUser && doc.requesterId === user.id && doc.status !== 'returned' && doc.status !== 'rejected' && (
+          {!isStudent && isReqUser && doc.requesterId === user.id && doc.status !== 'returned' && doc.status !== 'deferred' && doc.status !== 'rejected' && (
             <div className="mt-4 flex items-start gap-3 rounded-xl border border-ink-200 bg-ink-50/80 p-4 shadow-2xs">
               <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-ink-200 text-ink-800">
                 <Lock className="size-4.5 text-ink-700" aria-hidden="true" />
@@ -1187,22 +1348,29 @@ export function DocumentDetailPage() {
           {(canResubmit ||
             canSecretaryCheck ||
             isReviewerForDoc ||
+            canResumeDeferred ||
             canSecretaryFinalize ||
             canSecretaryRecordExternalReturn ||
             canSecretaryRelease ||
             canSign) && (
             <div className="mt-6 flex flex-wrap items-center gap-3 rounded-xl bg-brand-50/70 p-4 ring-1 ring-inset ring-brand-200">
-              <div className="flex-1">
+              <div className="flex-1 min-w-[200px]">
                 <p className="text-xs font-bold uppercase tracking-wide text-brand-800">
                   Actions available for you
                 </p>
                 <p className="text-xs text-ink-600">
                   {canResubmit
-                    ? 'Review the comments above and upload corrected documents.'
+                    ? doc.status === 'deferred'
+                      ? 'Review the deferral reason above and resubmit updated documents when ready.'
+                      : 'Review the comments above and upload corrected documents.'
                     : canSecretaryCheck
                     ? 'Automatic check confirmed required attachments are present. Verify that the content inside is correct before routing.'
+                    : canApproveDefer
+                    ? `This document is assigned to ${currentStep?.label ?? OFFICE_LABEL[user.role as keyof typeof OFFICE_LABEL]}. Approve to advance it to the next stage, or defer it with a reason.`
                     : isReviewerForDoc
                     ? `Record the decision of the ${currentStep?.label ?? OFFICE_LABEL[user.role as keyof typeof OFFICE_LABEL]}.`
+                    : canResumeDeferred
+                    ? 'This document is currently deferred. Resume it to return it to the active review workflow.'
                     : canSecretaryFinalize
                     ? 'All reviews completed. Ready to mark for release or forward to an external office.'
                     : canSecretaryRecordExternalReturn
@@ -1212,7 +1380,11 @@ export function DocumentDetailPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {canSign && <Button variant="secondary" onClick={() => setIsSignatureOpen(true)} icon={PenLine}>Apply electronic signature</Button>}
+                {canSign && !canApproveDefer && (
+                  <Button variant="secondary" onClick={() => setIsSignatureOpen(true)} icon={PenLine}>
+                    Apply electronic signature
+                  </Button>
+                )}
                 {canResubmit && (
                   <Button onClick={handleOpenResubmit} icon={RotateCcw}>
                     Resubmit Corrected Document
@@ -1225,7 +1397,18 @@ export function DocumentDetailPage() {
                   </Button>
                 )}
 
-                {isReviewerForDoc && (
+                {canApproveDefer && (
+                  <>
+                    <Button onClick={handleOpenApprove} icon={CheckCircle2}>
+                      Approve
+                    </Button>
+                    <Button variant="secondary" onClick={handleOpenDefer} icon={Clock}>
+                      Defer
+                    </Button>
+                  </>
+                )}
+
+                {isReviewerForDoc && !canApproveDefer && (
                   <>
                     {allowedReviewOpts.some((o) => o.kind === 'approve') && (
                       <Button onClick={() => handleOpenReview('approve')} icon={CheckCircle2}>
@@ -1254,6 +1437,18 @@ export function DocumentDetailPage() {
                       </Button>
                     )}
                   </>
+                )}
+
+                {canResumeDeferred && (
+                  <Button
+                    variant="secondary"
+                    onClick={handleResumeDeferred}
+                    loading={reopenBusy}
+                    loadingText="Resuming…"
+                    icon={RotateCcw}
+                  >
+                    Resume for Review
+                  </Button>
                 )}
 
                 {canSecretaryFinalize && (
@@ -1855,6 +2050,154 @@ export function DocumentDetailPage() {
                   ? 'e.g. Document does not meet institutional academic requirements or ineligible request...'
                   : 'Content verified complete and accurate. Logging and routing...'
               }
+            />
+          </Field>
+        </form>
+      </Dialog>
+
+      {/* 3A. Role-Based Approve Confirmation Dialog (Chairperson, Dean, OVCAF, OVCSAS) */}
+      <Dialog
+        open={isApproveDialogOpen}
+        onClose={() => setIsApproveDialogOpen(false)}
+        size="lg"
+        title={`Approve Document — ${currentStep?.label ?? OFFICE_LABEL[user.role as keyof typeof OFFICE_LABEL]}`}
+        description={`Confirm your approval for ${controlNumber(doc)}. The document will automatically advance to the next designated workflow stage.`}
+        busy={approveBusy}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setIsApproveDialogOpen(false)} disabled={approveBusy}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="approve-document-form"
+              icon={CheckCircle2}
+              loading={approveBusy}
+              loadingText="Approving…"
+            >
+              Approve
+            </Button>
+          </>
+        }
+      >
+        <form id="approve-document-form" onSubmit={handleApproveSubmit} className="space-y-5">
+          <div className="rounded-xl border border-brand-200 bg-brand-50/70 p-3.5 text-xs space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-bold text-brand-950">{doc.title}</span>
+              <span className="font-mono font-semibold text-brand-800">{controlNumber(doc)}</span>
+            </div>
+            <p className="text-brand-800">
+              Next workflow stage:{' '}
+              <strong className="text-brand-950">{OFFICE_LABEL[resolvedApproveNextOffice]}</strong>
+            </p>
+          </div>
+
+          {user.role === 'dean' && (
+            <Field
+              label="Next Workflow Stage"
+              hint="Route directly to the College Secretary for release processing, or forward to a higher university office when required."
+            >
+              <Select
+                value={approveTargetOffice}
+                onChange={(e) => setApproveTargetOffice(e.target.value as OfficeId | '')}
+              >
+                <option value="">College Secretary (Final College Approval — Release Processing)</option>
+                <option value="vcaf">OVCAF (Vice Chancellor for Administration &amp; Finance)</option>
+                <option value="ovcsas">OVCSAS (Vice Chancellor for Student Affairs &amp; Services)</option>
+                <option value="ovcaa">OVCAA (Vice Chancellor for Academic Affairs)</option>
+              </Select>
+            </Field>
+          )}
+
+          {(user.role === 'vcaf' || user.role === 'ovcsas') && (
+            <Field
+              label="Next Workflow Stage"
+              hint="Route to the College Secretary for counter release, or forward to the Office of the Chancellor if highest-level sign-off is required."
+            >
+              <Select
+                value={approveTargetOffice}
+                onChange={(e) => setApproveTargetOffice(e.target.value as OfficeId | '')}
+              >
+                <option value="">College Secretary (Final Approval — Release Processing)</option>
+                <option value="chancellor">Office of the Chancellor (OC)</option>
+              </Select>
+            </Field>
+          )}
+
+          <SignatureMethodSelector
+            user={user}
+            method={approveSignatureMethod}
+            onMethodChange={(next) => {
+              setApproveSignatureMethod(next)
+              if (approveErrors.signature) setApproveErrors({})
+            }}
+            error={approveErrors.signature}
+          />
+
+          <Field
+            label="Approval Remarks (Optional)"
+            hint="Optional notes to record in the document approval history and activity timeline."
+          >
+            <Textarea
+              rows={3}
+              value={approveRemarks}
+              onChange={(e) => setApproveRemarks(e.target.value)}
+              placeholder="Enter optional approval notes or leave blank…"
+            />
+          </Field>
+        </form>
+      </Dialog>
+
+      {/* 3B. Role-Based Defer Confirmation Dialog (Chairperson, Dean, OVCAF, OVCSAS) */}
+      <Dialog
+        open={isDeferDialogOpen}
+        onClose={() => setIsDeferDialogOpen(false)}
+        title={`Defer Document — ${currentStep?.label ?? OFFICE_LABEL[user.role as keyof typeof OFFICE_LABEL]}`}
+        description={`Deferring ${controlNumber(doc)} sets its status to Deferred (not approved) and notifies the previous handling office and requester.`}
+        busy={deferBusy}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setIsDeferDialogOpen(false)} disabled={deferBusy}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="defer-document-form"
+              variant="secondary"
+              icon={Clock}
+              loading={deferBusy}
+              loadingText="Deferring…"
+            >
+              Confirm Defer
+            </Button>
+          </>
+        }
+      >
+        <form id="defer-document-form" onSubmit={handleDeferSubmit} className="space-y-4">
+          <div className="rounded-xl border border-warning-200 bg-warning-50/70 p-3.5 text-xs text-warning-950">
+            <p className="font-bold flex items-center gap-1.5">
+              <Clock className="size-4 text-warning-700 shrink-0" aria-hidden />
+              Document will be marked as Deferred
+            </p>
+            <p className="mt-1 leading-relaxed text-warning-900">
+              A deferred document will not advance as approved. Your identity, role, timestamp, and reason will be recorded in the activity timeline, and the previous handler and requester will be notified.
+            </p>
+          </div>
+
+          <Field
+            label="Reason for Deferring"
+            required
+            error={deferError}
+            hint="Explain clearly why this document is being deferred and what is needed before it can proceed."
+          >
+            <Textarea
+              rows={4}
+              value={deferReason}
+              onChange={(e) => {
+                setDeferReason(e.target.value)
+                if (deferError) setDeferError('')
+              }}
+              placeholder="e.g. Pending budget verification, missing endorsement details, or awaiting supporting schedule confirmation…"
             />
           </Field>
         </form>

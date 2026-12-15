@@ -813,14 +813,21 @@ export const api = {
         ovcsas: 'OVCSAS',
         chancellor: 'Office of the Chancellor',
       }
+      const endpoint =
+        input.kind === 'approve'
+          ? `/api/documents/${encodeURIComponent(docId)}/approve`
+          : input.kind === 'defer'
+          ? `/api/documents/${encodeURIComponent(docId)}/defer`
+          : `/api/documents/${encodeURIComponent(docId)}/review`
       const payload = await requestJson<{ document?: SupabaseDocumentRequest }>(
-        `/api/documents/${encodeURIComponent(docId)}/review`,
+        endpoint,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             action: input.kind,
             remarks: input.remarks,
+            ...(input.kind === 'defer' ? { reason: input.remarks } : {}),
             ...(input.targetOffice ? { nextOfficeName: BACKEND_OFFICE_NAME[input.targetOffice] } : {}),
             ...(input.signatureMethod ? { signatureMethod: input.signatureMethod } : {}),
             ...(input.signatureMethod === 'electronic' && input.signatureImage
@@ -841,6 +848,49 @@ export const api = {
       }, true)
     }
     return mutate((d, at) => engine.recordReview(d, user, docId, input, at))
+  },
+
+  reopenDocument: async (
+    user: User,
+    docId: string,
+    input: { reason?: string; targetOffice?: OfficeId } = {},
+  ) => {
+    invalidateSupabaseDocumentsCache()
+    if (API_BASE_URL) {
+      const BACKEND_OFFICE_NAME: Record<OfficeId, string> = {
+        secretary: 'College Secretary',
+        chairperson: 'Department Chairperson',
+        ids_principal: 'IDS Principal',
+        dean: 'College Dean',
+        ovcaa: 'OVCAA',
+        vcaf: 'VCAF',
+        ovcsas: 'OVCSAS',
+        chancellor: 'Office of the Chancellor',
+      }
+      const payload = await requestJson<{ document?: SupabaseDocumentRequest }>(
+        `/api/documents/${encodeURIComponent(docId)}/reopen`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            reason: input.reason ?? '',
+            remarks: input.reason ?? '',
+            ...(input.targetOffice ? { nextOfficeName: BACKEND_OFFICE_NAME[input.targetOffice] } : {}),
+          }),
+        },
+      )
+      if (!payload.document?.document_id) {
+        throw new FriendlyError('The server did not confirm resuming the document.')
+      }
+      const refreshed = (await fetchDocumentById(docId).catch(() => null)) ?? mapSupabaseToDocRecord(payload.document)
+      return mutate((d) => {
+        const idx = d.documents.findIndex((item) => item.id === refreshed.id)
+        if (idx === -1) d.documents.unshift(refreshed)
+        else d.documents[idx] = { ...d.documents[idx], ...refreshed }
+        return refreshed
+      }, true)
+    }
+    return mutate((d, at) => engine.reopenDocument(d, user, docId, input, at))
   },
 
   sendToExternal: (

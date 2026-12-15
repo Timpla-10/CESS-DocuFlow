@@ -11,7 +11,7 @@
  * Every function mutates the given `db` draft and returns it. Callers are
  * responsible for cloning (the caller does this before each action).
  */
-import { FriendlyError, MESSAGES, OFFICE_LABEL, ROLE_OFFICE, controlNumber, externalOfficeLabel, isRequester } from '../content/language'
+import { FriendlyError, MESSAGES, OFFICE_LABEL, ROLE_LABEL, ROLE_OFFICE, controlNumber, externalOfficeLabel, isRequester } from '../content/language'
 import { daysSince, formatDate, plural } from '../lib/time'
 import { customDocumentTypeError, isCustomDocumentType } from './customDocumentTypes'
 import { documentNumberError } from './documentNumbers'
@@ -324,7 +324,7 @@ export function resubmit(
 ): DocRecord {
   const doc = getDoc(db, docId)
   if (doc.requesterId !== user.id) throw new FriendlyError(MESSAGES.notFound)
-  if (doc.status !== 'returned')
+  if (doc.status !== 'returned' && doc.status !== 'deferred')
     throw new FriendlyError('This request isn’t waiting for corrections, so it can’t be resubmitted right now.')
   if (input.files.length === 0 && !input.note.trim())
     throw new FriendlyError('Please attach at least one corrected file or explain what you changed.')
@@ -349,6 +349,7 @@ export function resubmit(
   doc.attachments.push(...input.files.map((f) => toAttachment(db, f, doc.revision, user.name, at)))
   doc.status = 'submitted'
   doc.returnInfo = undefined
+  doc.deferInfo = undefined
   doc.autoCompletenessPassed = true
   doc.contentVerification = undefined
   // REQ-ROUTE-9: goes back to the College Secretary's completeness check.
@@ -710,7 +711,9 @@ export function recordRelease(
 /* Reviewing office actions (REQ-ROUTE-5..8)                                 */
 /* ------------------------------------------------------------------------ */
 
-export type ReviewKind = 'endorse' | 'endorse_higher' | 'approve' | 'return' | 'reject'
+export type ReviewKind = 'endorse' | 'endorse_higher' | 'approve' | 'defer' | 'return' | 'reject'
+
+export const APPROVE_DEFER_ROLES: readonly Role[] = ['chairperson', 'dean', 'vcaf', 'ovcsas']
 
 export interface ReviewOption {
   kind: ReviewKind
@@ -725,14 +728,21 @@ export function reviewOptions(db: Database, doc: DocRecord, office: OfficeId): R
   const type = getType(db, doc.typeId)
   const nextStep = doc.route[doc.routeIndex + 1]
   const opts: ReviewOption[] = []
-  if (office === 'dean') {
+  if (office === 'chairperson') {
+    const nextOffice = nextStep && nextStep.stage === 'review' ? nextStep.office : doc.origin === 'IDS' ? 'ids_principal' : 'dean'
+    opts.push({ kind: 'approve', next: nextOffice })
+    opts.push({ kind: 'defer' })
+    opts.push({ kind: 'endorse', next: nextOffice })
+  } else if (office === 'dean') {
     const defaultHigher: OfficeId =
       type.higherApproval.find((o) => o === 'vcaf' || o === 'ovcsas' || o === 'ovcaa') ??
       (nextStep && nextStep.stage === 'review' ? nextStep.office : 'vcaf')
     opts.push({ kind: 'approve' })
+    opts.push({ kind: 'defer' })
     opts.push({ kind: 'endorse_higher', next: defaultHigher })
   } else if (office === 'vcaf' || office === 'ovcsas') {
     opts.push({ kind: 'approve' })
+    opts.push({ kind: 'defer' })
     opts.push({ kind: 'endorse', next: nextStep && nextStep.stage === 'review' ? nextStep.office : 'chancellor' })
   } else if (office === 'chancellor') {
     opts.push({ kind: 'approve' })
@@ -768,6 +778,26 @@ export function recordReview(
   const officeName = currentStep?.label ?? OFFICE_LABEL[office]
   const remarks = input.remarks.trim() || undefined
 
+  if (input.kind === 'defer') {
+    if (!remarks) {
+      throw new FriendlyError('Please enter a reason for deferring this document.')
+    }
+    const previousStep = doc.routeIndex > 0 ? doc.route[doc.routeIndex - 1] : undefined
+    doc.status = 'deferred'
+    doc.currentOffice = null
+    doc.officeSince = at
+    doc.deferInfo = {
+      office: officeName,
+      by: actor.name,
+      role: ROLE_LABEL[actor.role],
+      at,
+      reasons: remarks,
+    }
+    addHistory(doc, { at, office: officeName, actorName: actor.name, action: 'deferred', remarks }, db)
+    notifyDeferred(db, doc, officeName, actor.name, remarks, previousStep?.office, at)
+    return doc
+  }
+
   if (input.kind === 'return') {
     if (!remarks) throw new FriendlyError('Please explain what needs to be corrected. The requester will see your comments.')
     doc.status = 'returned'
@@ -791,8 +821,13 @@ export function recordReview(
     return doc
   }
 
-  if (input.kind === 'endorse_higher') {
-    // REQ-ROUTE-5: Dean marks higher approval → continue to OVCAF / OVCSAS / OVCAA & Office of the Chancellor.
+  const isHigherForward =
+    input.kind === 'endorse_higher' ||
+    (input.kind === 'approve' && office === 'dean' && Boolean(input.targetOffice && ['vcaf', 'ovcsas', 'ovcaa'].includes(input.targetOffice))) ||
+    (input.kind === 'approve' && (office === 'vcaf' || office === 'ovcsas') && input.targetOffice === 'chancellor')
+
+  if (isHigherForward) {
+    // REQ-ROUTE-5: Route upward to OVCAF / OVCSAS / OVCAA or Office of the Chancellor without skipping stages.
     const type = getType(db, doc.typeId)
     const higherOffices: OfficeId[] = input.targetOffice
       ? [input.targetOffice, ...(input.targetOffice !== 'chancellor' ? (['chancellor'] as OfficeId[]) : [])]
@@ -838,6 +873,11 @@ export function recordReview(
 
   const next = doc.route[doc.routeIndex + 1]
   const isApproval = input.kind === 'approve'
+  const isStageAdvanceApproval =
+    isApproval &&
+    (office === 'chairperson' || isHigherForward)
+  const isFinalApproval = isApproval && !isStageAdvanceApproval
+
   addHistory(
     doc,
     {
@@ -845,14 +885,14 @@ export function recordReview(
       office: officeName,
       actorName: actor.name,
       action: isApproval ? 'approved' : 'endorsed',
-      target: !isApproval && next ? (next.label ?? OFFICE_LABEL[next.office]) : undefined,
+      target: (!isFinalApproval && next) ? (next.label ?? OFFICE_LABEL[next.office]) : undefined,
       remarks: combinedRemarks,
       signatureMethod,
     },
     db,
   )
-  if (isApproval) {
-    // Approval ends the review chain: drop unvisited review steps and move to
+  if (isFinalApproval) {
+    // Final approval ends the review chain: drop unvisited review steps and move to
     // the College Secretary's final processing step (release / external office).
     const finalStep = doc.route.find((s) => s.stage === 'final') ?? { office: 'secretary' as const, stage: 'final' as const }
     doc.route = [...doc.route.slice(0, doc.routeIndex + 1), finalStep]
@@ -862,6 +902,83 @@ export function recordReview(
   }
   doc.status = 'with_office'
   return doc
+}
+
+export function reopenDocument(
+  db: Database,
+  actor: User,
+  docId: string,
+  input: { reason?: string; targetOffice?: OfficeId },
+  at: string,
+): DocRecord {
+  if (actor.role !== 'secretary' && actor.role !== 'dean') {
+    throw new FriendlyError('Only the College Secretary or College Dean can resume a deferred document.')
+  }
+  const doc = getDoc(db, docId)
+  if (doc.status !== 'deferred') {
+    throw new FriendlyError('Only deferred documents can be resumed for review.')
+  }
+  const targetIdx = input.targetOffice
+    ? doc.route.findIndex((s) => s.stage === 'review' && s.office === input.targetOffice)
+    : doc.routeIndex >= 1 && doc.route[doc.routeIndex]?.stage === 'review'
+      ? doc.routeIndex
+      : doc.route.findIndex((s) => s.stage === 'review')
+  const resolvedIdx = targetIdx >= 0 ? targetIdx : 1
+  const targetStep = doc.route[resolvedIdx]
+  doc.status = 'with_office'
+  doc.deferInfo = undefined
+  moveTo(doc, resolvedIdx, at)
+  addHistory(
+    doc,
+    {
+      at,
+      office: ROLE_LABEL[actor.role],
+      actorName: actor.name,
+      action: 'routed',
+      target: targetStep ? (targetStep.label ?? OFFICE_LABEL[targetStep.office]) : undefined,
+      remarks: input.reason?.trim() || 'Deferred document resumed for review.',
+    },
+    db,
+  )
+  return doc
+}
+
+function notifyDeferred(
+  db: Database,
+  doc: DocRecord,
+  officeName: string,
+  actorName: string,
+  reasons: string,
+  previousOffice: OfficeId | undefined,
+  at: string,
+) {
+  const req = getUser(db, doc.requesterId)
+  const type = getType(db, doc.typeId)
+  if (req) {
+    notify(db, {
+      kind: 'returned',
+      recipientId: req.id,
+      recipientLabel: req.name,
+      recipientEmail: req.email,
+      doc,
+      subject: `Document deferred: your ${type.name} was deferred by ${officeName}`,
+      body: `Hello ${firstName(req)},\n\nYour ${type.name} (${controlNumber(doc)}) was deferred by ${actorName} (${officeName}).\n\nReason: ${reasons}\n\nView details: ${requesterLink(doc)}${SIGNOFF}`,
+      at,
+    })
+  }
+  if (previousOffice) {
+    const prevAccount = officeAccount(db, previousOffice)
+    notify(db, {
+      kind: 'update',
+      recipientId: prevAccount?.id ?? previousOffice,
+      recipientLabel: prevAccount?.name ?? OFFICE_LABEL[previousOffice],
+      recipientEmail: prevAccount?.email ?? '',
+      doc,
+      subject: `Deferred document notice: ${controlNumber(doc)}`,
+      body: `${actorName} (${officeName}) deferred "${doc.title}" (${controlNumber(doc)}).\n\nReason: ${reasons}${SIGNOFF}`,
+      at,
+    })
+  }
 }
 
 function notifyRejected(db: Database, doc: DocRecord, officeName: string, reasons: string, at: string) {

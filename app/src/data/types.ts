@@ -117,7 +117,7 @@ export interface DocumentType {
 }
 
 /** Fixed status list (REQ-TRK-1). "Delayed" is a computed flag, not a status. */
-export type Status = 'submitted' | 'returned' | 'with_office' | 'with_external' | 'ready' | 'released' | 'rejected'
+export type Status = 'submitted' | 'returned' | 'deferred' | 'with_office' | 'with_external' | 'ready' | 'released' | 'rejected'
 
 /** One stop in a document's route (REQ-ROUTE-1). */
 export interface RouteStep {
@@ -152,6 +152,7 @@ export type HistoryAction =
   | 'routed'
   | 'endorsed'
   | 'approved'
+  | 'deferred'
   | 'returned'
   | 'rejected'
   | 'sent_external'
@@ -181,6 +182,14 @@ export interface ReturnInfo {
   reasons: string
   /** Requirement ids flagged for content or completeness issues. */
   missing: string[]
+}
+
+export interface DeferInfo {
+  office: string
+  by: string
+  role?: string
+  at: string
+  reasons: string
 }
 
 export interface RejectionInfo {
@@ -230,6 +239,7 @@ export interface DocRecord {
   attachmentUploadWarning?: string[]
   history: HistoryEntry[]
   returnInfo?: ReturnInfo
+  deferInfo?: DeferInfo
   rejectionInfo?: RejectionInfo
   /** Automatic completeness check result before reaching the Secretary (REQ-REQT-3, REQ-REQT-4). */
   autoCompletenessPassed?: boolean

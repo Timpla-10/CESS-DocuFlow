@@ -84,11 +84,23 @@ export interface SupabaseDocumentRequest {
   | 'Submitted'
   | 'Under_Review'
   | 'Returned'
+  | 'Deferred'
   | 'Rejected'
   | 'With_External_Office'
   | 'Ready_for_Release'
   | 'Released'
   | 'Archived'
+  deferReason?: string | null
+  deferInfo?: {
+    office?: string | null
+    officeId?: number | null
+    by?: string | null
+    byUserId?: string | null
+    role?: string | null
+    at?: string | null
+    reason?: string | null
+    reasons?: string | null
+  } | null
   current_office_id: number | null
   submitted_at: string
   last_updated_at: string
@@ -149,6 +161,7 @@ export const SUPABASE_STATUS_MAP: Record<SupabaseDocumentRequest['current_status
   Submitted: 'submitted',
   Under_Review: 'with_office',
   Returned: 'returned',
+  Deferred: 'deferred',
   Rejected: 'rejected',
   With_External_Office: 'with_external',
   Ready_for_Release: 'ready',
@@ -160,6 +173,7 @@ export const STATUS_TO_SUPABASE: Record<Status, SupabaseDocumentRequest['current
   submitted: 'Submitted',
   with_office: 'Under_Review',
   returned: 'Returned',
+  deferred: 'Deferred',
   rejected: 'Rejected',
   with_external: 'With_External_Office',
   ready: 'Ready_for_Release',
@@ -239,20 +253,47 @@ export function mapSupabaseToDocRecord(
     resolveOfficeId(raw.office?.office_name, raw.current_office_id) ??
     (raw.current_office_id ? 'secretary' : null)
 
-  // Extract return reasons from history if returned
+  // Extract return or defer info from history / backend response
   let returnInfo: DocRecord['returnInfo'] = undefined
   if (status === 'returned' && Array.isArray(raw.document_history)) {
     const returnEntry = [...raw.document_history]
       .reverse()
       .find((h) => h.action_type === 'Returned')
     if (returnEntry) {
+      const returnActor = returnEntry.actor ?? returnEntry.user
+      const returnActorName = [returnActor?.first_name, returnActor?.last_name].filter(Boolean).join(' ').trim()
       returnInfo = {
-        office: raw.office?.office_name || 'Reviewing Office',
-        by: 'Reviewing Officer',
+        office: returnEntry.office?.office_name || raw.office?.office_name || 'Reviewing Office',
+        by: returnActorName || 'Reviewing Officer',
         at: returnEntry.action_timestamp,
         reasons: returnEntry.remarks || 'Document returned for correction. Please review requirements.',
         missing: returnEntry.missing_requirements || [],
       }
+    }
+  }
+
+  let deferInfo: DocRecord['deferInfo'] = undefined
+  if (status === 'deferred') {
+    const deferEntry = Array.isArray(raw.document_history)
+      ? [...raw.document_history]
+          .reverse()
+          .find(
+            (h) =>
+              h.action_type === 'Deferred' ||
+              (h.action_type === 'Returned' && /^\[DEFERRED\]/i.test(String(h.remarks ?? ''))),
+          )
+      : undefined
+    const deferActor = deferEntry?.actor ?? deferEntry?.user
+    const deferActorName = [deferActor?.first_name, deferActor?.last_name].filter(Boolean).join(' ').trim()
+    const rawDeferRemarks = String(
+      raw.deferInfo?.reasons ?? raw.deferInfo?.reason ?? raw.deferReason ?? deferEntry?.remarks ?? '',
+    ).replace(/^\[DEFERRED\]\s*/i, '').trim()
+    deferInfo = {
+      office: raw.deferInfo?.office || deferEntry?.office?.office_name || raw.office?.office_name || 'Reviewing Office',
+      by: raw.deferInfo?.by || deferActorName || 'Reviewing Officer',
+      role: raw.deferInfo?.role || undefined,
+      at: raw.deferInfo?.at || deferEntry?.action_timestamp || raw.last_updated_at || raw.submitted_at,
+      reasons: rawDeferRemarks || 'Document deferred pending review.',
     }
   }
 
@@ -291,17 +332,24 @@ export function mapSupabaseToDocRecord(
     { office: 'secretary' as const, stage: 'final' as const },
   ]
 
+  const deferredOffice =
+    status === 'deferred'
+      ? resolveOfficeId(deferInfo?.office ?? raw.deferInfo?.office, raw.deferInfo?.officeId)
+      : null
+
   const routeIndex =
     status === 'submitted'
       ? 0
       : status === 'ready' || status === 'released' || status === 'rejected'
         ? route.length - 1
-        : status === 'with_office' && currentOffice === 'secretary'
-          ? route.length - 1
-          : Math.max(
-              0,
-              route.findIndex((step) => step.stage === 'review' && step.office === currentOffice),
-            )
+        : status === 'deferred' && deferredOffice
+          ? Math.max(0, route.findIndex((step) => step.stage === 'review' && step.office === deferredOffice))
+          : status === 'with_office' && currentOffice === 'secretary'
+            ? route.length - 1
+            : Math.max(
+                0,
+                route.findIndex((step) => step.stage === 'review' && step.office === currentOffice),
+              )
   const attachments = (raw.document_attachment ?? []).map((attachment) => {
     const rawReqId = attachment.requirementId ?? attachment.form_id ?? attachment.formId
     const requirementId =
@@ -323,27 +371,34 @@ export function mapSupabaseToDocRecord(
     }
   })
   const history = (raw.document_history ?? []).map((entry) => {
-    const actionName = entry.action_type.toLowerCase()
+    const rawRemarks = entry.remarks
+    const isDeferredFallback =
+      entry.action_type.toLowerCase().includes('return') &&
+      /^\[DEFERRED\]/i.test(String(rawRemarks ?? ''))
+    const actionName = isDeferredFallback ? 'deferred' : entry.action_type.toLowerCase()
     const action = actionName.includes('submit') ? 'submitted'
       : actionName.includes('resubmit') ? 'resubmitted'
         : actionName.includes('content_verified') || actionName.includes('check') ? 'checked_complete'
           : actionName.includes('route') ? 'routed'
             : actionName.includes('endorse') ? 'endorsed'
               : actionName.includes('approv') ? 'approved'
-                : actionName.includes('return') ? 'returned'
-                  : actionName.includes('reject') ? 'rejected'
-                    : actionName.includes('external') ? 'sent_external'
-                      : actionName.includes('ready') ? 'marked_ready'
-                        : actionName.includes('release') ? 'released'
-                          : 'checked_complete'
+                : actionName.includes('defer') ? 'deferred'
+                  : actionName.includes('return') ? 'returned'
+                    : actionName.includes('reject') ? 'rejected'
+                      : actionName.includes('external') ? 'sent_external'
+                        : actionName.includes('ready') ? 'marked_ready'
+                          : actionName.includes('release') ? 'released'
+                            : 'checked_complete'
     const actor = entry.actor ?? entry.user
+    const cleanRemarks =
+      typeof rawRemarks === 'string' ? rawRemarks.replace(/^\[DEFERRED\]\s*/i, '').trim() : rawRemarks
     return {
       id: entry.history_id,
       at: entry.action_timestamp,
       office: entry.office?.office_name ?? 'College Secretary',
       actorName: [actor?.first_name, actor?.last_name].filter(Boolean).join(' ') || 'System',
       action: action as DocRecord['history'][number]['action'],
-      remarks: entry.remarks,
+      remarks: cleanRemarks,
       revision: Number(entry.revision_no ?? raw.current_revision_no ?? 1),
     }
   })
@@ -430,6 +485,7 @@ export function mapSupabaseToDocRecord(
     signatures,
     contentVerification,
     returnInfo,
+    deferInfo,
     release,
     archived,
     archivedAt,

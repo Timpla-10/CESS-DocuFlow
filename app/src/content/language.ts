@@ -214,6 +214,8 @@ export function statusView(doc: DocRecord, audience: 'requester' | 'staff', db?:
       }
     case 'returned':
       return { label: 'Returned for Correction', tone: 'danger' }
+    case 'deferred':
+      return { label: 'Deferred', tone: 'warning' }
     case 'rejected':
       return { label: 'Disapproved / Rejected', tone: 'danger' }
     case 'with_office':
@@ -237,6 +239,7 @@ export function statusView(doc: DocRecord, audience: 'requester' | 'staff', db?:
 export const STATUS_FILTER_LABEL: Record<Status, string> = {
   submitted: 'Waiting for requirements check',
   returned: 'Returned for correction',
+  deferred: 'Deferred',
   rejected: 'Disapproved / Rejected',
   with_office: 'Under review',
   with_external: 'At an external office',
@@ -247,6 +250,7 @@ export const STATUS_FILTER_LABEL: Record<Status, string> = {
 /** Where the document is right now, in plain words. */
 export function locationLabel(doc: DocRecord, db?: Pick<Database, 'externalOffices'>): string {
   if (doc.status === 'returned') return 'With you (the requester)'
+  if (doc.status === 'deferred') return `Deferred by ${doc.deferInfo?.office ?? 'Reviewing Office'}`
   if (doc.status === 'ready') return 'College Secretary (Ready for Release)'
   if (doc.status === 'submitted') return 'College Secretary (Completeness Check)'
   if (doc.status === 'rejected') return `Disapproved by ${doc.rejectionInfo?.office ?? 'Office'}`
@@ -260,6 +264,7 @@ export function locationLabel(doc: DocRecord, db?: Pick<Database, 'externalOffic
 
 export function locationLabelForStaff(doc: DocRecord, db?: Pick<Database, 'externalOffices'>): string {
   if (doc.status === 'returned') return 'Requester (for correction)'
+  if (doc.status === 'deferred') return `Deferred by ${doc.deferInfo?.office ?? 'Reviewing Office'}`
   if (doc.status === 'rejected') return `Disapproved by ${doc.rejectionInfo?.office ?? 'Office'}`
   return locationLabel(doc, db)
 }
@@ -281,6 +286,13 @@ export function requesterMessage(doc: DocRecord, delayed: boolean, db?: Pick<Dat
       return {
         title: 'Returned for correction',
         body: 'Please check the feedback below, update your document, and submit again.',
+      }
+    case 'deferred':
+      return {
+        title: 'Document Deferred',
+        body: doc.deferInfo
+          ? `Deferred by ${doc.deferInfo.office} (${doc.deferInfo.by}). Reason: “${doc.deferInfo.reasons}”. Please review the deferral reason below.`
+          : 'This document has been deferred pending review or further action.',
       }
     case 'rejected':
       return {
@@ -349,7 +361,9 @@ export function historyTitle(e: HistoryEntry): string {
     case 'endorsed':
       return e.target ? `Endorsed by the ${e.office} and sent to the ${e.target}` : `Endorsed by the ${e.office}`
     case 'approved':
-      return `Approved by the ${e.office}`
+      return e.target ? `Approved by the ${e.office} and routed to the ${e.target}` : `Approved by the ${e.office}`
+    case 'deferred':
+      return `Deferred by the ${e.office}`
     case 'returned':
       return `Returned for correction by the ${e.office}`
     case 'rejected':
@@ -371,6 +385,8 @@ export function historyTone(e: HistoryEntry): Tone {
     case 'checked_incomplete':
     case 'rejected':
       return 'danger'
+    case 'deferred':
+      return 'warning'
     case 'approved':
     case 'marked_ready':
     case 'released':

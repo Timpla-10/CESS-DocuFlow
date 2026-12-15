@@ -43,7 +43,7 @@ import {
   locationLabelForStaff,
   revisionLabel,
 } from '../../content/language'
-import { lastSubmittedAt, reviewOptions, type ReviewKind } from '../../data/engine'
+import { APPROVE_DEFER_ROLES, lastSubmittedAt, reviewOptions, type ReviewKind } from '../../data/engine'
 import {
   daysWaiting,
   isDelayed,
@@ -67,6 +67,7 @@ export function ForReviewPage() {
   const reviewedDocs = reviewedBy(db, user)
   const officeName = OFFICE_LABEL[user.role as keyof typeof OFFICE_LABEL] || 'Reviewing Office'
   const userOffice = ROLE_OFFICE[user.role]
+  const isApproveDeferRole = APPROVE_DEFER_ROLES.includes(user.role)
 
   const { filters, setFilters, result, active, clear } = useDocumentFilters(db, inboxDocs, 'oldest')
 
@@ -110,6 +111,12 @@ export function ForReviewPage() {
     if (!actionDoc) return
     setActionErrors({})
 
+    if (actionKind === 'defer' && !actionRemarks.trim()) {
+      setActionErrors({ remarks: 'Please enter a reason for deferring this document.' })
+      toast.error('Defer Reason Required', 'Please provide a reason before deferring this document.')
+      return
+    }
+
     if (actionKind === 'return' && !actionRemarks.trim()) {
       setActionErrors({ remarks: 'Please enter revision remarks explaining what needs to be changed.' })
       toast.error('Remarks Required', 'Please provide correction feedback before returning.')
@@ -139,14 +146,18 @@ export function ForReviewPage() {
         signatureImage: isPositiveAction && actionSignatureMethod === 'electronic' ? user.signatureImage : undefined,
       })
       toast.success(
-        actionKind === 'return'
+        actionKind === 'defer'
+          ? 'Document Deferred'
+          : actionKind === 'return'
           ? 'Document Returned for Correction'
           : actionKind === 'reject'
           ? 'Document Disapproved / Rejected'
           : actionKind === 'approve'
           ? 'Document Approved'
           : 'Document Endorsed',
-        actionKind === 'return'
+        actionKind === 'defer'
+          ? 'The document status was updated to Deferred and the previous handler and requester were notified.'
+          : actionKind === 'return'
           ? 'The requester was notified with your correction remarks.'
           : actionKind === 'reject'
           ? 'The document has been officially disapproved. The requester was notified.'
@@ -384,26 +395,52 @@ export function ForReviewPage() {
                         {/* PB-27: Allowed Action Controls */}
                         <td className="whitespace-nowrap px-6 py-4.5 text-right">
                           <div className="flex items-center justify-end gap-2">
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="primary"
-                              iconRight={ArrowRight}
-                              onClick={() => handleOpenAction(d)}
-                            >
-                              {allowedOpts.some((o) => o.kind === 'approve') ? 'Approve / Decide' : 'Verify & Endorse'}
-                            </Button>
-                            {allowedOpts.some((o) => o.kind === 'return') && (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="secondary"
-                                icon={RotateCcw}
-                                onClick={() => handleOpenAction(d, 'return')}
-                                title="Return to requester for corrections"
-                              >
-                                Return
-                              </Button>
+                            {isApproveDeferRole ? (
+                              <>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="primary"
+                                  icon={CheckCircle2}
+                                  onClick={() => handleOpenAction(d, 'approve')}
+                                >
+                                  Approve
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="secondary"
+                                  icon={Clock}
+                                  onClick={() => handleOpenAction(d, 'defer')}
+                                  title="Defer document with a required reason"
+                                >
+                                  Defer
+                                </Button>
+                              </>
+                            ) : (
+                              <>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="primary"
+                                  iconRight={ArrowRight}
+                                  onClick={() => handleOpenAction(d)}
+                                >
+                                  {allowedOpts.some((o) => o.kind === 'approve') ? 'Approve / Decide' : 'Verify & Endorse'}
+                                </Button>
+                                {allowedOpts.some((o) => o.kind === 'return') && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="secondary"
+                                    icon={RotateCcw}
+                                    onClick={() => handleOpenAction(d, 'return')}
+                                    title="Return to requester for corrections"
+                                  >
+                                    Return
+                                  </Button>
+                                )}
+                              </>
                             )}
                           </div>
                         </td>
@@ -465,18 +502,43 @@ export function ForReviewPage() {
                       >
                         Inspect Files ({d.attachments.length})
                       </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="primary"
-                        iconRight={ArrowRight}
-                        onClick={() => handleOpenAction(d)}
-                        className="flex-1 justify-center"
-                      >
-                        {userOffice && reviewOptions(db, d, userOffice).some((o) => o.kind === 'approve')
-                          ? 'Approve / Decide'
-                          : 'Verify & Endorse'}
-                      </Button>
+                      {isApproveDeferRole ? (
+                        <>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="primary"
+                            icon={CheckCircle2}
+                            onClick={() => handleOpenAction(d, 'approve')}
+                            className="flex-1 justify-center"
+                          >
+                            Approve
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            icon={Clock}
+                            onClick={() => handleOpenAction(d, 'defer')}
+                            className="flex-1 justify-center"
+                          >
+                            Defer
+                          </Button>
+                        </>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="primary"
+                          iconRight={ArrowRight}
+                          onClick={() => handleOpenAction(d)}
+                          className="flex-1 justify-center"
+                        >
+                          {userOffice && reviewOptions(db, d, userOffice).some((o) => o.kind === 'approve')
+                            ? 'Approve / Decide'
+                            : 'Verify & Endorse'}
+                        </Button>
+                      )}
                     </div>
                   </div>
                 )
@@ -574,10 +636,13 @@ export function ForReviewPage() {
                 Choose Allowed Office Action:
               </label>
               <div className="grid gap-2.5 sm:grid-cols-2">
-                {reviewOptions(db, actionDoc, userOffice).map((opt) => {
+                {(isApproveDeferRole
+                  ? reviewOptions(db, actionDoc, userOffice).filter((o) => o.kind === 'approve' || o.kind === 'defer')
+                  : reviewOptions(db, actionDoc, userOffice)
+                ).map((opt) => {
                   const isSelected = actionKind === opt.kind
                   const isPositive = opt.kind === 'endorse' || opt.kind === 'approve' || opt.kind === 'endorse_higher'
-                  const isReturn = opt.kind === 'return'
+                  const isAmber = opt.kind === 'return' || opt.kind === 'defer'
 
                   return (
                     <label
@@ -586,7 +651,7 @@ export function ForReviewPage() {
                         isSelected
                           ? isPositive
                             ? 'border-emerald-500 bg-emerald-50/40 ring-2 ring-emerald-200'
-                            : isReturn
+                            : isAmber
                             ? 'border-amber-500 bg-amber-50/40 ring-2 ring-amber-200'
                             : 'border-danger-500 bg-danger-50/40 ring-2 ring-danger-200'
                           : 'border-ink-200 bg-white hover:border-brand-300'
@@ -607,7 +672,9 @@ export function ForReviewPage() {
                             : opt.kind === 'endorse_higher'
                             ? 'Endorse to Higher Office (OVCAF / OVCSAS / OVCAA)'
                             : opt.kind === 'approve'
-                            ? 'Approve Document'
+                            ? 'Approve'
+                            : opt.kind === 'defer'
+                            ? 'Defer'
                             : opt.kind === 'return'
                             ? 'Return to Requester for Correction'
                             : 'Disapprove & Reject Request'}
@@ -616,7 +683,11 @@ export function ForReviewPage() {
                           {opt.kind === 'endorse' || opt.kind === 'endorse_higher'
                             ? 'Recommends approval and automatically routes document to next authority.'
                             : opt.kind === 'approve'
-                            ? 'Records official approval and routes document to College Secretary for release.'
+                            ? opt.next
+                              ? `Records approval and routes document to ${OFFICE_LABEL[opt.next]}.`
+                              : 'Records approval and routes document to the next designated workflow stage.'
+                            : opt.kind === 'defer'
+                            ? 'Sets status to Deferred with a required reason and notifies the previous handler and requester.'
                             : opt.kind === 'return'
                             ? 'Unlocks submission for requester to edit details and replace files.'
                             : 'Formally closes and disapproves request.'}
@@ -661,20 +732,24 @@ export function ForReviewPage() {
             {/* Remarks Field */}
             <Field
               label={
-                actionKind === 'return'
+                actionKind === 'defer'
+                  ? 'Reason for Deferring (Required)'
+                  : actionKind === 'return'
                   ? 'Correction Notes & Revision Instructions (Required)'
                   : actionKind === 'reject'
                   ? 'Reason for Disapproval (Required)'
                   : 'Official Review Remarks (Optional)'
               }
-              required={actionKind === 'return' || actionKind === 'reject'}
+              required={actionKind === 'defer' || actionKind === 'return' || actionKind === 'reject'}
               error={actionErrors.remarks}
               hint={
-                actionKind === 'return'
+                actionKind === 'defer'
+                  ? 'Explain clearly why this document is being deferred so the previous handler and requester know what is needed.'
+                  : actionKind === 'return'
                   ? 'Specify clearly what corrections, missing data, or updated forms the requester must provide.'
                   : actionKind === 'reject'
                   ? 'State the official administrative basis for disapproving this document.'
-                  : 'Add any endorsement comments, conditions, or tracking references.'
+                  : 'Add any approval or endorsement comments, conditions, or tracking references.'
               }
             >
               <Textarea
@@ -685,7 +760,9 @@ export function ForReviewPage() {
                   if (actionErrors.remarks) setActionErrors({})
                 }}
                 placeholder={
-                  actionKind === 'return'
+                  actionKind === 'defer'
+                    ? 'e.g. Pending budget verification or missing supporting signatures...'
+                    : actionKind === 'return'
                     ? 'e.g. Please update the departmental endorsement signature and upload an itemized budget.'
                     : actionKind === 'reject'
                     ? 'e.g. Disapproved due to schedule conflicts with university academic calendar.'
