@@ -32,6 +32,13 @@ import {
 } from '../../content/language'
 import { api } from '../../data/store'
 import type { Origin, Role } from '../../data/types'
+import {
+  clearRememberedCredential,
+  loadRememberedCredential,
+  readRememberMePref,
+  readRememberedEmail,
+  saveRememberedCredential,
+} from '../../lib/rememberedCredentials'
 
 /**
  * Right-panel visual: Smooth purple organic wave (#7C3AED -> #581C87) curving
@@ -586,9 +593,6 @@ function RegistrationFeedbackBanner({
   )
 }
 
-const REMEMBERED_EMAIL_KEY = 'docuflow.remembered-email'
-const REMEMBER_ME_PREF_KEY = 'docuflow.remember-me'
-
 type PasswordCredentialLike = Credential & {
   id?: string
   password?: string
@@ -599,38 +603,6 @@ type PasswordCredentialCtor = new (data: {
   password: string
   name?: string
 }) => Credential
-
-function readRememberedEmail(): string {
-  try {
-    return localStorage.getItem(REMEMBERED_EMAIL_KEY)?.trim() ?? ''
-  } catch {
-    return ''
-  }
-}
-
-function readRememberMePref(): boolean {
-  try {
-    const stored = localStorage.getItem(REMEMBER_ME_PREF_KEY)
-    if (stored === '0' || stored === 'false') return false
-    if (stored === '1' || stored === 'true') return true
-    return true
-  } catch {
-    return true
-  }
-}
-
-function persistRememberedEmail(email: string | null, rememberMe: boolean) {
-  try {
-    localStorage.setItem(REMEMBER_ME_PREF_KEY, rememberMe ? '1' : '0')
-    if (rememberMe && email) {
-      localStorage.setItem(REMEMBERED_EMAIL_KEY, email.trim().toLowerCase())
-    } else {
-      localStorage.removeItem(REMEMBERED_EMAIL_KEY)
-    }
-  } catch {
-    // Ignore storage access errors
-  }
-}
 
 async function saveBrowserPasswordCredential(email: string, password: string, name?: string) {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') return
@@ -666,6 +638,7 @@ export function SignInPage() {
   const [errors, setErrors] = useState<{ email?: string; password?: string; form?: string }>({})
   const [busy, setBusy] = useState(false)
   const userEditedCredentialsRef = useRef(false)
+  const passwordAutoFilledRef = useRef(false)
 
   // Registration Mode State
   const [authMode, setAuthMode] = useState<'signin' | 'register'>('signin')
@@ -704,13 +677,27 @@ export function SignInPage() {
   // After signing in, submit() navigates directly to homeFor(u.role).
   // Avoid redirecting to a stale state.from path that may belong to a different role.
 
-  // When Remember me is enabled, ask the browser's encrypted Credential Manager (never localStorage)
-  // to populate saved university credentials into the Sign In form.
+  // When Remember me is enabled, restore the encrypted remembered credential (AES-GCM via
+  // non-extractable IndexedDB key) immediately after logout, falling back to the browser's
+  // Credential Management API if available.
   useEffect(() => {
     if (user || authMode !== 'signin' || !rememberMe) return
-    if (typeof navigator === 'undefined' || !navigator.credentials?.get) return
     let cancelled = false
     const loadSavedCredential = async () => {
+      try {
+        const localCred = await loadRememberedCredential()
+        if (cancelled || userEditedCredentialsRef.current) return
+        if (localCred) {
+          setEmail(localCred.email)
+          setPassword(localCred.password)
+          passwordAutoFilledRef.current = true
+          return
+        }
+      } catch {
+        // Continue to browser Credential Manager fallback
+      }
+
+      if (typeof navigator === 'undefined' || !navigator.credentials?.get) return
       try {
         const cred = (await navigator.credentials.get({
           password: true,
@@ -722,6 +709,7 @@ export function SignInPage() {
         }
         if (typeof cred.password === 'string' && cred.password.length > 0) {
           setPassword(cred.password)
+          passwordAutoFilledRef.current = true
         }
       } catch {
         // Browser does not support PasswordCredential or user dismissed picker
@@ -781,11 +769,16 @@ export function SignInPage() {
   const handleEmailChange = (nextEmail: string) => {
     userEditedCredentialsRef.current = true
     setEmail(nextEmail)
+    if (passwordAutoFilledRef.current && nextEmail.trim().toLowerCase() !== readRememberedEmail()) {
+      setPassword('')
+      passwordAutoFilledRef.current = false
+    }
     if (errors.email) setErrors((prev) => ({ ...prev, email: undefined }))
   }
 
   const handlePasswordChange = (nextPassword: string) => {
     userEditedCredentialsRef.current = true
+    passwordAutoFilledRef.current = false
     setPassword(nextPassword)
     if (errors.password) setErrors((prev) => ({ ...prev, password: undefined }))
   }
@@ -807,11 +800,14 @@ export function SignInPage() {
     setBusy(true)
     try {
       const u = await api.signIn(cleanEmail, password, rememberMe)
-      persistRememberedEmail(cleanEmail, rememberMe)
       if (rememberMe) {
+        await saveRememberedCredential(cleanEmail, password)
         void saveBrowserPasswordCredential(cleanEmail, password, u.name)
-      } else if (typeof navigator !== 'undefined' && navigator.credentials?.preventSilentAccess) {
-        void navigator.credentials.preventSilentAccess().catch(() => undefined)
+      } else {
+        await clearRememberedCredential(false)
+        if (typeof navigator !== 'undefined' && navigator.credentials?.preventSilentAccess) {
+          void navigator.credentials.preventSilentAccess().catch(() => undefined)
+        }
       }
       signIn(u, rememberMe)
       const fromTarget =
@@ -1079,7 +1075,13 @@ export function SignInPage() {
                     onChange={(e) => {
                       const checked = e.target.checked
                       setRememberMe(checked)
-                      if (!checked) persistRememberedEmail(null, false)
+                      if (!checked) {
+                        void clearRememberedCredential(false)
+                        if (passwordAutoFilledRef.current) {
+                          setPassword('')
+                          passwordAutoFilledRef.current = false
+                        }
+                      }
                     }}
                     className="size-3.5 cursor-pointer rounded border-purple-400 accent-purple-800"
                   />
