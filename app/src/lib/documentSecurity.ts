@@ -190,6 +190,7 @@ export async function downloadPermittedDocument(
       .filter((signature) => signature.revision === doc.revision)
       .map((signature) => ({
         actionLabel: signatureHeadingFor(signature, doc),
+        printedName: signature.signerName?.trim() || undefined,
         roleLabel: signatureRoleLabelFor(signature, doc),
         dateSigned: formatDate(signature.signedAt),
         imageSrc: signature.image,

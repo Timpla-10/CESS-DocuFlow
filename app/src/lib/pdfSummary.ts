@@ -2,6 +2,7 @@ import { openStoredFile } from './storedFiles'
 
 export interface PdfSignatureBlockInput {
   actionLabel: string
+  printedName?: string
   roleLabel: string
   dateSigned: string
   imageSrc?: string
@@ -9,6 +10,7 @@ export interface PdfSignatureBlockInput {
 
 export interface PreparedPdfSignatureBlock {
   actionLabel: string
+  printedName?: string
   roleLabel: string
   dateSigned: string
   jpegBytes?: Uint8Array
@@ -17,6 +19,28 @@ export interface PreparedPdfSignatureBlock {
 }
 
 const encoder = new TextEncoder()
+
+function estimateTimesTextWidth(text: string, fontSize: number, bold = false): number {
+  let units = 0
+  for (const ch of text) {
+    if (ch === ' ') {
+      units += 250
+    } else if ('.,:;\'|!ilIjtf()[]'.includes(ch)) {
+      units += bold ? 330 : 300
+    } else if ('r-"/'.includes(ch)) {
+      units += bold ? 400 : 360
+    } else if ('mwMW'.includes(ch)) {
+      units += bold ? 920 : 860
+    } else if (ch >= 'A' && ch <= 'Z') {
+      units += bold ? 720 : 680
+    } else if (ch >= '0' && ch <= '9') {
+      units += 500
+    } else {
+      units += bold ? 520 : 480
+    }
+  }
+  return (units / 1000) * fontSize
+}
 
 function escapePdfText(s: string): string {
   return s
@@ -79,8 +103,9 @@ async function rasterizeSignatureToJpeg(
 
 /**
  * Builds a valid binary PDF 1.4 document with embedded traditional institutional
- * signature blocks (unboxed signature image above horizontal line, role label below,
- * and `Date Signed:` with underlined date — no "ELECTRONIC SIGNATURES" heading or card).
+ * signature blocks (unboxed centered signature image over bold printed name above
+ * horizontal line, centered role label below, and `Date Signed:` with underlined date —
+ * no "ELECTRONIC SIGNATURES" heading or card).
  */
 export function buildSignedSummaryPdfBytes(
   heading: string,
@@ -91,7 +116,7 @@ export function buildSignedSummaryPdfBytes(
   const PAGE_H = 792
   const MARGIN_X = 54
   const LINE_STEP = 15
-  const SIG_BLOCK_H = 112
+  const SIG_BLOCK_H = 128
   const SIG_COL_X = [MARGIN_X, 326]
   const SIG_LINE_W = 200
   const SIG_IMG_MAX_W = 176
@@ -136,10 +161,10 @@ export function buildSignedSummaryPdfBytes(
   }
   currentPage.ops.push('ET')
 
-  // Prepare image XObjects starting after Catalog(1), Pages(2), Font(3)
+  // Prepare image XObjects starting after Catalog(1), Pages(2), Font F1(3), Font F2(4)
   // Page objects and Content objects are allocated after image objects so IDs stay deterministic.
   const imageObjects: Array<{ objId: number; width: number; height: number; bytes: Uint8Array }> = []
-  let nextObjId = 4
+  let nextObjId = 5
   const blockImageRef = new Map<number, { name: string; objId: number; width: number; height: number }>()
 
   blocks.forEach((block, idx) => {
@@ -170,8 +195,10 @@ export function buildSignedSummaryPdfBytes(
       rowBlocks.forEach((block, colIdx) => {
         const blockIdx = rowStart + colIdx
         const x = SIG_COL_X[colIdx]
+        const printedName = block.printedName?.trim().toUpperCase() || ''
         const actionY = y
-        const lineY = actionY - 56
+        const lineY = actionY - (printedName ? 72 : 56)
+        const printedNameY = lineY + 5
         const roleY = lineY - 14
         const dateY = roleY - 22
 
@@ -184,25 +211,46 @@ export function buildSignedSummaryPdfBytes(
           'ET',
         )
 
-        // Actual signature image positioned directly above horizontal signature line, preserving aspect ratio
+        // Actual signature image centered directly over the printed name & signature line
         const imgRef = blockImageRef.get(blockIdx)
         if (imgRef) {
           const scale = Math.min(SIG_IMG_MAX_W / imgRef.width, SIG_IMG_MAX_H / imgRef.height)
           const drawW = Number((imgRef.width * scale).toFixed(2))
           const drawH = Number((imgRef.height * scale).toFixed(2))
-          const drawY = Number((lineY + 3).toFixed(2))
-          currentPage.ops.push(`q ${drawW} 0 0 ${drawH} ${x} ${drawY} cm /${imgRef.name} Do Q`)
+          const drawX = Number((x + (SIG_LINE_W - drawW) / 2).toFixed(2))
+          const drawY = Number((printedName ? lineY + 18 : lineY + 3).toFixed(2))
+          currentPage.ops.push(`q ${drawW} 0 0 ${drawH} ${drawX} ${drawY} cm /${imgRef.name} Do Q`)
           currentPage.images.push({ name: imgRef.name, objId: imgRef.objId })
+        }
+
+        // Printed name in bold uppercase centered directly above horizontal signature line
+        if (printedName) {
+          let nameFontSize = 10
+          let nameWidth = estimateTimesTextWidth(printedName, nameFontSize, true)
+          if (nameWidth > SIG_LINE_W - 4) {
+            nameFontSize = Math.max(8, Number(((SIG_LINE_W - 4) / nameWidth * nameFontSize).toFixed(2)))
+            nameWidth = estimateTimesTextWidth(printedName, nameFontSize, true)
+          }
+          const nameX = Number((x + Math.max(0, (SIG_LINE_W - nameWidth) / 2)).toFixed(2))
+          currentPage.ops.push(
+            'BT',
+            `/F2 ${nameFontSize} Tf`,
+            `1 0 0 1 ${nameX} ${printedNameY} Tm`,
+            `(${escapePdfText(printedName)}) Tj`,
+            'ET',
+          )
         }
 
         // Solid horizontal signature line (no card border or container)
         currentPage.ops.push(`0.75 w 0 0 0 RG ${x} ${lineY} m ${x + SIG_LINE_W} ${lineY} l S`)
 
-        // Role / Office title beneath the line
+        // Role / Office title centered beneath the line
+        const roleWidth = estimateTimesTextWidth(block.roleLabel, 10, false)
+        const roleX = Number((x + Math.max(0, (SIG_LINE_W - roleWidth) / 2)).toFixed(2))
         currentPage.ops.push(
           'BT',
           '/F1 10 Tf',
-          `1 0 0 1 ${x} ${roleY} Tm`,
+          `1 0 0 1 ${roleX} ${roleY} Tm`,
           `(${escapePdfText(block.roleLabel)}) Tj`,
           'ET',
         )
@@ -259,9 +307,13 @@ export function buildSignedSummaryPdfBytes(
   offsets.set(2, byteOffset)
   appendStr(`2 0 obj\n<< /Type /Pages /Kids [${pageObjIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageObjIds.length} >>\nendobj\n`)
 
-  // 3: Font (Times-Roman matches institutional serif document sheet)
+  // 3: Font F1 (Times-Roman matches institutional serif document sheet)
   offsets.set(3, byteOffset)
   appendStr('3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>\nendobj\n')
+
+  // 4: Font F2 (Times-Bold for printed signatory names)
+  offsets.set(4, byteOffset)
+  appendStr('4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Times-Bold >>\nendobj\n')
 
   // Image XObjects
   for (const img of imageObjects) {
@@ -281,7 +333,7 @@ export function buildSignedSummaryPdfBytes(
         : ''
     offsets.set(pageId, byteOffset)
     appendStr(
-      `${pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Contents ${contentId} 0 R /Resources << /Font << /F1 3 0 R >>${xObjectDict} >> >>\nendobj\n`,
+      `${pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Contents ${contentId} 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${xObjectDict} >> >>\nendobj\n`,
     )
 
     const streamBytes = encoder.encode(bucket.ops.join('\n'))
@@ -319,6 +371,7 @@ export async function downloadSignedSummaryPdf(
       const raster = sig.imageSrc ? await rasterizeSignatureToJpeg(sig.imageSrc) : null
       return {
         actionLabel: sig.actionLabel,
+        printedName: sig.printedName,
         roleLabel: sig.roleLabel,
         dateSigned: sig.dateSigned,
         ...(raster ?? {}),

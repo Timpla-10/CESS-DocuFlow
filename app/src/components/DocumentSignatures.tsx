@@ -74,7 +74,7 @@ function SignatureImage({ src, alt }: { src: string; alt: string }) {
     <img
       src={effectiveSrc}
       alt={alt}
-      className="max-h-16 w-auto max-w-[240px] object-contain object-left select-none"
+      className="mx-auto max-h-16 w-auto max-w-[220px] object-contain object-bottom mix-blend-multiply select-none"
     />
   )
 }
@@ -91,17 +91,30 @@ export function SignatureList({
       {signatures.map((signature) => {
         const actionLabel = signatureHeadingFor(signature, doc)
         const roleLabel = signatureRoleLabelFor(signature, doc)
+        const printedName = signature.signerName?.trim()
         return (
           <li
             key={signature.id}
-            className="min-w-0 max-w-[280px] break-inside-avoid text-slate-900"
+            className="min-w-0 w-64 max-w-full break-inside-avoid text-slate-900"
           >
             <p className="text-xs font-normal text-slate-900">{actionLabel}</p>
-            <div className="mt-2 flex h-16 items-end pb-0.5">
-              <SignatureImage src={signature.image} alt={`Signature of ${roleLabel}`} />
+            <div className="mt-2 flex w-full flex-col items-center">
+              <div className="flex h-16 w-full items-end justify-center pb-0.5">
+                <SignatureImage
+                  src={signature.image}
+                  alt={`Signature of ${printedName || roleLabel}`}
+                />
+              </div>
+              {printedName && (
+                <p className="w-full pb-0.5 text-center text-xs font-bold uppercase tracking-wide text-slate-950">
+                  {printedName}
+                </p>
+              )}
+              <div className="w-full border-b border-slate-900" aria-hidden="true" />
+              <p className="mt-1.5 w-full text-center text-xs font-normal text-slate-900">
+                {roleLabel}
+              </p>
             </div>
-            <div className="w-64 max-w-full border-b border-slate-900" aria-hidden="true" />
-            <p className="mt-1.5 text-xs font-normal text-slate-900">{roleLabel}</p>
             <p className="mt-3 text-xs text-slate-900">
               <span>Date Signed: </span>
               <span className="inline-block min-w-[148px] border-b border-slate-900 px-1.5 pb-0.5">
