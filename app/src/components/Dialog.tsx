@@ -24,7 +24,7 @@ export function Dialog({
   children?: ReactNode
   footer?: ReactNode
   busy?: boolean
-  size?: 'sm' | 'md' | 'lg' | 'xl'
+  size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl'
 }) {
   const titleId = useId()
   const descId = useId()
@@ -96,6 +96,8 @@ export function Dialog({
             ? 'sm:max-w-2xl'
             : size === 'xl'
             ? 'sm:max-w-6xl'
+            : size === '2xl'
+            ? 'sm:max-w-[95vw] xl:max-w-[1340px]'
             : 'sm:max-w-3xl',
         )}
       >
@@ -120,7 +122,11 @@ export function Dialog({
             <X className="size-4" aria-hidden />
           </button>
         </div>
-        {children && <div className="overflow-y-auto overflow-x-hidden px-6 py-6 sm:px-8 sm:py-7">{children}</div>}
+        {children && (
+          <div className={cn('overflow-y-auto overflow-x-hidden', size === '2xl' ? 'px-3 py-4 sm:px-6 sm:py-5' : 'px-6 py-6 sm:px-8 sm:py-7')}>
+            {children}
+          </div>
+        )}
         {footer && (
           <div className="flex flex-col-reverse gap-2.5 border-t border-ink-100 bg-ink-50/70 px-6 py-4 sm:flex-row sm:justify-end sm:gap-3 sm:px-8 sm:py-4.5">
             {footer}

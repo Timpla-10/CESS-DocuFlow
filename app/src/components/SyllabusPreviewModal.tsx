@@ -102,7 +102,7 @@ export function SyllabusPreviewModal({ open, onClose, faculty, subject, fileUrl,
       onClose={onClose}
       title={isTemplate ? 'Course Syllabus Template' : (subject?.title ?? 'Course Syllabus')}
       description={isTemplate ? name : [subject?.code, faculty?.name, name].filter(Boolean).join(' · ')}
-      size="xl"
+      size="2xl"
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           {docx && htmlFallbackUrl ? (
@@ -142,12 +142,12 @@ export function SyllabusPreviewModal({ open, onClose, faculty, subject, fileUrl,
           srcDoc={html}
           title={`${name || 'Word document'} preview`}
           sandbox=""
-          className="h-[65vh] sm:h-[70vh] w-full rounded-lg border border-ink-200 bg-white"
+          className="h-[70vh] sm:h-[76vh] w-full rounded-lg border border-ink-200 bg-white"
         />
       ) : (preview?.mimeType === 'application/pdf' || pdf) && url ? (
-        <iframe src={url} title={name} className="h-[65vh] sm:h-[70vh] w-full rounded-lg border border-ink-200" />
+        <iframe src={url} title={name} className="h-[70vh] sm:h-[76vh] w-full rounded-lg border border-ink-200" />
       ) : (preview?.mimeType?.startsWith('image/') || image) && url ? (
-        <img src={url} alt={name} className="mx-auto max-h-[65vh] sm:max-h-[70vh] object-contain" />
+        <img src={url} alt={name} className="mx-auto max-h-[70vh] sm:max-h-[76vh] object-contain" />
       ) : docx && url ? (
         <DocxViewer url={url} onRenderError={handleWordRenderError} />
       ) : (
