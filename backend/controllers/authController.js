@@ -148,6 +148,16 @@ const AuthController = {
   async updateMyAvatar(req, res, next) {
     try {
       const body = req.body || {};
+      const expectedUserId = String(
+        body.expectedUserId ?? body.expected_user_id ?? body.userId ?? body.user_id ?? req.headers['x-expected-user-id'] ?? ''
+      ).trim();
+      if (expectedUserId && expectedUserId !== String(req.user?.id || '')) {
+        return res.status(409).json({
+          code: 'ACCOUNT_SESSION_MISMATCH',
+          error:
+            'Your browser session changed to another account. Please refresh the page before updating your profile photo.',
+        });
+      }
       const avatarUrl =
         Object.prototype.hasOwnProperty.call(body, 'avatar_url')
           ? body.avatar_url
@@ -170,6 +180,16 @@ const AuthController = {
   async updateMySignature(req, res, next) {
     try {
       const body = req.body || {};
+      const expectedUserId = String(
+        body.expectedUserId ?? body.expected_user_id ?? body.userId ?? body.user_id ?? req.headers['x-expected-user-id'] ?? ''
+      ).trim();
+      if (expectedUserId && expectedUserId !== String(req.user?.id || '')) {
+        return res.status(409).json({
+          code: 'ACCOUNT_SESSION_MISMATCH',
+          error:
+            'Your browser session changed to another account. Please refresh the page before updating your e-signature.',
+        });
+      }
       const signatureUrl =
         Object.prototype.hasOwnProperty.call(body, 'signature_url')
           ? body.signature_url

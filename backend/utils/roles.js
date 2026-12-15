@@ -455,7 +455,12 @@ function normalizeOfficeNameAlias(name) {
   if (lower === 'secretary' || lower === 'college secretary' || lower === 'office of the college secretary') {
     return 'College Secretary';
   }
-  if (lower === 'chairperson' || lower === 'department chairperson') {
+  if (
+    lower === 'chairperson' ||
+    lower === 'department chairperson' ||
+    lower === 'dept_chairperson' ||
+    lower === 'dept chairperson'
+  ) {
     return 'Department Chairperson';
   }
   if (lower === 'ids_principal' || lower === 'ids principal') {

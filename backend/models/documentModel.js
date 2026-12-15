@@ -88,6 +88,7 @@ const STATUS_LABELS = {
 const docCache = new Map();
 const prefCache = new Map();
 const attachmentStoragePaths = new Map();
+const attachmentRequirementIds = new Map();
 let officeLookupByName = {};
 let officeLookupById = {};
 let cachedOfficesList = [];
@@ -573,9 +574,16 @@ function normalizeDoc(raw) {
         : null);
     const urls = buildAttachmentUrls(raw.document_id, attachmentId, a.file_name, a.file_type);
     const uploadedBy = a.uploaded_by || a.uploadedBy || requester?.name || 'Requester';
+    const resolvedFormId =
+      a.form_id !== undefined && a.form_id !== null && String(a.form_id).trim() !== ''
+        ? String(a.form_id).trim()
+        : attachmentRequirementIds.get(attachmentId) || null;
     return {
       ...a,
       id: attachmentId,
+      form_id: resolvedFormId,
+      formId: resolvedFormId,
+      requirementId: resolvedFormId,
       name: a.file_name,
       url: a.file_url,
       storagePath: inferredStoragePath,
@@ -962,16 +970,37 @@ const DocumentModel = {
 
   async addAttachment(attachmentEntry) {
     const rawFormId = attachmentEntry?.form_id;
+    const rawExplicitReqId = attachmentEntry?.requirementId ?? attachmentEntry?.requirement_id ?? null;
     let normalizedFormId = null;
+    let customRequirementId = null;
+
     if (rawFormId !== undefined && rawFormId !== null && String(rawFormId).trim() !== '') {
-      const parsed = Number(rawFormId);
-      if (Number.isInteger(parsed) && parsed > 0) {
-        normalizedFormId = parsed;
+      const trimmedFormId = String(rawFormId).trim();
+      if (/^\d+$/.test(trimmedFormId)) {
+        const parsed = Number(trimmedFormId);
+        if (Number.isInteger(parsed) && parsed > 0) {
+          normalizedFormId = parsed;
+        }
+      } else {
+        customRequirementId = trimmedFormId;
       }
     }
 
+    if (!customRequirementId && rawExplicitReqId !== undefined && rawExplicitReqId !== null && String(rawExplicitReqId).trim() !== '') {
+      const trimmedReqId = String(rawExplicitReqId).trim();
+      if (!normalizedFormId && /^\d+$/.test(trimmedReqId)) {
+        const parsed = Number(trimmedReqId);
+        if (Number.isInteger(parsed) && parsed > 0) {
+          normalizedFormId = parsed;
+        }
+      } else if (!/^\d+$/.test(trimmedReqId)) {
+        customRequirementId = trimmedReqId;
+      }
+    }
+
+    const { requirementId: _r1, requirement_id: _r2, ...dbEntry } = attachmentEntry || {};
     const payload = {
-      ...attachmentEntry,
+      ...dbEntry,
       form_id: normalizedFormId,
     };
 
@@ -984,12 +1013,24 @@ const DocumentModel = {
         .single();
 
       if (!result.error) {
-        if (result.data?.attachment_id && attachmentEntry.storage_path) {
-          attachmentStoragePaths.set(result.data.attachment_id, attachmentEntry.storage_path);
+        const attId = result.data?.attachment_id;
+        if (attId && attachmentEntry.storage_path) {
+          attachmentStoragePaths.set(attId, attachmentEntry.storage_path);
         }
-        return attachmentEntry.storage_path && !result.data?.storage_path
-          ? { ...result.data, storage_path: attachmentEntry.storage_path }
-          : result.data;
+        if (attId && result.data?.form_id == null && customRequirementId) {
+          attachmentRequirementIds.set(attId, customRequirementId);
+        }
+        const resolvedReqId =
+          result.data?.form_id != null
+            ? String(result.data.form_id)
+            : customRequirementId || null;
+        return {
+          ...result.data,
+          ...(attachmentEntry.storage_path && !result.data?.storage_path
+            ? { storage_path: attachmentEntry.storage_path }
+            : {}),
+          requirementId: resolvedReqId,
+        };
       }
 
       if (payload.storage_path && isMissingColumnError(result.error)) {

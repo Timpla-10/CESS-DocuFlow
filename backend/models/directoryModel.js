@@ -319,7 +319,7 @@ const DirectoryModel = {
       officialTemplateCheckedAt > 0 &&
       now - officialTemplateCheckedAt < OFFICIAL_TEMPLATE_CHECK_TTL_MS;
 
-    if (!memoryState.officialTemplate.storagePath && !recentlyChecked) {
+    if (force || !recentlyChecked) {
       if (!inflightOfficialTemplateResolve) {
         inflightOfficialTemplateResolve = (async () => {
           try {
@@ -329,21 +329,31 @@ const DirectoryModel = {
             officialTemplateCheckedAt = Date.now();
             if (storedFiles.length > 0) {
               const latest = storedFiles[0];
-              const sizeKb = latest.sizeBytes ? `${Math.max(1, Math.ceil(latest.sizeBytes / 1024))} KB` : memoryState.officialTemplate.fileSize;
-              const resolvedName = latest.fileName || memoryState.officialTemplate.fileName;
-              const resolvedMime = latest.mimeType || memoryState.officialTemplate.mimeType;
-              memoryState.officialTemplate = {
-                ...memoryState.officialTemplate,
-                fileName: resolvedName,
-                storagePath: latest.storagePath,
-                mimeType: resolvedMime,
-                fileUrl: '/api/directory/template/download?download=true',
-                downloadUrl: '/api/directory/template/download?download=true',
-                previewUrl: buildOfficialTemplatePreviewUrl(resolvedName, resolvedMime),
-                htmlPreviewUrl: '/api/directory/template/preview',
-                fileSize: sizeKb,
-                updatedAt: latest.updatedAt || memoryState.officialTemplate.updatedAt,
-              };
+              const isDifferentFile =
+                !memoryState.officialTemplate.storagePath ||
+                memoryState.officialTemplate.storagePath !== latest.storagePath ||
+                (latest.updatedAt &&
+                  memoryState.officialTemplate.updatedAt &&
+                  String(latest.updatedAt) > String(memoryState.officialTemplate.updatedAt));
+              if (isDifferentFile) {
+                const sizeKb = latest.sizeBytes
+                  ? `${Math.max(1, Math.ceil(latest.sizeBytes / 1024))} KB`
+                  : memoryState.officialTemplate.fileSize;
+                const resolvedName = latest.fileName || memoryState.officialTemplate.fileName;
+                const resolvedMime = latest.mimeType || memoryState.officialTemplate.mimeType;
+                memoryState.officialTemplate = {
+                  ...memoryState.officialTemplate,
+                  fileName: resolvedName,
+                  storagePath: latest.storagePath,
+                  mimeType: resolvedMime,
+                  fileUrl: '/api/directory/template/download?download=true',
+                  downloadUrl: '/api/directory/template/download?download=true',
+                  previewUrl: buildOfficialTemplatePreviewUrl(resolvedName, resolvedMime),
+                  htmlPreviewUrl: '/api/directory/template/preview',
+                  fileSize: sizeKb,
+                  updatedAt: latest.updatedAt || memoryState.officialTemplate.updatedAt,
+                };
+              }
             }
           } catch {
             // Keep current template metadata if storage listing fails

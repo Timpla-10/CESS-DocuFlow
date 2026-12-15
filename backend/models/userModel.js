@@ -1,5 +1,5 @@
 const supabase = require('../config/database');
-const { fromDbRoleName } = require('../utils/roles');
+const { fromDbRoleName, normalizeOfficeNameAlias } = require('../utils/roles');
 
 /**
  * In-memory fallback store for user ID numbers when "User".id_number
@@ -496,12 +496,25 @@ const UserModel = {
 
   async getOfficeIdByName(officeName) {
     if (!officeName) return null;
-    const candidates = [officeName];
-    const lower = String(officeName).trim().toLowerCase();
-    if (lower === 'vcaf') candidates.push('OVCAF');
-    else if (lower === 'ovcaf') candidates.push('VCAF');
-    else if (lower === 'office of the chancellor') candidates.push('Chancellor');
-    else if (lower === 'chancellor') candidates.push('Office of the Chancellor');
+    const rawName = String(officeName).trim();
+    const canonical = normalizeOfficeNameAlias(rawName);
+    const aliasGroups = {
+      'College Secretary': ['College Secretary', 'Office of the College Secretary', 'Secretary'],
+      'Department Chairperson': ['Department Chairperson', 'Dept_Chairperson', 'Dept Chairperson', 'Chairperson'],
+      'IDS Principal': ['IDS Principal', 'Principal'],
+      'College Dean': ['College Dean', 'Office of the College Dean', 'Dean'],
+      OVCAA: ['OVCAA', 'Office of the Vice Chancellor for Academic Affairs'],
+      VCAF: ['VCAF', 'OVCAF', 'VCAF / Finance'],
+      OVCSAS: ['OVCSAS'],
+      'Office of the Chancellor': ['Office of the Chancellor', 'Chancellor'],
+    };
+    const candidates = Array.from(
+      new Set([
+        rawName,
+        ...(canonical ? [canonical] : []),
+        ...(canonical && aliasGroups[canonical] ? aliasGroups[canonical] : []),
+      ])
+    );
 
     for (const candidate of candidates) {
       const { data, error } = await supabase
@@ -511,6 +524,19 @@ const UserModel = {
         .maybeSingle();
       if (error) throw error;
       if (data?.office_id) return data.office_id;
+    }
+
+    // Fallback: case-insensitive / alias scan of the office lookup table
+    if (canonical) {
+      const { data: allOffices, error: listErr } = await supabase
+        .from('office')
+        .select('office_id, office_name');
+      if (!listErr && Array.isArray(allOffices)) {
+        const matched = allOffices.find(
+          (row) => normalizeOfficeNameAlias(row?.office_name) === canonical
+        );
+        if (matched?.office_id) return matched.office_id;
+      }
     }
     return null;
   },

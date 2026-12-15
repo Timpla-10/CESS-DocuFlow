@@ -1096,6 +1096,7 @@ const AccessControlService = {
         await DocumentModel.addAttachment({
           document_id: created.document_id,
           form_id: f.form_id || f.formId || null,
+          requirementId: f.requirementId || f.requirement_id || null,
           revision_no: 1,
           file_name: finalFileName,
           file_url: finalUrl || `/uploads/${created.document_id}_rev1_${Date.now()}.pdf`,
@@ -1216,8 +1217,19 @@ const AccessControlService = {
     }
 
     const isTerminalOrReturn = isReturn || isReject;
+    const requesterUser = doc.requester_id
+      ? await UserModel.findById(doc.requester_id).catch(() => null)
+      : null;
+    const requesterRole = requesterUser?.role || null;
+    let routeCheck = null;
     if (!isTerminalOrReturn) {
-      const routeCheck = validateRouteTransition(doc, user.role, 'complete', payload.nextOfficeName);
+      routeCheck = validateRouteTransition(
+        doc,
+        user.role,
+        'complete',
+        payload.nextOfficeName,
+        requesterRole
+      );
       if (!routeCheck.valid) {
         const err = new Error(routeCheck.error);
         err.status = routeCheck.status || 400;
@@ -1225,9 +1237,20 @@ const AccessControlService = {
       }
     }
 
-    const targetOffice = isTerminalOrReturn ? null : payload.nextOfficeName || 'Department Chairperson';
+    const targetOffice = isTerminalOrReturn
+      ? null
+      : routeCheck?.targetOffice || payload.nextOfficeName || 'Department Chairperson';
     const nextOfficeId = isTerminalOrReturn ? null : await UserModel.getOfficeIdByName(targetOffice);
     const secOfficeId = await UserModel.getOfficeIdByName('College Secretary');
+
+    if (!isTerminalOrReturn && !nextOfficeId && secOfficeId) {
+      const err = new Error(
+        `Routing office '${targetOffice}' could not be resolved in the database Office table.`
+      );
+      err.status = 500;
+      err.code = 'OFFICE_NOT_FOUND';
+      throw err;
+    }
 
     await DocumentModel.update(docId, {
       current_status: isReject ? 'Rejected' : isReturn ? 'Returned' : 'Under_Review',
@@ -2199,6 +2222,7 @@ const AccessControlService = {
         await DocumentModel.addAttachment({
           document_id: docId,
           form_id: f.form_id || f.formId || null,
+          requirementId: f.requirementId || f.requirement_id || null,
           revision_no: newRevisionNo,
           file_name: f.file_name || f.name || 'Corrected_Attachment.pdf',
           file_url: f.file_url || f.url || `/uploads/${docId}_rev${newRevisionNo}_${Date.now()}.pdf`,
@@ -2589,6 +2613,7 @@ const AccessControlService = {
       const created = await DocumentModel.addAttachment({
         document_id: doc.document_id,
         form_id: fileInput.form_id || fileInput.formId || null,
+        requirementId: fileInput.requirementId || fileInput.requirement_id || null,
         revision_no: revisionNo,
         file_name: stored.fileName,
         file_url: stored.storagePath,
@@ -2633,6 +2658,7 @@ const AccessControlService = {
     const created = await DocumentModel.addAttachment({
       document_id: doc.document_id,
       form_id: file.form_id,
+      requirementId: fileInput.requirementId || fileInput.requirement_id || null,
       revision_no: file.revision_no,
       file_name: file.file_name,
       file_url: file.file_url || `/uploads/${doc.document_id}_rev${file.revision_no}_${Date.now()}.pdf`,

@@ -25,15 +25,27 @@ const transporter = nodemailer.createTransport({
   },
 });
 
-const defaultFrom =
-  process.env.SMTP_FROM ||
-  (user ? `"Office of the Docuflow" <${user}>` : '"Office of the Docuflow" <cessdocuflow@gmail.com>');
+function resolveDefaultFrom(envFrom, smtpUser) {
+  const raw = String(envFrom || '').trim();
+  if (raw) {
+    if (!raw.includes('<') && raw.includes('@')) {
+      return `"CESS DocuFlow" <${raw}>`;
+    }
+    return raw.replace(/office\s+of\s+the\s+docuflo(?:w|e|we)?/gi, 'CESS DocuFlow');
+  }
+  return smtpUser
+    ? `"CESS DocuFlow" <${smtpUser}>`
+    : '"CESS DocuFlow" <cessdocuflow@gmail.com>';
+}
+
+const defaultFrom = resolveDefaultFrom(process.env.SMTP_FROM, user);
 
 const isConfigured = Boolean(user && pass);
 
 module.exports = {
   transporter,
   defaultFrom,
+  resolveDefaultFrom,
   isConfigured,
   host,
   port,
