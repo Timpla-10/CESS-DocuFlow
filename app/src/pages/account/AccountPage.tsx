@@ -55,6 +55,7 @@ export function AccountPage() {
   }, [location.hash])
   const [notifBusy, setNotifBusy] = useState(false)
   const [avatarBusy, setAvatarBusy] = useState(false)
+  const [sigBusy, setSigBusy] = useState(false)
 
   const [currentPw, setCurrentPw] = useState('')
   const [newPw, setNewPw] = useState('')
@@ -308,9 +309,18 @@ export function AccountPage() {
                   size="sm"
                   variant="ghost"
                   icon={Trash2}
-                  onClick={() => {
-                    api.updateUserSignature(user, null)
-                    toast.info('E-Signature Removed', 'Your saved electronic signature has been removed.')
+                  disabled={sigBusy}
+                  onClick={async () => {
+                    setSigBusy(true)
+                    try {
+                      await api.updateUserSignature(user, null)
+                      toast.info('E-Signature Removed', 'Your saved electronic signature has been removed.')
+                    } catch (err: unknown) {
+                      const msg = err instanceof Error ? err.message : 'Unable to remove e-signature.'
+                      toast.error('Removal Failed', msg)
+                    } finally {
+                      setSigBusy(false)
+                    }
                   }}
                 >
                   Remove E-Signature

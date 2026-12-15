@@ -935,7 +935,6 @@ export async function syncUserAvatar(userId: string, avatarUrl: string | null): 
     method: 'PATCH',
     headers: {
       'Content-Type': 'application/json',
-      'x-expected-user-id': userId,
     },
     body: JSON.stringify({ avatar_url: avatarUrl, expectedUserId: userId }),
   })
@@ -965,7 +964,6 @@ export async function syncUserSignature(userId: string, signatureUrl: string | n
     method: 'PATCH',
     headers: {
       'Content-Type': 'application/json',
-      'x-expected-user-id': userId,
     },
     body: JSON.stringify({ signature_url: signatureUrl, expectedUserId: userId }),
   })

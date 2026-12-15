@@ -21,25 +21,36 @@ export const SIGNATURE_UPLOAD_MB = 3
 
 export async function readSignatureImage(file: File): Promise<string> {
   if (file.size > SIGNATURE_UPLOAD_MB * 1024 * 1024) throw new Error(`Choose an image of ${SIGNATURE_UPLOAD_MB} MB or less.`)
-  const bytes = new Uint8Array(await file.slice(0, 8).arrayBuffer())
+  const bytes = new Uint8Array(await file.slice(0, 12).arrayBuffer())
   const isPng = [137, 80, 78, 71, 13, 10, 26, 10].every((value, index) => bytes[index] === value)
   const isJpeg = bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255
-  if (!isPng && !isJpeg) throw new Error('Choose a valid PNG or JPEG image.')
-  const url = URL.createObjectURL(file.slice(0, file.size, isPng ? 'image/png' : 'image/jpeg'))
+  const isWebp =
+    bytes.length >= 12 &&
+    bytes[0] === 82 && bytes[1] === 73 && bytes[2] === 70 && bytes[3] === 70 &&
+    bytes[8] === 87 && bytes[9] === 69 && bytes[10] === 66 && bytes[11] === 80
+  if (!isPng && !isJpeg && !isWebp) throw new Error('Choose a valid PNG, JPEG, or WEBP image.')
+  const mime = isPng ? 'image/png' : isJpeg ? 'image/jpeg' : 'image/webp'
+  const url = URL.createObjectURL(file.slice(0, file.size, mime))
   try {
     const image = new Image()
     image.src = url
-    await image.decode().catch(() => { throw new Error('This image could not be opened. Try another PNG or JPEG.') })
+    await image.decode().catch(() => { throw new Error('This image could not be opened. Try another PNG, JPEG, or WEBP.') })
+    const baseScale = Math.min(1, SIGNATURE_WIDTH / image.naturalWidth, SIGNATURE_HEIGHT / image.naturalHeight)
     const canvas = document.createElement('canvas')
-    const scale = Math.min(1, SIGNATURE_WIDTH / image.naturalWidth, SIGNATURE_HEIGHT / image.naturalHeight)
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
     const context = canvas.getContext('2d')
     if (!context) throw new Error('Image preview is unavailable in this browser.')
-    context.drawImage(image, 0, 0, canvas.width, canvas.height)
-    const normalized = canvas.toDataURL('image/png')
-    if (!isSignatureImage(normalized)) throw new Error('This image has too much detail. Choose a simpler image or draw your signature.')
-    return normalized
+
+    // Progressively downscale if a detailed phone photo produces a large lossless PNG
+    for (const factor of [1, 0.8, 0.65, 0.5, 0.4]) {
+      const scale = baseScale * factor
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
+      context.clearRect(0, 0, canvas.width, canvas.height)
+      context.drawImage(image, 0, 0, canvas.width, canvas.height)
+      const normalized = canvas.toDataURL('image/png')
+      if (isSignatureImage(normalized)) return normalized
+    }
+    throw new Error('This image has too much detail. Crop closer to your signature or draw it directly.')
   } finally {
     URL.revokeObjectURL(url)
   }
@@ -206,7 +217,15 @@ export function SignDocumentDialog({ doc, user, onClose }: { doc: DocRecord; use
     try {
       await api.signDocument(user, target.id, { revision: target.revision, image })
       if (mode !== 'saved' && saveToProfile) {
-        await api.updateUserSignature(user, image)
+        try {
+          await api.updateUserSignature(user, image)
+        } catch (profileErr: unknown) {
+          const profileMsg =
+            profileErr instanceof Error
+              ? profileErr.message
+              : 'Could not save a copy to your profile settings.'
+          toast.info('Signature Applied (Profile Save Skipped)', profileMsg)
+        }
       }
       toast.success('Signature applied', `Recorded for ${target.control}.`)
       onClose()
@@ -267,8 +286,8 @@ export function SignDocumentDialog({ doc, user, onClose }: { doc: DocRecord; use
             setError('')
           }}>Clear drawing</Button>
         </div>
-        {mode === 'upload' && <Field label="Signature image" required hint={`PNG or JPEG, up to ${SIGNATURE_UPLOAD_MB} MB.`}>
-          <Input type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" className="h-auto py-2" disabled={locked} onChange={(event) => { void upload(event.target.files?.[0]); event.target.value = '' }} />
+        {mode === 'upload' && <Field label="Signature image" required hint={`PNG, JPEG, or WEBP, up to ${SIGNATURE_UPLOAD_MB} MB.`}>
+          <Input type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" className="h-auto py-2" disabled={locked} onChange={(event) => { void upload(event.target.files?.[0]); event.target.value = '' }} />
         </Field>}
         <div className="rounded-lg border border-ink-200 bg-ink-50 p-3">
           <p className="text-sm font-semibold text-ink-900">Signature preview</p>
@@ -325,7 +344,7 @@ export function UploadUserSignatureButton({
       <span>{busy ? 'Uploading…' : user.signatureImage ? 'Replace E-Signature' : 'Upload E-Signature'}</span>
       <input
         type="file"
-        accept="image/png,image/jpeg,.png,.jpg,.jpeg"
+        accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
         className="sr-only"
         onChange={handleChange}
         disabled={busy}

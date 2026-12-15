@@ -3,7 +3,7 @@ import type { DocRecord, DocumentSignature, User } from './types'
 
 export const SIGNATURE_WIDTH = 768
 export const SIGNATURE_HEIGHT = 240
-export const SIGNATURE_IMAGE_LIMIT = 240_000
+export const SIGNATURE_IMAGE_LIMIT = 450_000
 
 export function canSignDocument(user: User, doc: DocRecord): boolean {
   const office = ROLE_OFFICE[user.role]
