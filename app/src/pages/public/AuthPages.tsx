@@ -586,6 +586,64 @@ function RegistrationFeedbackBanner({
   )
 }
 
+const REMEMBERED_EMAIL_KEY = 'docuflow.remembered-email'
+const REMEMBER_ME_PREF_KEY = 'docuflow.remember-me'
+
+type PasswordCredentialLike = Credential & {
+  id?: string
+  password?: string
+}
+
+type PasswordCredentialCtor = new (data: {
+  id: string
+  password: string
+  name?: string
+}) => Credential
+
+function readRememberedEmail(): string {
+  try {
+    return localStorage.getItem(REMEMBERED_EMAIL_KEY)?.trim() ?? ''
+  } catch {
+    return ''
+  }
+}
+
+function readRememberMePref(): boolean {
+  try {
+    const stored = localStorage.getItem(REMEMBER_ME_PREF_KEY)
+    if (stored === '0' || stored === 'false') return false
+    if (stored === '1' || stored === 'true') return true
+    return true
+  } catch {
+    return true
+  }
+}
+
+function persistRememberedEmail(email: string | null, rememberMe: boolean) {
+  try {
+    localStorage.setItem(REMEMBER_ME_PREF_KEY, rememberMe ? '1' : '0')
+    if (rememberMe && email) {
+      localStorage.setItem(REMEMBERED_EMAIL_KEY, email.trim().toLowerCase())
+    } else {
+      localStorage.removeItem(REMEMBERED_EMAIL_KEY)
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+async function saveBrowserPasswordCredential(email: string, password: string, name?: string) {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return
+  const Ctor = (window as unknown as { PasswordCredential?: PasswordCredentialCtor }).PasswordCredential
+  if (!Ctor || !navigator.credentials?.store) return
+  try {
+    const credential = new Ctor({ id: email, password, name })
+    await navigator.credentials.store(credential)
+  } catch {
+    // Browser declined or Credential Management API unavailable
+  }
+}
+
 function isStandardRegistrationDepartment(value: string): boolean {
   return (REGISTRATION_DEPARTMENT_OPTIONS as readonly string[]).includes(value)
 }
@@ -601,12 +659,13 @@ export function SignInPage() {
   const passwordId = useId()
   const rememberId = useId()
 
-  const [email, setEmail] = useState('')
+  const [email, setEmail] = useState(() => readRememberedEmail())
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
-  const [rememberMe, setRememberMe] = useState(true)
+  const [rememberMe, setRememberMe] = useState(() => readRememberMePref())
   const [errors, setErrors] = useState<{ email?: string; password?: string; form?: string }>({})
   const [busy, setBusy] = useState(false)
+  const userEditedCredentialsRef = useRef(false)
 
   // Registration Mode State
   const [authMode, setAuthMode] = useState<'signin' | 'register'>('signin')
@@ -644,6 +703,35 @@ export function SignInPage() {
 
   // After signing in, submit() navigates directly to homeFor(u.role).
   // Avoid redirecting to a stale state.from path that may belong to a different role.
+
+  // When Remember me is enabled, ask the browser's encrypted Credential Manager (never localStorage)
+  // to populate saved university credentials into the Sign In form.
+  useEffect(() => {
+    if (user || authMode !== 'signin' || !rememberMe) return
+    if (typeof navigator === 'undefined' || !navigator.credentials?.get) return
+    let cancelled = false
+    const loadSavedCredential = async () => {
+      try {
+        const cred = (await navigator.credentials.get({
+          password: true,
+          mediation: 'optional',
+        } as CredentialRequestOptions)) as PasswordCredentialLike | null
+        if (cancelled || !cred || userEditedCredentialsRef.current) return
+        if (cred.id && /^[^@\s]+@msunaawan\.edu\.ph$/i.test(cred.id.trim())) {
+          setEmail(cred.id.trim().toLowerCase())
+        }
+        if (typeof cred.password === 'string' && cred.password.length > 0) {
+          setPassword(cred.password)
+        }
+      } catch {
+        // Browser does not support PasswordCredential or user dismissed picker
+      }
+    }
+    void loadSavedCredential()
+    return () => {
+      cancelled = true
+    }
+  }, [user, authMode, rememberMe])
 
   const dismissRegFeedback = () => {
     setRegFeedback(null)
@@ -691,8 +779,15 @@ export function SignInPage() {
   }
 
   const handleEmailChange = (nextEmail: string) => {
+    userEditedCredentialsRef.current = true
     setEmail(nextEmail)
     if (errors.email) setErrors((prev) => ({ ...prev, email: undefined }))
+  }
+
+  const handlePasswordChange = (nextPassword: string) => {
+    userEditedCredentialsRef.current = true
+    setPassword(nextPassword)
+    if (errors.password) setErrors((prev) => ({ ...prev, password: undefined }))
   }
 
   const submit = async (e: FormEvent) => {
@@ -712,6 +807,12 @@ export function SignInPage() {
     setBusy(true)
     try {
       const u = await api.signIn(cleanEmail, password, rememberMe)
+      persistRememberedEmail(cleanEmail, rememberMe)
+      if (rememberMe) {
+        void saveBrowserPasswordCredential(cleanEmail, password, u.name)
+      } else if (typeof navigator !== 'undefined' && navigator.credentials?.preventSilentAccess) {
+        void navigator.credentials.preventSilentAccess().catch(() => undefined)
+      }
       signIn(u, rememberMe)
       const fromTarget =
         typeof state.from === 'string'
@@ -885,7 +986,7 @@ export function SignInPage() {
               </Callout>
             )}
 
-            <form onSubmit={submit} noValidate className="mt-6 sm:mt-7 space-y-4">
+            <form onSubmit={submit} method="post" autoComplete="on" noValidate className="mt-6 sm:mt-7 space-y-4">
               {/* Field 1: University Gmail Account */}
               <div>
                 <div className="mb-1.5 flex items-center justify-between">
@@ -901,8 +1002,9 @@ export function SignInPage() {
                   />
                   <input
                     id={emailId}
+                    name="username"
                     type="email"
-                    autoComplete="email"
+                    autoComplete="username"
                     value={email}
                     onChange={(e) => handleEmailChange(e.target.value)}
                     placeholder="username@msunaawan.edu.ph"
@@ -935,10 +1037,11 @@ export function SignInPage() {
                   />
                   <input
                     id={passwordId}
+                    name="password"
                     type={showPassword ? 'text' : 'password'}
                     autoComplete="current-password"
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => handlePasswordChange(e.target.value)}
                     placeholder="Enter your password"
                     aria-invalid={!!errors.password}
                     aria-describedby={errors.password ? `${passwordId}-error` : undefined}
@@ -973,7 +1076,11 @@ export function SignInPage() {
                     id={rememberId}
                     type="checkbox"
                     checked={rememberMe}
-                    onChange={(e) => setRememberMe(e.target.checked)}
+                    onChange={(e) => {
+                      const checked = e.target.checked
+                      setRememberMe(checked)
+                      if (!checked) persistRememberedEmail(null, false)
+                    }}
                     className="size-3.5 cursor-pointer rounded border-purple-400 accent-purple-800"
                   />
                   <span className="font-medium">Remember me</span>
