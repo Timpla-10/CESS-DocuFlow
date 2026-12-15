@@ -450,7 +450,57 @@ async function runTests() {
   assert.strictEqual(refreshedTemplate.previewUrl, '/api/directory/template/preview?raw=true');
   console.log('PASS Test 5: Serverless Syllabus Template cache refreshes when a newer file exists in Storage.');
 
-  console.log('\nALL 5 QA ROUND 5 BACKEND FIX TESTS PASSED!');
+  // =========================================================================
+  // TEST 6: CORS preflight allows x-expected-user-id on /api/auth/me/signature & /me/avatar
+  // =========================================================================
+  const http = require('http');
+  const app = require('../server');
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, () => resolve(s));
+  });
+  try {
+    const { port } = server.address();
+    for (const targetPath of ['/api/auth/me/signature', '/api/auth/me/avatar']) {
+      const preflight = await new Promise((resolve, reject) => {
+        const req = http.request(
+          {
+            hostname: '127.0.0.1',
+            port,
+            path: targetPath,
+            method: 'OPTIONS',
+            headers: {
+              Origin: 'https://cess-docu-flow-git-frontend-timpla-10.vercel.app',
+              'Access-Control-Request-Method': 'PATCH',
+              'Access-Control-Request-Headers': 'authorization, content-type, x-expected-user-id',
+            },
+          },
+          (res) => {
+            res.resume();
+            resolve({ statusCode: res.statusCode, headers: res.headers });
+          }
+        );
+        req.on('error', reject);
+        req.end();
+      });
+      assert.strictEqual(preflight.statusCode, 204, `CORS preflight ${targetPath} must return 204`);
+      const allowOrigin = String(preflight.headers['access-control-allow-origin'] || '');
+      const allowHeaders = String(preflight.headers['access-control-allow-headers'] || '').toLowerCase();
+      assert.strictEqual(
+        allowOrigin,
+        'https://cess-docu-flow-git-frontend-timpla-10.vercel.app',
+        `CORS must allow Vercel preview origin on ${targetPath}`
+      );
+      assert(
+        allowHeaders.includes('x-expected-user-id') && allowHeaders.includes('authorization'),
+        `CORS Access-Control-Allow-Headers must include x-expected-user-id and authorization (got: ${allowHeaders})`
+      );
+    }
+    console.log('PASS Test 6: CORS preflight permits PATCH /api/auth/me/signature and /me/avatar with x-expected-user-id.');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+
+  console.log('\nALL 6 QA ROUND 5 BACKEND FIX TESTS PASSED!');
 }
 
 runTests().catch((err) => {

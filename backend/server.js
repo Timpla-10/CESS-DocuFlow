@@ -30,7 +30,14 @@ app.use(
       return callback(new Error(`CORS policy does not allow origin: ${origin}`));
     },
     credentials: true,
-    allowedHeaders: ['Content-Type', 'Authorization', 'x-user-email', 'x-user-id'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'x-user-email',
+      'x-user-id',
+      'x-expected-user-id',
+      'x-session-token',
+    ],
   })
 );
 app.use(express.json({ limit: '15mb' }));
