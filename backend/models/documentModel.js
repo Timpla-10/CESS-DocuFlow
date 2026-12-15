@@ -43,11 +43,38 @@ const ACTIVE_STATUSES = [
   'Submitted',
   'Under_Review',
   'Returned',
+  'Deferred',
   'With_External_Office',
   'Ready_for_Release',
 ];
 
 const ARCHIVED_STATUSES = ['Released', 'Archived', 'Rejected'];
+
+const DEFERRED_REMARKS_PREFIX = '[DEFERRED] ';
+
+function parseDeferredHistoryEntry(entry) {
+  if (!entry) return entry;
+  const rawAction = String(entry.action_type || '');
+  const rawRemarks = String(entry.action_remarks ?? entry.remarks ?? '');
+  const hasMarker = /^\[DEFERRED\]\s*/i.test(rawRemarks);
+  if (rawAction === 'Deferred' || (rawAction === 'Returned' && hasMarker)) {
+    const cleanRemarks = rawRemarks.replace(/^\[DEFERRED\]\s*/i, '').trim();
+    return {
+      ...entry,
+      action_type: 'Deferred',
+      action_remarks: cleanRemarks,
+      remarks: cleanRemarks,
+    };
+  }
+  return entry;
+}
+
+function isInvalidEnumValueError(error) {
+  if (!error) return false;
+  const code = String(error.code || '').toUpperCase();
+  const msg = `${error.message || ''} ${error.details || ''} ${error.hint || ''}`;
+  return code === '22P02' || /invalid input value for enum/i.test(msg);
+}
 
 function isArchivedDocument(doc) {
   if (!doc) return false;
@@ -65,6 +92,7 @@ const ACTION_TO_STATUS = {
   Routed: 'Under_Review',
   Endorsed: 'Under_Review',
   Approved: 'Under_Review',
+  Deferred: 'Deferred',
   Returned: 'Returned',
   Rejected: 'Rejected',
   Sent_External: 'With_External_Office',
@@ -78,6 +106,7 @@ const STATUS_LABELS = {
   Submitted: 'Submitted',
   Under_Review: 'Under Review',
   Returned: 'Returned for Revision',
+  Deferred: 'Deferred',
   Rejected: 'Rejected / Disapproved',
   With_External_Office: 'With External Office',
   Ready_for_Release: 'Ready for Release',
@@ -239,9 +268,70 @@ function isValidEndorsementTargetForActor(actingOfficeName, candidateOfficeName,
   return false;
 }
 
+function isValidApprovalTargetForActor(actingOfficeName, candidateOfficeName, origin = 'CESS', documentId = null) {
+  const acting = normalizeOfficeNameAlias(actingOfficeName);
+  const candidate = normalizeOfficeNameAlias(candidateOfficeName);
+  if (!acting || !candidate || acting === candidate) return false;
+
+  if (acting === 'Department Chairperson') {
+    if (origin === 'IDS' && candidate === 'IDS Principal') return true;
+    if (candidate === 'College Dean') return true;
+    return isValidEndorsementTargetForActor(acting, candidate, origin, documentId);
+  }
+  if (acting === 'IDS Principal') {
+    return candidate === 'College Dean';
+  }
+  if (acting === 'College Dean') {
+    return ['College Secretary', 'OVCAA', 'VCAF', 'OVCSAS'].includes(candidate);
+  }
+  if (acting === 'VCAF' || acting === 'OVCSAS') {
+    return candidate === 'College Secretary' || candidate === 'Office of the Chancellor';
+  }
+  if (acting === 'Office of the Chancellor') {
+    return candidate === 'College Secretary';
+  }
+  return candidate === 'College Secretary';
+}
+
 function resolveNextOfficeFromDecision(actionType, actingOfficeName, origin = 'CESS', documentId = null, latestRemarks = '') {
   const canonicalActing = normalizeOfficeNameAlias(actingOfficeName);
   if (actionType === 'Approved') {
+    if (canonicalActing === 'Department Chairperson') {
+      if (documentId) {
+        try {
+          const WorkflowRouteModel = require('./workflowRouteModel');
+          const route = WorkflowRouteModel.getRouteForDocument({ document_id: documentId, origin });
+          if (Array.isArray(route) && route.length > 0) {
+            const idx = route.findIndex((o) => normalizeOfficeNameAlias(o) === 'Department Chairperson');
+            if (idx !== -1 && idx < route.length - 1) {
+              const nextName = normalizeOfficeNameAlias(route[idx + 1]);
+              if (nextName && nextName !== 'College Secretary') {
+                const foundNext = findOfficeInLookup(nextName);
+                if (foundNext) return foundNext;
+              }
+            }
+          }
+        } catch {
+          // Fallback to origin-based default below
+        }
+      }
+      const targetName = origin === 'IDS' ? 'IDS Principal' : 'College Dean';
+      return findOfficeInLookup(targetName);
+    }
+    if (canonicalActing === 'IDS Principal') {
+      return findOfficeInLookup('College Dean');
+    }
+    if (canonicalActing === 'College Dean') {
+      const explicitHigher = extractHigherTargetFromRemarks(latestRemarks);
+      if (explicitHigher && /\b(?:forward|endorse|route|next)\b/i.test(String(latestRemarks || ''))) {
+        const matchedHigher = findOfficeInLookup(explicitHigher);
+        if (matchedHigher) return matchedHigher;
+      }
+    }
+    if ((canonicalActing === 'VCAF' || canonicalActing === 'OVCSAS') && /\bchancellor\b/i.test(String(latestRemarks || ''))) {
+      const chan = findOfficeInLookup('Office of the Chancellor');
+      if (chan) return chan;
+    }
     return findOfficeInLookup('College Secretary');
   }
   if (actionType === 'Endorsed') {
@@ -292,7 +382,10 @@ function normalizeDoc(raw) {
   if (!raw) return null;
   const history = Array.isArray(raw.document_history)
     ? [...raw.document_history]
-        .map((h) => (h && h.actor && !h.user ? { ...h, user: h.actor } : h))
+        .map((h) => {
+          const withUser = h && h.actor && !h.user ? { ...h, user: h.actor } : h;
+          return parseDeferredHistoryEntry(withUser);
+        })
         .sort((a, b) => new Date(a.action_timestamp) - new Date(b.action_timestamp))
     : [];
 
@@ -308,6 +401,8 @@ function normalizeDoc(raw) {
 
   let returnReason = null;
   let returnInfo = null;
+  let deferReason = null;
+  let deferInfo = null;
   let rejectionReason = null;
   let rejectionInfo = null;
   let lastDecision = null;
@@ -320,7 +415,13 @@ function normalizeDoc(raw) {
     if (ACTION_TO_STATUS[latest.action_type]) {
       current_status = ACTION_TO_STATUS[latest.action_type];
     }
-    if (latest.action_type === 'Returned' || latest.action_type === 'Rejected' || latest.action_type === 'Archived' || latest.action_type === 'Released') {
+    if (
+      latest.action_type === 'Returned' ||
+      latest.action_type === 'Deferred' ||
+      latest.action_type === 'Rejected' ||
+      latest.action_type === 'Archived' ||
+      latest.action_type === 'Released'
+    ) {
       current_office_id = null;
       office = null;
     } else if (latest.action_type === 'Endorsed' || latest.action_type === 'Approved') {
@@ -334,7 +435,7 @@ function normalizeDoc(raw) {
         raw.current_status === 'Under_Review' &&
         Boolean(raw.current_office_id) &&
         (latest.action_type === 'Approved'
-          ? persistedOfficeName === 'College Secretary'
+          ? isValidApprovalTargetForActor(actingName, persistedOfficeName, raw.origin, raw.document_id)
           : isValidEndorsementTargetForActor(actingName, persistedOfficeName, raw.origin, raw.document_id));
 
       if (dbAlreadyMovedToTarget) {
@@ -361,7 +462,7 @@ function normalizeDoc(raw) {
       office = latest.office || office;
     }
 
-    const decisionTypes = ['Endorsed', 'Approved', 'Returned', 'Rejected'];
+    const decisionTypes = ['Endorsed', 'Approved', 'Deferred', 'Returned', 'Rejected'];
     const latestDecisionEntry = [...history].reverse().find((h) => decisionTypes.includes(h.action_type));
     if (latestDecisionEntry) {
       lastDecision = {
@@ -387,6 +488,35 @@ function normalizeDoc(raw) {
           byUserId: latestReturn.action_by_user_id || null,
           at: latestReturn.action_timestamp,
           revisionNo: latestReturn.revision_no,
+        };
+      }
+    }
+
+    if (current_status === 'Deferred') {
+      const latestDefer = [...history].reverse().find((h) => h.action_type === 'Deferred');
+      if (latestDefer) {
+        const deferActor = latestDefer.actor || latestDefer.user || null;
+        const deferActorName =
+          deferActor && typeof deferActor === 'object'
+            ? `${deferActor.first_name || ''} ${deferActor.last_name || ''}`.trim() ||
+              deferActor.name ||
+              deferActor.university_email ||
+              'Reviewing Officer'
+            : 'Reviewing Officer';
+        const deferOfficeName =
+          latestDefer.office?.office_name ||
+          officeLookupById[latestDefer.action_office_id]?.office_name ||
+          'Reviewing Office';
+        deferReason = latestDefer.action_remarks || null;
+        deferInfo = {
+          reason: latestDefer.action_remarks || '',
+          reasons: latestDefer.action_remarks || '',
+          office: deferOfficeName,
+          officeId: latestDefer.action_office_id || null,
+          by: deferActorName,
+          byUserId: latestDefer.action_by_user_id || null,
+          at: latestDefer.action_timestamp,
+          revisionNo: latestDefer.revision_no,
         };
       }
     }
@@ -733,6 +863,7 @@ function normalizeDoc(raw) {
     releaseInfo,
     archiveInfo,
     returnInfo,
+    deferInfo,
     rejectionInfo,
     lastDecision,
   };
@@ -774,6 +905,8 @@ function normalizeDoc(raw) {
     metadata,
     returnReason,
     returnInfo,
+    deferReason,
+    deferInfo,
     rejectionReason,
     rejectionInfo,
     lastDecision,
@@ -933,12 +1066,22 @@ const DocumentModel = {
   },
 
   async update(id, updates) {
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('document_request')
       .update({ ...updates, last_updated_at: new Date().toISOString() })
       .eq('document_id', id)
       .select(DOC_SELECT)
       .single();
+
+    // Compatibility fallback if Postgres document_status enum has not yet added 'Deferred'
+    if (error && updates?.current_status === 'Deferred' && isInvalidEnumValueError(error)) {
+      ({ data, error } = await supabase
+        .from('document_request')
+        .update({ ...updates, current_status: 'Returned', last_updated_at: new Date().toISOString() })
+        .eq('document_id', id)
+        .select(DOC_SELECT)
+        .single());
+    }
 
     if (error) {
       // Fallback if DB trigger `trg_doc_request_updated_at` references `NEW.updated_at` instead of `NEW.last_updated_at`
@@ -1058,13 +1201,31 @@ const DocumentModel = {
         delete cached.timeline;
       }
     }
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('document_history')
       .insert(historyEntry)
       .select()
       .single();
+
+    // Compatibility fallback if Postgres action_type enum has not yet added 'Deferred'
+    if (error && historyEntry?.action_type === 'Deferred' && isInvalidEnumValueError(error)) {
+      const rawRemarks = String(historyEntry.action_remarks || '').trim();
+      const markedRemarks = /^\[DEFERRED\]/i.test(rawRemarks)
+        ? rawRemarks
+        : `${DEFERRED_REMARKS_PREFIX}${rawRemarks}`;
+      ({ data, error } = await supabase
+        .from('document_history')
+        .insert({
+          ...historyEntry,
+          action_type: 'Returned',
+          action_remarks: markedRemarks,
+        })
+        .select()
+        .single());
+    }
+
     if (error) throw error;
-    return data;
+    return parseDeferredHistoryEntry(data);
   },
 
   /**
@@ -1256,6 +1417,7 @@ const DocumentModel = {
     const with_external = allDocs.filter((d) => d.current_status === 'With_External_Office');
     const ready_for_release = allDocs.filter((d) => d.current_status === 'Ready_for_Release');
     const returned = allDocs.filter((d) => d.current_status === 'Returned');
+    const deferred = allDocs.filter((d) => d.current_status === 'Deferred');
     const rejected = allDocs.filter((d) => d.current_status === 'Rejected');
     const released = allDocs.filter((d) => d.current_status === 'Released');
 
@@ -1349,6 +1511,14 @@ const DocumentModel = {
         description: 'With requesters for corrections (missing files or required updates).',
       },
       {
+        key: 'deferred',
+        label: 'Deferred',
+        count: deferred.length,
+        holdingOffice: null,
+        overdueCount: 0,
+        description: 'Deferred by a reviewing office pending clarification or re-submission.',
+      },
+      {
         key: 'rejected',
         label: 'Disapproved / Rejected',
         count: rejected.length,
@@ -1385,6 +1555,7 @@ const DocumentModel = {
         totalInReview: in_review.length + with_external.length,
         readyForRelease: ready_for_release.length,
         totalReturned: returned.length,
+        totalDeferred: deferred.length,
         totalRejected: rejected.length,
         totalReleased: released.length,
         idsHandoff: ids_handoff.length,

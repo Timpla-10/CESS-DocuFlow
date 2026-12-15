@@ -34,9 +34,9 @@ const REVIEWER_ROLES = [
  * Intermediate reviewers (Chairperson, IDS Principal, OVCAA, VCAF, OVCSAS) may only endorse, return, or reject.
  */
 const FINAL_APPROVAL_ROLES = [ROLES.DEAN, ROLES.VCAF, ROLES.OVCSAS, ROLES.CHANCELLOR];
+const APPROVE_DEFER_ROLES = [ROLES.CHAIRPERSON, ROLES.DEAN, ROLES.VCAF, ROLES.OVCSAS];
 const NOTICE_PUBLISHER_ROLES = [ROLES.SECRETARY, ROLES.DEAN];
 const ENDORSE_ONLY_REVIEWER_ROLES = [
-  ROLES.CHAIRPERSON,
   ROLES.IDS_PRINCIPAL,
   ROLES.OVCAA,
 ];
@@ -692,7 +692,7 @@ function getApprovedRoute(origin = 'CESS', docType = null, requesterRole = null,
  * PB-24, PB-25 & PB-45: Resolves the default next office in the routing chain when an office endorses a document.
  */
 function getDefaultNextOfficeForEndorsement(role, origin = 'CESS', requesterRole = null, action = 'endorse', doc = null) {
-  if (action === 'approve') {
+  if (action === 'approve' && FINAL_APPROVAL_ROLES.includes(role)) {
     return 'College Secretary';
   }
 
@@ -701,7 +701,7 @@ function getDefaultNextOfficeForEndorsement(role, origin = 'CESS', requesterRole
     const route = model.getRouteForDocument(doc, requesterRole);
     const actorOffice = ROLE_TO_OFFICE_NAME[role];
     if (actorOffice && route && route.length > 0) {
-      const idx = route.findIndex((o) => o === actorOffice);
+      const idx = route.findIndex((o) => normalizeOfficeNameAlias(o) === normalizeOfficeNameAlias(actorOffice));
       if (idx !== -1 && idx + 1 < route.length) {
         return route[idx + 1];
       }
@@ -749,8 +749,8 @@ function validateRouteTransition(doc, actorRole, action, targetOfficeName, reque
     ? [...IDS_BASE_ROUTE]
     : [...CESS_BASE_ROUTE];
 
-  // Returns and rejections halt forwarding or transition to terminal states; no next office handoff.
-  if (normAction === 'return' || normAction === 'reject') {
+  // Returns, deferrals, and rejections halt forwarding or transition to hold/terminal states; no next office handoff.
+  if (normAction === 'return' || normAction === 'reject' || normAction === 'defer') {
     return { valid: true, targetOffice: null };
   }
 
@@ -866,17 +866,21 @@ function validateRouteTransition(doc, actorRole, action, targetOfficeName, reque
 
     // 3. College Dean
     if (actorRole === ROLES.DEAN) {
+      const ALLOWED_DEAN_HIGHER_TARGETS = ['OVCAA', 'VCAF', 'OVCSAS'];
       if (normAction === 'approve') {
-        if (normalizedTargetOffice && normalizedTargetOffice !== 'College Secretary') {
+        if (
+          normalizedTargetOffice &&
+          normalizedTargetOffice !== 'College Secretary' &&
+          !ALLOWED_DEAN_HIGHER_TARGETS.includes(normalizedTargetOffice)
+        ) {
           return {
             valid: false,
             status: 400,
-            error: `Invalid route sequence. Final approval at the college level routes to College Secretary for release (attempted: '${targetOfficeName}').`,
+            error: `Invalid route sequence. College Dean approval must route to College Secretary or a designated higher office (OVCAA, VCAF, or OVCSAS) (attempted: '${targetOfficeName}').`,
           };
         }
-        return { valid: true, targetOffice: 'College Secretary' };
+        return { valid: true, targetOffice: normalizedTargetOffice || 'College Secretary' };
       }
-      const ALLOWED_DEAN_HIGHER_TARGETS = ['OVCAA', 'VCAF', 'OVCSAS'];
       const deanIdx = assignedRoute.findIndex((o) => normalizeOfficeNameAlias(o) === 'College Dean');
       const configuredNextAfterDean =
         deanIdx !== -1 && deanIdx + 1 < assignedRoute.length
@@ -910,16 +914,20 @@ function validateRouteTransition(doc, actorRole, action, targetOfficeName, reque
     if (actorRole === ROLES.OVCAA || actorRole === ROLES.VCAF || actorRole === ROLES.OVCSAS) {
       const actorOffice = ROLE_TO_OFFICE_NAME[actorRole];
       // OVCAF (VCAF) and OVCSAS can grant final approval for designated documents (routes to College Secretary)
-      // or endorse upward to the Office of the Chancellor.
+      // or advance to the Office of the Chancellor when higher university sign-off is required.
       if (normAction === 'approve' && (actorRole === ROLES.VCAF || actorRole === ROLES.OVCSAS)) {
-        if (normalizedTargetOffice && normalizedTargetOffice !== 'College Secretary') {
+        if (
+          normalizedTargetOffice &&
+          normalizedTargetOffice !== 'College Secretary' &&
+          normalizedTargetOffice !== 'Office of the Chancellor'
+        ) {
           return {
             valid: false,
             status: 400,
-            error: `Invalid route sequence. Approval by ${actorOffice} routes to College Secretary for counter release (attempted: '${targetOfficeName}').`,
+            error: `Invalid route sequence. Approval by ${actorOffice} routes to College Secretary or Office of the Chancellor (attempted: '${targetOfficeName}').`,
           };
         }
-        return { valid: true, targetOffice: 'College Secretary' };
+        return { valid: true, targetOffice: normalizedTargetOffice || 'College Secretary' };
       }
       const normalizedActorOffice = normalizeOfficeNameAlias(actorOffice);
       const offIdx = assignedRoute.findIndex((o) => normalizeOfficeNameAlias(o) === normalizedActorOffice);
@@ -990,13 +998,13 @@ function getPermittedActions(user, doc) {
   const status = doc.current_status;
   const requesterId = doc.requester_id || doc.requesterId;
 
-  // Requester actions when document is Returned
+  // Requester actions when document is Returned or Deferred
   if (REQUESTER_ROLES.includes(user.role) && requesterId === user.id) {
-    if (status === 'Returned') {
+    if (status === 'Returned' || status === 'Deferred') {
       return {
         actions: ['edit', 'resubmit'],
         options: [
-          { action: 'edit', label: 'Edit Returned Request', requiresRemarks: false },
+          { action: 'edit', label: status === 'Deferred' ? 'Edit Deferred Request' : 'Edit Returned Request', requiresRemarks: false },
           { action: 'resubmit', label: 'Resubmit Corrected Request', requiresRemarks: false },
         ],
       };
@@ -1006,6 +1014,14 @@ function getPermittedActions(user, doc) {
 
   // College Secretary actions
   if (user.role === ROLES.SECRETARY) {
+    if (status === 'Deferred') {
+      return {
+        actions: ['reopen'],
+        options: [
+          { action: 'reopen', label: 'Resume Deferred Document', requiresRemarks: false },
+        ],
+      };
+    }
     if (status === 'Submitted') {
       const firstOffice = 'Department Chairperson';
       return {
@@ -1046,7 +1062,21 @@ function getPermittedActions(user, doc) {
   ) {
     const nextOffice = getDefaultNextOfficeForEndorsement(user.role, doc.origin);
 
-    // Intermediate offices (Chairperson, IDS Principal, OVCAA) can endorse, return, or reject
+    // Department Chairperson: Approve (routes to next stage without skipping) or Defer (+ legacy endorse/return/reject)
+    if (user.role === ROLES.CHAIRPERSON) {
+      return {
+        actions: ['approve', 'defer', 'endorse', 'return', 'reject'],
+        options: [
+          { action: 'approve', label: 'Approve', nextOffice, requiresRemarks: false },
+          { action: 'defer', label: 'Defer', nextOffice: null, requiresRemarks: true },
+          { action: 'endorse', label: `Endorse to ${nextOffice}`, nextOffice, requiresRemarks: false },
+          { action: 'return', label: 'Return for Revision', nextOffice: null, requiresRemarks: true },
+          { action: 'reject', label: 'Reject / Disapprove', nextOffice: null, requiresRemarks: true },
+        ],
+      };
+    }
+
+    // Other intermediate offices (IDS Principal, OVCAA) can endorse, return, or reject
     if (ENDORSE_ONLY_REVIEWER_ROLES.includes(user.role)) {
       return {
         actions: ['endorse', 'return', 'reject'],
@@ -1058,12 +1088,13 @@ function getPermittedActions(user, doc) {
       };
     }
 
-    // OVCAF (VCAF) & OVCSAS: Can approve designated documents OR endorse to Office of the Chancellor
+    // OVCAF (VCAF) & OVCSAS: Approve, Defer, or endorse to Office of the Chancellor (+ return/reject)
     if (user.role === ROLES.VCAF || user.role === ROLES.OVCSAS) {
       return {
-        actions: ['approve', 'endorse', 'return', 'reject'],
+        actions: ['approve', 'defer', 'endorse', 'return', 'reject'],
         options: [
-          { action: 'approve', label: 'Approve Document', nextOffice: 'College Secretary', requiresRemarks: false },
+          { action: 'approve', label: 'Approve', nextOffice: 'College Secretary', requiresRemarks: false },
+          { action: 'defer', label: 'Defer', nextOffice: null, requiresRemarks: true },
           { action: 'endorse', label: `Endorse to ${nextOffice}`, nextOffice, requiresRemarks: false },
           { action: 'return', label: 'Return for Revision', nextOffice: null, requiresRemarks: true },
           { action: 'reject', label: 'Reject / Disapprove', nextOffice: null, requiresRemarks: true },
@@ -1071,12 +1102,13 @@ function getPermittedActions(user, doc) {
       };
     }
 
-    // College Dean: Designated college-level final authority (can approve, or endorse to higher approval OVCAA/OVCAF/OVCSAS, return, reject)
+    // College Dean: Designated college-level authority (Approve, Defer, or endorse higher / return / reject)
     if (user.role === ROLES.DEAN) {
       return {
-        actions: ['approve', 'endorse', 'endorse_higher', 'return', 'reject'],
+        actions: ['approve', 'defer', 'endorse', 'endorse_higher', 'return', 'reject'],
         options: [
-          { action: 'approve', label: 'Approve (Final College Authority)', nextOffice: 'College Secretary', requiresRemarks: false },
+          { action: 'approve', label: 'Approve', nextOffice: 'College Secretary', requiresRemarks: false },
+          { action: 'defer', label: 'Defer', nextOffice: null, requiresRemarks: true },
           { action: 'endorse_higher', label: 'Endorse for Higher Approval', nextOffice: 'OVCAA', requiresRemarks: false },
           { action: 'return', label: 'Return for Revision', nextOffice: null, requiresRemarks: true },
           { action: 'reject', label: 'Reject / Disapprove', nextOffice: null, requiresRemarks: true },
@@ -1300,6 +1332,7 @@ module.exports = {
   REQUESTER_ROLES,
   REVIEWER_ROLES,
   FINAL_APPROVAL_ROLES,
+  APPROVE_DEFER_ROLES,
   NOTICE_PUBLISHER_ROLES,
   ENDORSE_ONLY_REVIEWER_ROLES,
   ROLE_OFFICE,

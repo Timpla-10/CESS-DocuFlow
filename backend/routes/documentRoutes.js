@@ -108,9 +108,13 @@ router.post('/:id/check', requireAction('check_requirements'), optionalSingleFil
 // PB-29 / SRS 3.9: Flag approved exception for expedited processing (Secretary / Reviewer)
 router.post('/:id/flag-exception', DocumentController.flagException);
 
-// PB-02, PB-22, PB-23 & PB-24: Record endorsement, approval, and office decision (Reviewers only, supports optional inline e-signature)
+// PB-02, PB-22, PB-23 & PB-24: Record endorsement, approval, deferral, and office decision (Reviewers only, supports optional inline e-signature)
 router.post('/:id/review', optionalSingleFile(['signature', 'file']), DocumentController.reviewDocument);
 router.post('/:id/decision', optionalSingleFile(['signature', 'file']), DocumentController.reviewDocument);
+
+// Dedicated role-based approve & defer endpoints (Department Chairperson, College Dean, OVCAF, OVCSAS, Chancellor)
+router.post('/:id/approve', optionalSingleFile(['signature', 'file']), DocumentController.approveDocument);
+router.post('/:id/defer', DocumentController.deferDocument);
 
 // PB-22: Dedicated return endpoint with required reason (Assigned Reviewer or Secretary)
 router.post('/:id/return', DocumentController.returnDocument);

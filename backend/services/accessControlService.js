@@ -10,6 +10,7 @@ const {
   ROLES,
   REVIEWER_ROLES,
   FINAL_APPROVAL_ROLES,
+  APPROVE_DEFER_ROLES,
   ROLE_TO_OFFICE_NAME,
   normalizeOfficeNameAlias,
   canViewDocument,
@@ -198,6 +199,32 @@ async function notifyOfficeUsers({
   return delivered;
 }
 
+/**
+ * Resolves the previous handling office before the current acting office,
+ * falling back to College Secretary when deferring from the first review stage.
+ */
+function resolvePreviousHandlerOffice(doc, actorOfficeName) {
+  const actorCanonical = normalizeOfficeNameAlias(actorOfficeName);
+  const historyList = Array.isArray(doc?.document_history)
+    ? doc.document_history
+    : Array.isArray(doc?.history)
+    ? doc.history
+    : [];
+
+  for (let i = historyList.length - 1; i >= 0; i -= 1) {
+    const entry = historyList[i];
+    const officeRaw =
+      entry?.office?.office_name ||
+      entry?.office_name ||
+      (typeof entry?.office === 'string' ? entry.office : null);
+    const canonical = normalizeOfficeNameAlias(officeRaw);
+    if (canonical && canonical !== actorCanonical) {
+      return canonical;
+    }
+  }
+  return 'College Secretary';
+}
+
 const AccessControlService = {
   /**
    * PB-02 Acceptance Criteria:
@@ -225,6 +252,8 @@ const AccessControlService = {
         docs = docs.filter((d) => d.current_status === 'Ready_for_Release');
       } else if (q === 'returned') {
         docs = docs.filter((d) => d.current_status === 'Returned');
+      } else if (q === 'deferred') {
+        docs = docs.filter((d) => d.current_status === 'Deferred');
       } else if (q === 'rejected') {
         docs = docs.filter((d) => d.current_status === 'Rejected');
       } else if (q === 'ids_handoff' || q === 'ids') {
@@ -243,6 +272,8 @@ const AccessControlService = {
         docs = docs.filter((d) => d.current_status === 'Ready_for_Release');
       } else if (s === 'returned') {
         docs = docs.filter((d) => d.current_status === 'Returned');
+      } else if (s === 'deferred') {
+        docs = docs.filter((d) => d.current_status === 'Deferred');
       } else if (s === 'rejected') {
         docs = docs.filter((d) => d.current_status === 'Rejected');
       } else if (s === 'released') {
@@ -321,6 +352,7 @@ const AccessControlService = {
         in_review: 'under_review',
         under_review: 'under_review',
         returned: 'returned',
+        deferred: 'deferred',
         rejected: 'rejected',
         with_external: 'with_external_office',
         external: 'with_external_office',
@@ -688,6 +720,7 @@ const AccessControlService = {
     );
     const ready_for_release = allDocs.filter((d) => d.current_status === 'Ready_for_Release');
     const returned = allDocs.filter((d) => d.current_status === 'Returned');
+    const deferred = allDocs.filter((d) => d.current_status === 'Deferred');
     const rejected = allDocs.filter((d) => d.current_status === 'Rejected');
     const released = allDocs.filter((d) => d.current_status === 'Released');
     const ids_handoff = allDocs.filter((d) => d.origin === 'IDS');
@@ -710,6 +743,7 @@ const AccessControlService = {
     in_review.sort(fifoQueueSort);
     ready_for_release.sort(fifoQueueSort);
     returned.sort(fifoQueueSort);
+    deferred.sort(fifoQueueSort);
     rejected.sort(fifoQueueSort);
     released.sort(fifoQueueSort);
     ids_handoff.sort(fifoQueueSort);
@@ -722,6 +756,7 @@ const AccessControlService = {
         in_review: in_review.length,
         ready_for_release: ready_for_release.length,
         returned: returned.length,
+        deferred: deferred.length,
         rejected: rejected.length,
         released: released.length,
         ids_handoff: ids_handoff.length,
@@ -738,6 +773,7 @@ const AccessControlService = {
         in_review,
         ready_for_release,
         returned,
+        deferred,
         rejected,
         released,
         ids_handoff,
@@ -778,6 +814,7 @@ const AccessControlService = {
     );
     const ready = allDocs.filter((d) => d.current_status === 'Ready_for_Release');
     const returned = allDocs.filter((d) => d.current_status === 'Returned');
+    const deferred = allDocs.filter((d) => d.current_status === 'Deferred');
     const rejected = allDocs.filter((d) => d.current_status === 'Rejected');
     const released = allDocs.filter((d) => d.current_status === 'Released');
     const overdueDocuments = allDocs
@@ -794,6 +831,7 @@ const AccessControlService = {
         inOfficeReview: inReview.length,
         readyToRelease: ready.length,
         returnedForRevision: returned.length,
+        deferredCount: deferred.length,
         disapprovedRejected: rejected.length,
         releasedCompleted: released.length,
         overdueCount: overdueDocuments.length,
@@ -1423,6 +1461,9 @@ const AccessControlService = {
     if (rawAction === 'return' || rawAction === 'returned') {
       canonicalAction = 'return';
       dbAction = 'Returned';
+    } else if (rawAction === 'defer' || rawAction === 'deferred') {
+      canonicalAction = 'defer';
+      dbAction = 'Deferred';
     } else if (
       rawAction === 'reject' ||
       rawAction === 'rejected' ||
@@ -1448,10 +1489,20 @@ const AccessControlService = {
       throw err;
     }
 
-    // PB-24 Acceptance Criterion: Final authority remains with designated personnel (College Dean / Chancellor)
-    if (canonicalAction === 'approve' && !FINAL_APPROVAL_ROLES.includes(user.role)) {
+    // Role-based approval & defer authority guard (Department Chairperson, College Dean, OVCAF, OVCSAS, Chancellor)
+    const canApproveRole =
+      FINAL_APPROVAL_ROLES.includes(user.role) || APPROVE_DEFER_ROLES.includes(user.role);
+    if (canonicalAction === 'approve' && !canApproveRole) {
       const err = new Error(
-        `Forbidden: Office '${actorOfficeName}' (${getRoleLabel(user.role, user.origin)}) is an endorsing office and cannot record final approval. Final authority remains with designated personnel (College Dean or Chancellor).`
+        `Forbidden: Office '${actorOfficeName}' (${getRoleLabel(user.role, user.origin)}) is an endorsing office and cannot record approval.`
+      );
+      err.status = 403;
+      throw err;
+    }
+
+    if (canonicalAction === 'defer' && !APPROVE_DEFER_ROLES.includes(user.role)) {
+      const err = new Error(
+        `Forbidden: Role '${getRoleLabel(user.role, user.origin)}' is not authorized to defer documents.`
       );
       err.status = 403;
       throw err;
@@ -1473,6 +1524,15 @@ const AccessControlService = {
     if (dbAction === 'Returned' && !cleanRemarks) {
       const err = new Error(
         'Reason is required when returning a document for revision. Please explain what needs to be corrected.'
+      );
+      err.status = 400;
+      throw err;
+    }
+
+    // Deferral requirement: Reason is required when deferring a document
+    if (dbAction === 'Deferred' && !cleanRemarks) {
+      const err = new Error(
+        'Reason is required when deferring a document. Please explain why the document is being deferred.'
       );
       err.status = 400;
       throw err;
@@ -1506,19 +1566,29 @@ const AccessControlService = {
       throw err;
     }
 
-    const isTerminalOrReturn = dbAction === 'Returned' || dbAction === 'Rejected';
-    const defaultNextOffice =
-      dbAction === 'Approved'
-        ? 'College Secretary'
-        : getDefaultNextOfficeForEndorsement(user.role, doc.origin, requesterRole, canonicalAction, doc);
-    const targetOffice = isTerminalOrReturn ? null : (transitionValidation.targetOffice || requestedTargetOffice || defaultNextOffice);
+    const isTerminalOrReturn =
+      dbAction === 'Returned' || dbAction === 'Rejected' || dbAction === 'Deferred';
+    const defaultNextOffice = getDefaultNextOfficeForEndorsement(
+      user.role,
+      doc.origin,
+      requesterRole,
+      canonicalAction,
+      doc
+    );
+    const targetOffice = isTerminalOrReturn
+      ? null
+      : transitionValidation.targetOffice || requestedTargetOffice || defaultNextOffice;
     const nextOfficeId = isTerminalOrReturn ? null : await UserModel.getOfficeIdByName(targetOffice);
     const actorOfficeId = await UserModel.getOfficeIdByName(actorOfficeName);
+    const previousHandlerOffice =
+      dbAction === 'Deferred' ? resolvePreviousHandlerOffice(doc, actorOfficeName) : null;
 
     await DocumentModel.update(docId, {
       current_status:
         dbAction === 'Returned'
           ? 'Returned'
+          : dbAction === 'Deferred'
+          ? 'Deferred'
           : dbAction === 'Rejected'
           ? 'Rejected'
           : 'Under_Review',
@@ -1529,6 +1599,8 @@ const AccessControlService = {
       cleanRemarks ||
       (dbAction === 'Endorsed' && targetOffice
         ? `Endorsed to ${targetOffice} by ${getRoleLabel(user.role, user.origin)} (${actorOfficeName}).`
+        : dbAction === 'Approved' && targetOffice && targetOffice !== 'College Secretary'
+        ? `Approved by ${getRoleLabel(user.role, user.origin)} (${actorOfficeName}) and routed to ${targetOffice}.`
         : `${dbAction} by ${getRoleLabel(user.role, user.origin)} (${actorOfficeName}).`);
 
     // PB-24 Acceptance Criterion: Action, remarks, actor and timestamp are saved in Document_History
@@ -1548,15 +1620,65 @@ const AccessControlService = {
       actorId: user.id,
       actorName: user.name,
       actorRole: user.role,
+      actorRoleLabel: getRoleLabel(user.role, user.origin),
       officeId: actorOfficeId,
       office: actorOfficeName,
       timestamp: historyEntry.action_timestamp,
       revisionNo: doc.current_revision_no,
       nextOffice: isTerminalOrReturn ? null : targetOffice,
+      ...(previousHandlerOffice ? { previousHandlerOffice } : {}),
     };
 
     let notification = null;
-    if (dbAction === 'Returned' || dbAction === 'Rejected') {
+    if (dbAction === 'Deferred') {
+      const pref = await DocumentModel.getNotificationPreference(doc.requester_id);
+      const rawNotif = await DocumentModel.createNotification({
+        recipientId: doc.requester_id,
+        documentId: docId,
+        notificationType: 'Return_Alert',
+        deliveryMethod: pref.deliveryMethod,
+        title: `Document Deferred: ${doc.title}`,
+        message: `Your request (${doc.control_number}) was deferred by ${user.name || actorOfficeName} (${actorOfficeName}). Reason: ${cleanRemarks}`,
+      });
+
+      notification = {
+        ...rawNotif,
+        preference: pref.preference,
+        channels: pref.channels,
+        reason: cleanRemarks,
+        deferredByOffice: actorOfficeName,
+        previousHandlerOffice,
+      };
+
+      if (pref.receive_email) {
+        const reqUser = await UserModel.findById(doc.requester_id).catch(() => null);
+        if (reqUser?.email && typeof EmailService.sendReturnForRevisionEmail === 'function') {
+          await EmailService.sendReturnForRevisionEmail({
+            to: reqUser.email,
+            name: reqUser.name,
+            controlNumber: doc.control_number,
+            title: `[Deferred] ${doc.title}`,
+            returnedByOffice: actorOfficeName,
+            remarks: `Deferred by ${user.name || actorOfficeName}: ${cleanRemarks}`,
+            documentId: docId,
+            recipientId: doc.requester_id,
+          }).catch(() => null);
+        }
+      }
+
+      if (previousHandlerOffice) {
+        await notifyOfficeUsers({
+          officeName: previousHandlerOffice,
+          documentId: docId,
+          controlNumber: doc.control_number,
+          docTitle: doc.title,
+          title: `Document Deferred by ${actorOfficeName}: ${doc.control_number}`,
+          message: `${user.name || actorOfficeName} (${actorOfficeName}) deferred "${doc.title}" (${doc.control_number}). Reason: ${cleanRemarks}`,
+          actionLabel: 'Review Deferred Document',
+          excludeUserIds: [user.id, doc.requester_id],
+        });
+      }
+    } else if (dbAction === 'Returned' || dbAction === 'Rejected') {
       const pref = await DocumentModel.getNotificationPreference(doc.requester_id);
       const isReturned = dbAction === 'Returned';
       const rawNotif = await DocumentModel.createNotification({
@@ -1611,19 +1733,24 @@ const AccessControlService = {
         }
       }
     } else if (targetOffice) {
-      const isFinalApproved = dbAction === 'Approved';
+      const isFinalToSecretary = dbAction === 'Approved' && targetOffice === 'College Secretary';
+      const isStageApproval = dbAction === 'Approved' && targetOffice !== 'College Secretary';
       await notifyOfficeUsers({
         officeName: targetOffice,
         documentId: docId,
         controlNumber: doc.control_number,
         docTitle: doc.title,
-        title: isFinalApproved
+        title: isFinalToSecretary
           ? `Approved & Ready to Process: ${doc.control_number}`
+          : isStageApproval
+          ? `Document Approved & Routed to ${targetOffice}: ${doc.control_number}`
           : `Document Endorsed to ${targetOffice}: ${doc.control_number}`,
-        message: isFinalApproved
+        message: isFinalToSecretary
           ? `${actorOfficeName} approved "${doc.title}" (${doc.control_number}) and returned it to ${targetOffice} for release processing.`
+          : isStageApproval
+          ? `${actorOfficeName} approved "${doc.title}" (${doc.control_number}) and routed it to ${targetOffice} for the next approval stage.`
           : `${actorOfficeName} endorsed "${doc.title}" (${doc.control_number}) to ${targetOffice} for review.`,
-        actionLabel: isFinalApproved ? 'Prepare for Release' : 'Review & Endorse',
+        actionLabel: isFinalToSecretary ? 'Prepare for Release' : 'Review & Approve',
         excludeUserIds: [user.id, doc.requester_id],
       });
     }
@@ -1653,6 +1780,22 @@ const AccessControlService = {
       recordedDecision,
       ...(notification ? { notification } : {}),
     };
+  },
+
+  /**
+   * Dedicated method for approving an assigned document and routing to the next designated workflow stage
+   * (Department Chairperson, College Dean, OVCAF, OVCSAS, Chancellor).
+   */
+  async approveDocument(user, docId, payload = {}) {
+    return this.reviewDocument(user, docId, { ...payload, action: 'approve' });
+  },
+
+  /**
+   * Dedicated method for deferring an assigned document with a required reason
+   * (Department Chairperson, College Dean, OVCAF, OVCSAS).
+   */
+  async deferDocument(user, docId, payload = {}) {
+    return this.reviewDocument(user, docId, { ...payload, action: 'defer' });
   },
 
   /**
@@ -1695,22 +1838,66 @@ const AccessControlService = {
       throw err;
     }
 
-    if (doc.current_status !== 'Rejected') {
+    if (doc.current_status !== 'Rejected' && doc.current_status !== 'Deferred') {
       const err = new Error(
-        `Bad Request: Only rejected documents can be reopened (current status: '${doc.current_status}').`
+        `Bad Request: Only rejected or deferred documents can be reopened (current status: '${doc.current_status}').`
       );
       err.status = 400;
       throw err;
     }
 
+    const isDeferred = doc.current_status === 'Deferred';
     const rawReason = payload.reason ?? payload.remarks ?? payload.reasons ?? '';
     const cleanReason = String(rawReason).trim();
-    if (!cleanReason) {
+    if (!isDeferred && !cleanReason) {
       const err = new Error(
         'Reason is required when reopening a rejected document.'
       );
       err.status = 400;
       throw err;
+    }
+
+    if (isDeferred) {
+      const targetOfficeName =
+        normalizeOfficeNameAlias(
+          payload.nextOfficeName ||
+            payload.targetOfficeName ||
+            doc.deferInfo?.office ||
+            'Department Chairperson'
+        ) || 'Department Chairperson';
+      const targetOfficeId = await UserModel.getOfficeIdByName(targetOfficeName);
+      const actorOfficeId = await UserModel.getOfficeIdByName(
+        ROLE_TO_OFFICE_NAME[user.role] || 'College Secretary'
+      );
+
+      await DocumentModel.update(docId, {
+        current_status: 'Under_Review',
+        current_office_id: targetOfficeId || actorOfficeId,
+      });
+
+      await DocumentModel.addHistory({
+        document_id: docId,
+        revision_no: doc.current_revision_no,
+        action_by_user_id: user.id,
+        action_office_id: targetOfficeId || actorOfficeId,
+        action_type: 'Routed',
+        action_remarks: cleanReason
+          ? `Resumed Deferred Document (${getRoleLabel(user.role, user.origin)}): ${cleanReason}`
+          : `Deferred document resumed for review at ${targetOfficeName} by ${getRoleLabel(user.role, user.origin)}.`,
+      });
+
+      await notifyOfficeUsers({
+        officeName: targetOfficeName,
+        documentId: docId,
+        controlNumber: doc.control_number,
+        docTitle: doc.title,
+        title: `Deferred Document Resumed for Review: ${doc.control_number}`,
+        message: `${user.name || getRoleLabel(user.role, user.origin)} resumed deferred document "${doc.title}" (${doc.control_number}) for review at ${targetOfficeName}.`,
+        actionLabel: 'Review & Approve',
+        excludeUserIds: [user.id, doc.requester_id],
+      });
+
+      return DocumentModel.findById(docId);
     }
 
     const secOfficeId = await UserModel.getOfficeIdByName('College Secretary');
@@ -2141,10 +2328,10 @@ const AccessControlService = {
       throw err;
     }
 
-    // REQ-SUB-7: The system shall not allow a requester to change a submitted request unless it has been returned.
-    if (doc.current_status !== 'Returned') {
+    // REQ-SUB-7: The system shall not allow a requester to change a submitted request unless it has been returned or deferred.
+    if (doc.current_status !== 'Returned' && doc.current_status !== 'Deferred') {
       const err = new Error(
-        `Forbidden: Document '${doc.control_number}' is currently '${doc.current_status}' and cannot be edited. Edits are only permitted when a document is returned for corrections.`
+        `Forbidden: Document '${doc.control_number}' is currently '${doc.current_status}' and cannot be edited. Edits are only permitted when a document is returned or deferred.`
       );
       err.status = 403;
       throw err;
@@ -2188,9 +2375,9 @@ const AccessControlService = {
       throw err;
     }
 
-    if (doc.current_status !== 'Returned') {
+    if (doc.current_status !== 'Returned' && doc.current_status !== 'Deferred') {
       const err = new Error(
-        `Forbidden: Document '${doc.control_number}' is not waiting for corrections (status: '${doc.current_status}'). Only returned documents can be resubmitted.`
+        `Forbidden: Document '${doc.control_number}' is not waiting for corrections (status: '${doc.current_status}'). Only returned or deferred documents can be resubmitted.`
       );
       err.status = 403;
       throw err;
@@ -2277,6 +2464,8 @@ const AccessControlService = {
       timeWaitingMs: doc.timeWaitingMs || 0,
       returnReason: doc.returnReason,
       returnInfo: doc.returnInfo,
+      deferReason: doc.deferReason,
+      deferInfo: doc.deferInfo,
       rejectionReason: doc.rejectionReason,
       rejectionInfo: doc.rejectionInfo,
       history: doc.history || doc.document_history || [],

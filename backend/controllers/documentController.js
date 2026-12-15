@@ -1004,6 +1004,52 @@ const DocumentController = {
   },
 
   /**
+   * POST /api/documents/:id/approve
+   * Role-based document approval (Department Chairperson, College Dean, OVCAF, OVCSAS, Chancellor)
+   * Routes automatically to the next designated workflow stage without skipping stages.
+   */
+  async approveDocument(req, res, next) {
+    try {
+      const updated = await AccessControlService.approveDocument(
+        req.user,
+        req.params.id,
+        { ...(req.body || {}), _uploadedSignature: req.uploadedFile || req.file || null }
+      );
+      res.json({
+        message: 'Document approved and routed to the next stage.',
+        document: updated,
+        decision: updated?.recordedDecision || updated?.lastDecision || null,
+        signature: updated?.recordedSignature || null,
+        notification: updated?.notification || null,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * POST /api/documents/:id/defer
+   * Role-based document deferral with required reason (Department Chairperson, College Dean, OVCAF, OVCSAS)
+   */
+  async deferDocument(req, res, next) {
+    try {
+      const updated = await AccessControlService.deferDocument(
+        req.user,
+        req.params.id,
+        req.body || {}
+      );
+      res.json({
+        message: 'Document deferred successfully.',
+        document: updated,
+        decision: updated?.recordedDecision || updated?.lastDecision || null,
+        notification: updated?.notification || null,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
    * POST /api/documents/:id/return
    * PB-22: Return a request with required reason (Assigned Reviewer or Secretary)
    */
