@@ -445,82 +445,103 @@
   will-change: transform, opacity;
 }
 
-/* ---- Login Isometric Stack: Slinky Spring Motion ---------------------- */
-@keyframes slinky-stack-float {
-  0%, 100% {
-    transform: translateY(-6px);
-    animation-timing-function: cubic-bezier(0.45, 0.05, 0.55, 0.95);
+/* ---- Login Isometric Stack: Sequential Accordion / Slinky Motion ------
+   Going UP (0% -> 50%): Top stack rises first, pulling Sheets 1 -> 2 -> 3 -> 4.
+   Going DOWN (50% -> 100%): Bottom Sheet 4 drops first, pulling Sheets 3 -> 2 -> 1 -> Top stack.
+   Each layer uses a smooth ease-in departure with a long, pronounced ease-out settle. */
+@keyframes slinky-layer-0 {
+  0% {
+    transform: translateY(16px);
+    animation-timing-function: cubic-bezier(0.42, 0, 0.08, 1);
   }
-  50% {
-    transform: translateY(4px);
-    animation-timing-function: cubic-bezier(0.45, 0.05, 0.55, 0.95);
+  28%, 72% {
+    transform: translateY(-18px);
+    animation-timing-function: cubic-bezier(0.42, 0, 0.08, 1);
+  }
+  100% {
+    transform: translateY(16px);
   }
 }
 
-@keyframes slinky-sheet-spring {
-  0% {
-    transform: translateY(var(--slinky-rest, 0px));
-    animation-timing-function: cubic-bezier(0.55, 0, 0.45, 1);
+@keyframes slinky-layer-1 {
+  0%, 5.5% {
+    transform: translateY(16px);
+    animation-timing-function: cubic-bezier(0.42, 0, 0.08, 1);
   }
-  46% {
-    transform: translateY(var(--slinky-down, 20px));
-    animation-timing-function: cubic-bezier(0.32, 0, 0.24, 1);
+  33.5%, 66.5% {
+    transform: translateY(-18px);
+    animation-timing-function: cubic-bezier(0.42, 0, 0.08, 1);
   }
-  74% {
-    transform: translateY(var(--slinky-peak, -12px));
-    animation-timing-function: cubic-bezier(0.45, 0.05, 0.55, 0.95);
+  94.5%, 100% {
+    transform: translateY(16px);
   }
-  88% {
-    transform: translateY(var(--slinky-rebound, -6px));
-    animation-timing-function: cubic-bezier(0.45, 0.05, 0.55, 0.95);
+}
+
+@keyframes slinky-layer-2 {
+  0%, 11% {
+    transform: translateY(16px);
+    animation-timing-function: cubic-bezier(0.42, 0, 0.08, 1);
   }
-  100% {
-    transform: translateY(var(--slinky-rest, 0px));
+  39%, 61% {
+    transform: translateY(-18px);
+    animation-timing-function: cubic-bezier(0.42, 0, 0.08, 1);
+  }
+  89%, 100% {
+    transform: translateY(16px);
+  }
+}
+
+@keyframes slinky-layer-3 {
+  0%, 16.5% {
+    transform: translateY(16px);
+    animation-timing-function: cubic-bezier(0.42, 0, 0.08, 1);
+  }
+  44.5%, 55.5% {
+    transform: translateY(-18px);
+    animation-timing-function: cubic-bezier(0.42, 0, 0.08, 1);
+  }
+  83.5%, 100% {
+    transform: translateY(16px);
+  }
+}
+
+@keyframes slinky-layer-4 {
+  0%, 22% {
+    transform: translateY(16px);
+    animation-timing-function: cubic-bezier(0.42, 0, 0.08, 1);
+  }
+  50% {
+    transform: translateY(-18px);
+    animation-timing-function: cubic-bezier(0.42, 0, 0.08, 1);
+  }
+  78%, 100% {
+    transform: translateY(16px);
   }
 }
 
 .animate-slinky-stack {
-  animation: slinky-stack-float 3.8s infinite;
-  animation-delay: -1.8s;
+  animation: slinky-layer-0 5s infinite;
   will-change: transform;
 }
 
 .animate-slinky-sheet {
-  animation: slinky-sheet-spring 3.8s infinite;
-  animation-delay: var(--slinky-delay, 0s);
   will-change: transform;
 }
 
 .slinky-sheet-1 {
-  --slinky-rest: -7px;
-  --slinky-down: 13px;
-  --slinky-peak: -9px;
-  --slinky-rebound: -5px;
-  --slinky-delay: -1.38s;
+  animation: slinky-layer-1 5s infinite;
 }
 
 .slinky-sheet-2 {
-  --slinky-rest: -9.5px;
-  --slinky-down: 20.5px;
-  --slinky-peak: -12.5px;
-  --slinky-rebound: -6.6px;
-  --slinky-delay: -0.92s;
+  animation: slinky-layer-2 5s infinite;
 }
 
 .slinky-sheet-3 {
-  --slinky-rest: -12px;
-  --slinky-down: 28px;
-  --slinky-peak: -16px;
-  --slinky-rebound: -8.1px;
-  --slinky-delay: -0.46s;
+  animation: slinky-layer-3 5s infinite;
 }
 
 .slinky-sheet-4 {
-  --slinky-rest: -14.5px;
-  --slinky-down: 35.5px;
-  --slinky-peak: -19.5px;
-  --slinky-rebound: -9.6px;
-  --slinky-delay: 0s;
+  animation: slinky-layer-4 5s infinite;
 }
 
 /* ---- Reusable utilities built only from tokens ------------------------ */
