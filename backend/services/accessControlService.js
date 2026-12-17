@@ -2759,6 +2759,7 @@ const AccessControlService = {
     });
 
     return {
+      document: doc,
       attachment,
       ...file,
       fileName: attachment.file_name || file.fileName,

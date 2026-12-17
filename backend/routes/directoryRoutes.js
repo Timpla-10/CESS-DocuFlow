@@ -14,6 +14,7 @@ router.use(verifyUser);
 router.get('/', DirectoryController.browseDirectory);
 router.get('/faculty', DirectoryController.browseDirectory);
 router.post('/faculty', DirectoryController.createFacultyListing);
+router.get('/faculty/:id/signatory', DirectoryController.getFacultySignatory);
 router.get('/faculty/:id', DirectoryController.getFacultyDetail);
 router.put('/faculty/:id', DirectoryController.updateFacultyListing);
 router.delete('/faculty/:id', DirectoryController.deleteFacultyListing);

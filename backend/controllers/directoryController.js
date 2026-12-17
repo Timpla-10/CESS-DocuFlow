@@ -1,6 +1,7 @@
 const DirectoryModel = require('../models/directoryModel');
 const UserModel = require('../models/userModel');
 const FileStorageService = require('../services/fileStorageService');
+const { UUID_RE, resolveFacultyPreparedBy } = require('../utils/facultySignatory');
 const {
   ROLES,
   normalizeUnit,
@@ -14,21 +15,13 @@ const {
 
 async function resolveSyllabusPreparedBy(faculty) {
   if (!faculty) return null;
-  let userRecord = null;
-  try {
-    if (faculty.userId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(faculty.userId))) {
-      userRecord = await UserModel.findById(faculty.userId);
-    }
-    if (!userRecord && faculty.email) {
-      userRecord = await UserModel.findByEmail(faculty.email);
-    }
-  } catch {
-    // Graceful fallback to directory faculty metadata if user lookup fails
-  }
-  const name = String(userRecord?.name || faculty.name || '').trim();
-  const signatureUrl = userRecord?.signatureUrl || userRecord?.signature_url || null;
-  if (!name && !signatureUrl) return null;
-  return { name, signatureUrl };
+  return resolveFacultyPreparedBy({
+    userId: faculty.userId || null,
+    email: faculty.email || null,
+    fallbackName: faculty.name || '',
+    roleHint: ROLES.FACULTY,
+    requireFacultyRole: false,
+  });
 }
 
 function formatSyllabusWithLinks(syllabus) {
@@ -213,6 +206,66 @@ const DirectoryController = {
     } catch (err) {
       console.error('getFacultyDetail error:', err);
       return res.status(500).json({ error: 'Failed to retrieve faculty detail.' });
+    }
+  },
+
+  /**
+   * GET /api/directory/faculty/:id/signatory
+   * Returns a Faculty member's printed name and Account Settings uploaded signature
+   * for display in the "Prepared by" section of faculty documents (TOS, Class Records,
+   * Credentials, local Syllabi, etc.). Accepts either a directory faculty ID or a user UUID.
+   */
+  async getFacultySignatory(req, res) {
+    try {
+      const { id } = req.params;
+      const targetId = String(id || '').trim();
+      if (!targetId) {
+        return res.status(400).json({ error: 'Faculty identifier is required.' });
+      }
+
+      let directoryEntry = null;
+      try {
+        directoryEntry = await DirectoryModel.findFacultyById(targetId);
+      } catch {
+        directoryEntry = null;
+      }
+
+      let userRecord = null;
+      const lookupUserId = directoryEntry?.userId || (UUID_RE.test(targetId) ? targetId : null);
+      if (lookupUserId && UUID_RE.test(String(lookupUserId))) {
+        userRecord = await UserModel.findById(String(lookupUserId)).catch(() => null);
+      }
+      if (!userRecord && directoryEntry?.email) {
+        userRecord = await UserModel.findByEmail(directoryEntry.email).catch(() => null);
+      }
+
+      if (!directoryEntry && (!userRecord || userRecord.role !== ROLES.FACULTY)) {
+        return res.status(404).json({ error: 'Faculty member not found.' });
+      }
+
+      const facUnit = directoryEntry
+        ? getFacultyUnit(directoryEntry)
+        : normalizeUnit(userRecord?.origin) || 'CESS';
+      const isSelf = Boolean(
+        req.user?.id &&
+          ((userRecord?.id && String(userRecord.id) === String(req.user.id)) ||
+            (directoryEntry?.userId && String(directoryEntry.userId) === String(req.user.id)))
+      );
+      if (!isSelf && !canViewDirectoryUnit(req.user, facUnit)) {
+        return res.status(403).json({
+          error: `Forbidden: Your role (${req.user.roleLabel || req.user.role}) cannot access ${facUnit} faculty signatory details.`,
+        });
+      }
+
+      const name = String(userRecord?.name || directoryEntry?.name || '').trim();
+      const signatureUrl = userRecord?.signatureUrl || userRecord?.signature_url || null;
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json({
+        preparedBy: name || signatureUrl ? { name, signatureUrl } : null,
+      });
+    } catch (err) {
+      console.error('getFacultySignatory error:', err);
+      return res.status(500).json({ error: 'Failed to retrieve faculty signatory details.' });
     }
   },
 

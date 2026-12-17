@@ -140,7 +140,8 @@ router.put('/:id', DocumentController.editDocument);
 // PB-18 / REQ-SUB-8: Resubmit returned document with new revision
 router.post('/:id/resubmit', requireAction('resubmit_document'), DocumentController.resubmitDocument);
 
-// Official E-Signatures attached to document routing decisions
+// Official E-Signatures attached to document routing decisions & faculty requester signatory
+router.get('/:id/signatory', DocumentController.getDocumentSignatory);
 router.get('/:id/signatures', DocumentController.getDocumentSignatures);
 router.post('/:id/signatures', optionalSingleFile(['signature', 'file', 'image']), DocumentController.addDocumentSignature);
 router.get('/:id/signatures/:signatureId/preview', DocumentController.previewDocumentSignature);

@@ -2,7 +2,25 @@ const AccessControlService = require('../services/accessControlService');
 const DocumentTypeModel = require('../models/documentTypeModel');
 const DocumentModel = require('../models/documentModel');
 const FileStorageService = require('../services/fileStorageService');
+const { resolveFacultyPreparedBy } = require('../utils/facultySignatory');
 const { ROLES } = require('../utils/roles');
+
+async function resolveDocumentFacultyPreparedBy(doc) {
+  if (!doc) return null;
+  const requester = doc.requester || null;
+  const requesterId = doc.requester_id || doc.requesterId || requester?.id || requester?.user_id || null;
+  const requesterEmail = doc.requester_email || doc.requesterEmail || requester?.email || null;
+  const requesterName = doc.requester_name || doc.requesterName || requester?.name || '';
+  const roleHint = doc.requester_role || doc.requesterRole || requester?.role || null;
+
+  return resolveFacultyPreparedBy({
+    userId: requesterId,
+    email: requesterEmail,
+    fallbackName: requesterName,
+    roleHint,
+    requireFacultyRole: true,
+  });
+}
 
 function assertUserCanAccessDocType(user, owningType) {
   if (!user || !owningType) return;
@@ -1405,8 +1423,27 @@ const DocumentController = {
   },
 
   /**
+   * GET /api/documents/:id/signatory
+   * Returns the owning Faculty requester's printed name and Account Settings signature image
+   * for display in the "Prepared by" section of faculty document previews.
+   * Returns `{ preparedBy: null }` for non-faculty (e.g. student) requests.
+   */
+  async getDocumentSignatory(req, res, next) {
+    try {
+      const doc = await AccessControlService.getDocumentByIdForUser(req.user, req.params.id);
+      const preparedBy = await resolveDocumentFacultyPreparedBy(doc);
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.json({ preparedBy: preparedBy || null });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
    * GET /api/documents/:id/attachments/:attachmentId/preview
-   * Authorized inline preview of uploaded PDF/DOC/DOCX/image document attachments (renders `.docx` as HTML)
+   * Authorized inline preview of uploaded PDF/DOC/DOCX/image document attachments (renders `.docx` as HTML).
+   * For Faculty-submitted documents, automatically injects the Faculty's Account Settings signature & printed name
+   * into the "Prepared by" section of rendered `.docx` previews.
    */
   async previewAttachment(req, res, next) {
     try {
@@ -1415,11 +1452,13 @@ const DocumentController = {
         req.params.id,
         req.params.attachmentId
       );
+      const preparedBy = await resolveDocumentFacultyPreparedBy(file.document);
       return FileStorageService.streamPreviewResponse(res, {
         buffer: file.buffer,
         mimeType: file.mimeType,
         fileName: file.fileName,
         raw: req.query.raw === 'true',
+        preparedBy,
       });
     } catch (err) {
       next(err);

@@ -57,28 +57,38 @@ function buildPreparedBySignatoryHtml(preparedBy, { includeName = true } = {}) {
   return `<div class="doc-prepared-signatory">${sigHtml}${nameHtml}</div>`;
 }
 
-function injectPreparedByIntoCellParts(cellParts, preparedBy) {
-  if (!preparedBy || !Array.isArray(cellParts) || cellParts.length === 0) {
-    return { injected: false, parts: cellParts };
+const PREPARED_BY_LABEL_RE = /^prepared\s+by\s*:?/i;
+const ALT_FACULTY_SIGNATORY_LABEL_RE = /^(?:submitted|requested)\s+by\s*:?/i;
+const OTHER_SIGNATORY_LABEL_RE =
+  /^(?:reviewed|approved|noted|endorsed|checked|verified|concurred|recommending\s+approval)\s*(?:by)?\s*:?/i;
+const ROLE_OR_DATE_LINE_RE =
+  /^(?:faculty|instructor|professor|teacher|requester|proponent|date(?:\s+signed)?\s*:)/i;
+const BLANK_LINE_PLACEHOLDER_RE = /^[_\-\u2013\u2014.\s]{4,}$/;
+
+function injectPreparedByIntoParts(parts, preparedBy, { labelRe = PREPARED_BY_LABEL_RE, stopAtTables = false } = {}) {
+  if (!preparedBy || !Array.isArray(parts) || parts.length === 0) {
+    return { injected: false, parts };
   }
-  const plains = cellParts.map(htmlToPlainText);
-  const labelIdx = plains.findIndex((txt) => /^prepared\s+by\s*:?/i.test(txt));
+  const plains = parts.map((part) => {
+    if (stopAtTables && /<div class="table-scroll">|<table\b/i.test(part)) return '__TABLE__';
+    return htmlToPlainText(part);
+  });
+  const labelIdx = plains.findIndex((txt) => txt !== '__TABLE__' && labelRe.test(txt));
   if (labelIdx === -1) {
-    return { injected: false, parts: cellParts };
+    return { injected: false, parts };
   }
 
-  const nextParts = [...cellParts];
-  const isRoleOrDateLine = (txt) => /^(?:faculty|instructor|professor|teacher|date\s+signed\s*:)/i.test(txt);
-  const isBlankLinePlaceholder = (txt) => /^[_\-\u2013\u2014.\s]{4,}$/.test(txt);
+  const nextParts = [...parts];
 
-  // Look for a blank signature placeholder line (e.g. "____________________________________") after "Prepared by:"
+  // Look for a blank signature placeholder line (e.g. "____________________________________") after the label
   let placeholderIdx = -1;
   let existingNameIdx = -1;
   for (let i = labelIdx + 1; i < plains.length; i += 1) {
     const txt = plains[i];
     if (!txt) continue;
-    if (isRoleOrDateLine(txt)) break;
-    if (isBlankLinePlaceholder(txt)) {
+    if (txt === '__TABLE__') break;
+    if (OTHER_SIGNATORY_LABEL_RE.test(txt) || ROLE_OR_DATE_LINE_RE.test(txt)) break;
+    if (BLANK_LINE_PLACEHOLDER_RE.test(txt)) {
       placeholderIdx = i;
       break;
     }
@@ -93,16 +103,20 @@ function injectPreparedByIntoCellParts(cellParts, preparedBy) {
   }
 
   if (existingNameIdx !== -1) {
-    // Faculty already typed their name in the Word cell; place their signature directly above it without duplicating the name
+    // Faculty already typed their name; place their signature directly above it without duplicating the name
     const sigOnly = buildPreparedBySignatoryHtml(preparedBy, { includeName: false });
     if (sigOnly) nextParts.splice(existingNameIdx, 0, sigOnly);
     return { injected: true, parts: nextParts };
   }
 
-  // No placeholder or name between "Prepared by:" and "Faculty" -> insert signature + name right after "Prepared by:"
+  // No placeholder or name between label and role/date -> insert signature + name right after label
   const block = buildPreparedBySignatoryHtml(preparedBy, { includeName: true });
   if (block) nextParts.splice(labelIdx + 1, 0, block);
   return { injected: true, parts: nextParts };
+}
+
+function injectPreparedByIntoCellParts(cellParts, preparedBy, labelRe = PREPARED_BY_LABEL_RE) {
+  return injectPreparedByIntoParts(cellParts, preparedBy, { labelRe, stopAtTables: false });
 }
 
 function escapeHtml(str) {
@@ -863,8 +877,12 @@ async function renderTable(tblEl, ctx) {
       }
 
       let finalCellParts = cellParts;
-      if (ctx.preparedBy && !ctx.nestedTable) {
-        const result = injectPreparedByIntoCellParts(cellParts, ctx.preparedBy);
+      if (ctx.preparedBy && !ctx.nestedTable && !ctx.preparedByInjected) {
+        const result = injectPreparedByIntoCellParts(
+          cellParts,
+          ctx.preparedBy,
+          ctx.preparedByLabelRe || PREPARED_BY_LABEL_RE
+        );
         if (result.injected) {
           ctx.preparedByInjected = true;
           finalCellParts = result.parts;
@@ -950,6 +968,10 @@ async function renderDocxBufferToFaithfulHtml(buffer, fileName = 'document.docx'
     : Math.min(Math.max(Math.round(pgW / 15), 820), 920);
 
   const preparedBy = sanitizePreparedBy(options?.preparedBy);
+  const bodyText = body.textContent || '';
+  const preparedByLabelRe = /prepared\s+by/i.test(bodyText)
+    ? PREPARED_BY_LABEL_RE
+    : ALT_FACULTY_SIGNATORY_LABEL_RE;
   const ctx = {
     zip,
     relsMap,
@@ -961,6 +983,7 @@ async function renderDocxBufferToFaithfulHtml(buffer, fileName = 'document.docx'
     nestedTable: false,
     skipDrawings: false,
     preparedBy,
+    preparedByLabelRe,
     preparedByInjected: false,
   };
 
@@ -1018,10 +1041,22 @@ async function renderDocxBufferToFaithfulHtml(buffer, fileName = 'document.docx'
     }
   }
 
+  let finalBodyParts = bodyParts;
+  if (preparedBy && !ctx.preparedByInjected) {
+    const bodyInjectResult = injectPreparedByIntoParts(finalBodyParts, preparedBy, {
+      labelRe: ctx.preparedByLabelRe,
+      stopAtTables: true,
+    });
+    if (bodyInjectResult.injected) {
+      ctx.preparedByInjected = true;
+      finalBodyParts = bodyInjectResult.parts;
+    }
+  }
+
   if (preparedBy && !ctx.preparedByInjected) {
     const fallbackSig = buildPreparedBySignatoryHtml(preparedBy, { includeName: true });
     if (fallbackSig) {
-      bodyParts.push(
+      finalBodyParts.push(
         `<section class="doc-prepared-fallback">` +
           `<p class="doc-prepared-fallback-label">Prepared by:</p>` +
           fallbackSig +
@@ -1031,7 +1066,7 @@ async function renderDocxBufferToFaithfulHtml(buffer, fileName = 'document.docx'
     }
   }
 
-  const bodyHtml = bodyParts.join('\n').trim();
+  const bodyHtml = finalBodyParts.join('\n').trim();
   if (!bodyHtml) return null;
 
   const safeTitle = escapeHtml(fileName || 'document.docx');
