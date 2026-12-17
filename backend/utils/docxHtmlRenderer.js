@@ -160,21 +160,44 @@ function fillDateSignedPart(partHtml, formattedDate) {
   return `<p class="doc-official-date">${escapeHtml(prefix)} <span class="doc-official-date-val">${escapeHtml(formattedDate)}</span></p>`;
 }
 
-function injectOfficialSignatoryIntoCellParts(cellParts, signedOfficialsByRole, injectedRoles) {
-  if (!signedOfficialsByRole || signedOfficialsByRole.size === 0 || !Array.isArray(cellParts) || cellParts.length === 0) {
+function buildInteractiveSignButtonHtml(role) {
+  const label = OFFICE_LABELS[role] || 'Official';
+  return (
+    `<div class="doc-sign-here-wrap">` +
+    `<button type="button" class="doc-sign-here-btn" data-sign-role="${escapeHtml(role)}">` +
+    `&#9997; Click to Sign Here (${escapeHtml(label)})` +
+    `</button></div>`
+  );
+}
+
+function injectOfficialSignatoryIntoCellParts(
+  cellParts,
+  signedOfficialsByRole,
+  injectedRoles,
+  interactiveSignRole = null
+) {
+  const hasSigned = Boolean(signedOfficialsByRole && signedOfficialsByRole.size > 0);
+  const hasInteractive = Boolean(
+    interactiveSignRole &&
+      ALLOWED_OFFICIAL_SIGNATORY_ROLES.includes(interactiveSignRole) &&
+      !signedOfficialsByRole?.has(interactiveSignRole)
+  );
+  if ((!hasSigned && !hasInteractive) || !Array.isArray(cellParts) || cellParts.length === 0) {
     return { injected: false, parts: cellParts };
   }
   const plains = cellParts.map(htmlToPlainText);
   const role = classifyOfficialRoleFromLines(plains);
-  if (!role || injectedRoles.has(role) || !signedOfficialsByRole.has(role)) {
+  if (!role || injectedRoles.has(role)) {
     return { injected: false, parts: cellParts };
   }
 
-  const official = signedOfficialsByRole.get(role);
-  const nextParts = [...cellParts];
-  const formattedDate = formatSignatoryDate(official.signedAt);
+  const isSignedTarget = Boolean(signedOfficialsByRole?.has(role));
+  const isInteractiveTarget = !isSignedTarget && hasInteractive && role === interactiveSignRole;
+  if (!isSignedTarget && !isInteractiveTarget) {
+    return { injected: false, parts: cellParts };
+  }
 
-  // Locate heading index (if present), blank underline placeholder, pre-typed name, and role/date lines
+  const nextParts = [...cellParts];
   const headingIdx = plains.findIndex((txt) => isOfficialHeadingLine(txt));
   const searchStart = headingIdx !== -1 ? headingIdx + 1 : 0;
 
@@ -198,6 +221,23 @@ function injectOfficialSignatoryIntoCellParts(cellParts, signedOfficialsByRole, 
       break;
     }
   }
+
+  if (isInteractiveTarget) {
+    const btnHtml = buildInteractiveSignButtonHtml(role);
+    if (placeholderIdx !== -1) {
+      nextParts.splice(placeholderIdx, 0, btnHtml);
+    } else if (existingNameIdx !== -1) {
+      nextParts.splice(existingNameIdx, 0, btnHtml);
+    } else {
+      const insertAt = headingIdx !== -1 ? headingIdx + 1 : roleLineIdx !== -1 ? roleLineIdx : nextParts.length;
+      nextParts.splice(insertAt, 0, btnHtml);
+    }
+    injectedRoles.add(role);
+    return { injected: true, interactive: true, role, parts: nextParts };
+  }
+
+  const official = signedOfficialsByRole.get(role);
+  const formattedDate = formatSignatoryDate(official.signedAt);
 
   // Fill blank Date Signed line if present in this cell
   if (formattedDate) {
@@ -231,15 +271,28 @@ function injectOfficialSignatoryIntoCellParts(cellParts, signedOfficialsByRole, 
   return { injected: true, role, parts: nextParts };
 }
 
-function injectOfficialSignatoriesIntoBodyParts(bodyParts, signedOfficialsByRole, injectedRoles) {
-  if (!signedOfficialsByRole || signedOfficialsByRole.size === 0 || !Array.isArray(bodyParts) || bodyParts.length === 0) {
+function injectOfficialSignatoriesIntoBodyParts(
+  bodyParts,
+  signedOfficialsByRole,
+  injectedRoles,
+  interactiveSignRole = null
+) {
+  const targetRoles = new Set(signedOfficialsByRole ? Array.from(signedOfficialsByRole.keys()) : []);
+  if (
+    interactiveSignRole &&
+    ALLOWED_OFFICIAL_SIGNATORY_ROLES.includes(interactiveSignRole) &&
+    !targetRoles.has(interactiveSignRole)
+  ) {
+    targetRoles.add(interactiveSignRole);
+  }
+  if (targetRoles.size === 0 || !Array.isArray(bodyParts) || bodyParts.length === 0) {
     return bodyParts;
   }
 
   let nextParts = [...bodyParts];
 
-  // Iterate through remaining uninjected signed officials and match standalone paragraph blocks
-  for (const [role, official] of signedOfficialsByRole.entries()) {
+  // Iterate through remaining uninjected roles and match standalone paragraph blocks
+  for (const role of targetRoles) {
     if (injectedRoles.has(role)) continue;
 
     const plains = nextParts.map((part) => {
@@ -252,7 +305,6 @@ function injectOfficialSignatoriesIntoBodyParts(bodyParts, signedOfficialsByRole
       if (!txt || txt === '__TABLE__') continue;
       if (!isOfficialHeadingLine(txt) && !isOfficialRoleLine(txt)) continue;
 
-      // Gather a contiguous window of up to 5 non-empty paragraphs (stopping at tables or other headings)
       const windowIndices = [i];
       if (isOfficialHeadingLine(txt)) {
         for (let j = i + 1; j < plains.length && windowIndices.length < 5; j += 1) {
@@ -262,7 +314,6 @@ function injectOfficialSignatoriesIntoBodyParts(bodyParts, signedOfficialsByRole
           windowIndices.push(j);
         }
       } else {
-        // Encountered role line directly — inspect up to 2 preceding non-empty paragraphs
         const prevIndices = [];
         for (let j = i - 1; j >= 0 && prevIndices.length < 2; j -= 1) {
           const prev = plains[j];
@@ -280,7 +331,12 @@ function injectOfficialSignatoriesIntoBodyParts(bodyParts, signedOfficialsByRole
       const sliceStart = windowIndices[0];
       const sliceEnd = windowIndices[windowIndices.length - 1];
       const subParts = nextParts.slice(sliceStart, sliceEnd + 1);
-      const res = injectOfficialSignatoryIntoCellParts(subParts, signedOfficialsByRole, injectedRoles);
+      const res = injectOfficialSignatoryIntoCellParts(
+        subParts,
+        signedOfficialsByRole,
+        injectedRoles,
+        interactiveSignRole
+      );
       if (res.injected) {
         nextParts = [
           ...nextParts.slice(0, sliceStart),
@@ -1070,11 +1126,16 @@ async function renderTable(tblEl, ctx) {
           finalCellParts = result.parts;
         }
       }
-      if (!cellWasPreparedBy && !ctx.nestedTable && ctx.signedOfficialsByRole?.size > 0) {
+      if (
+        !cellWasPreparedBy &&
+        !ctx.nestedTable &&
+        (ctx.signedOfficialsByRole?.size > 0 || ctx.interactiveSignRole)
+      ) {
         const officialRes = injectOfficialSignatoryIntoCellParts(
           finalCellParts,
           ctx.signedOfficialsByRole,
-          ctx.injectedOfficialRoles
+          ctx.injectedOfficialRoles,
+          ctx.interactiveSignRole
         );
         if (officialRes.injected) {
           finalCellParts = officialRes.parts;
@@ -1161,6 +1222,12 @@ async function renderDocxBufferToFaithfulHtml(buffer, fileName = 'document.docx'
 
   const preparedBy = sanitizePreparedBy(options?.preparedBy);
   const signedOfficialsByRole = sanitizeOfficialSignatories(options?.officialSignatories);
+  const rawInteractiveRole = String(options?.interactiveSignRole || '').trim().toLowerCase();
+  const interactiveSignRole =
+    ALLOWED_OFFICIAL_SIGNATORY_ROLES.includes(rawInteractiveRole) &&
+    !signedOfficialsByRole.has(rawInteractiveRole)
+      ? rawInteractiveRole
+      : null;
   const bodyText = body.textContent || '';
   const preparedByLabelRe = /prepared\s+by/i.test(bodyText)
     ? PREPARED_BY_LABEL_RE
@@ -1179,6 +1246,7 @@ async function renderDocxBufferToFaithfulHtml(buffer, fileName = 'document.docx'
     preparedByLabelRe,
     preparedByInjected: false,
     signedOfficialsByRole,
+    interactiveSignRole,
     injectedOfficialRoles: new Set(),
   };
 
@@ -1248,11 +1316,12 @@ async function renderDocxBufferToFaithfulHtml(buffer, fileName = 'document.docx'
     }
   }
 
-  if (ctx.signedOfficialsByRole?.size > 0) {
+  if (ctx.signedOfficialsByRole?.size > 0 || ctx.interactiveSignRole) {
     finalBodyParts = injectOfficialSignatoriesIntoBodyParts(
       finalBodyParts,
       ctx.signedOfficialsByRole,
-      ctx.injectedOfficialRoles
+      ctx.injectedOfficialRoles,
+      ctx.interactiveSignRole
     );
   }
 
@@ -1543,6 +1612,26 @@ async function renderDocxBufferToFaithfulHtml(buffer, fileName = 'document.docx'
       border: 1px solid #334155;
       background: #ffffff;
     }
+    .doc-sign-here-wrap {
+      margin: 6px 0;
+    }
+    .doc-sign-here-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 6px;
+      border: 1.5px dashed #4c2882;
+      background: #f5f3ff;
+      color: #4c2882;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .doc-sign-here-btn:hover {
+      background: #ede9fe;
+    }
   </style>
 </head>
 <body>
@@ -1555,6 +1644,11 @@ async function renderDocxBufferToFaithfulHtml(buffer, fileName = 'document.docx'
     <main class="sheet-body">${bodyHtml}</main>
     ${footerHtml}
   </article>
+  ${
+    ctx.interactiveSignRole
+      ? `<script>document.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('[data-sign-role]');if(b&&window.parent){window.parent.postMessage({type:'docuflow:sign-slot',role:b.getAttribute('data-sign-role')},'*');}});</script>`
+      : ''
+  }
 </body>
 </html>`;
 }

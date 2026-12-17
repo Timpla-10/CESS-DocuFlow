@@ -20,6 +20,56 @@ function isMissingTableError(error) {
   );
 }
 
+function sanitizePlacement(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const xPct = Number(raw.xPct);
+  const yPct = Number(raw.yPct);
+  if (!Number.isFinite(xPct) || !Number.isFinite(yPct)) return null;
+  const widthPct = Number.isFinite(Number(raw.widthPct))
+    ? Math.min(60, Math.max(10, Number(raw.widthPct)))
+    : 24;
+  const page = Number.isFinite(Number(raw.page)) ? Math.max(1, Math.floor(Number(raw.page))) : 1;
+  const attachmentId = raw.attachmentId ? String(raw.attachmentId).trim().slice(0, 120) : null;
+  return {
+    attachmentId,
+    page,
+    xPct: Math.round(Math.min(95, Math.max(0, xPct)) * 100) / 100,
+    yPct: Math.round(Math.min(95, Math.max(0, yPct)) * 100) / 100,
+    widthPct: Math.round(widthPct * 100) / 100,
+  };
+}
+
+function encodePlacementIntoUrl(baseUrl, placement) {
+  const safe = sanitizePlacement(placement);
+  if (!safe) return baseUrl;
+  const params = new URLSearchParams();
+  params.set('pg', String(safe.page));
+  params.set('x', String(safe.xPct));
+  params.set('y', String(safe.yPct));
+  params.set('w', String(safe.widthPct));
+  if (safe.attachmentId) params.set('a', safe.attachmentId);
+  return `${baseUrl}?${params.toString()}`;
+}
+
+function decodePlacementFromUrl(urlStr) {
+  if (!urlStr || typeof urlStr !== 'string') return null;
+  const qIdx = urlStr.indexOf('?');
+  if (qIdx === -1) return null;
+  try {
+    const params = new URLSearchParams(urlStr.slice(qIdx + 1));
+    if (!params.has('x') || !params.has('y')) return null;
+    return sanitizePlacement({
+      attachmentId: params.get('a') || null,
+      page: params.get('pg') || 1,
+      xPct: params.get('x'),
+      yPct: params.get('y'),
+      widthPct: params.get('w') || 24,
+    });
+  } catch {
+    return null;
+  }
+}
+
 function normalizeSignature(row) {
   if (!row) return null;
   const id = row.signature_id || row.id;
@@ -27,6 +77,7 @@ function normalizeSignature(row) {
   const officeName = row.office_name || 'College Secretary';
   const officeId = ROLE_OFFICE[row.signer_role] || String(row.signer_role || 'secretary').toLowerCase();
   const previewUrl = `/api/documents/${docId}/signatures/${id}/preview`;
+  const placement = sanitizePlacement(row.placement) || decodePlacementFromUrl(row.signature_url);
 
   return {
     id,
@@ -55,6 +106,7 @@ function normalizeSignature(row) {
     mimeType: row.mime_type || 'image/png',
     signatureHash: row.signature_hash || null,
     signature_hash: row.signature_hash || null,
+    placement: placement || null,
   };
 }
 
@@ -122,6 +174,7 @@ const SignatureModel = {
     revisionNo = 1,
     signatureInput = null,
     uploadedFile = null,
+    placement = null,
   }) {
     const incoming = FileStorageService.parseIncomingFile(uploadedFile || signatureInput, {
       defaultName: `signature_${signer?.role || 'staff'}`,
@@ -156,6 +209,7 @@ const SignatureModel = {
     const officeName = ROLE_TO_OFFICE_NAME[signer.role] || signer.roleLabel || 'College Secretary';
     const signedAt = new Date().toISOString();
 
+    const baseSignatureUrl = `/api/documents/${documentId}/signatures/${signatureId}/preview`;
     const record = {
       signature_id: signatureId,
       document_id: documentId,
@@ -165,7 +219,7 @@ const SignatureModel = {
       office_name: String(officeName).slice(0, 150),
       action_type: String(actionType || 'Signed').slice(0, 50),
       revision_no: Number(revisionNo) || 1,
-      signature_url: `/api/documents/${documentId}/signatures/${signatureId}/preview`,
+      signature_url: encodePlacementIntoUrl(baseSignatureUrl, placement),
       storage_path: stored.storagePath,
       signature_data: inlineDataUrl,
       mime_type: stored.mimeType,

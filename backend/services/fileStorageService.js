@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const path = require('path');
 const mammoth = require('mammoth');
 const { renderDocxBufferToFaithfulHtml } = require('../utils/docxHtmlRenderer');
+const { embedSignatoriesIntoDocxBuffer } = require('../utils/docxBinarySigner');
 const defaultSupabase = require('../config/database');
 const { isProductionRuntime } = require('../config/server');
 
@@ -1095,31 +1096,54 @@ const FileStorageService = {
    */
   async streamPreviewResponse(
     res,
-    { buffer, mimeType, fileName, raw = false, preparedBy = null, officialSignatories = null }
+    {
+      buffer,
+      mimeType,
+      fileName,
+      raw = false,
+      preparedBy = null,
+      officialSignatories = null,
+      interactiveSignRole = null,
+    }
   ) {
-    if (!raw && this.isDocxFile(fileName, mimeType)) {
+    const isDocx = this.isDocxFile(fileName, mimeType);
+    const hasPersonalizedSignatories = Boolean(
+      preparedBy ||
+        interactiveSignRole ||
+        (Array.isArray(officialSignatories) &&
+          officialSignatories.some((s) => s && s.status === 'signed'))
+    );
+
+    if (!raw && isDocx) {
       const html = await this.convertDocxBufferToSafeHtml(buffer, fileName, {
         preparedBy,
         officialSignatories,
+        interactiveSignRole,
       });
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Content-Disposition', 'inline');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader(
         'Content-Security-Policy',
-        "default-src 'none'; style-src 'unsafe-inline'; img-src data:;"
-      );
-      const hasPersonalizedSignatories = Boolean(
-        preparedBy ||
-          (Array.isArray(officialSignatories) &&
-            officialSignatories.some((s) => s && s.status === 'signed'))
+        interactiveSignRole
+          ? "default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'unsafe-inline';"
+          : "default-src 'none'; style-src 'unsafe-inline'; img-src data:;"
       );
       res.setHeader('Cache-Control', hasPersonalizedSignatories ? 'private, no-store' : 'private, max-age=60');
       return res.status(200).send(html);
     }
 
+    let outputBuffer = buffer;
+    if (isDocx && hasPersonalizedSignatories) {
+      outputBuffer = await embedSignatoriesIntoDocxBuffer(buffer, {
+        preparedBy,
+        officialSignatories,
+      });
+      res.setHeader('Cache-Control', 'private, no-store');
+    }
+
     return this.streamFileResponse(res, {
-      buffer,
+      buffer: outputBuffer,
       mimeType,
       fileName,
       disposition: 'inline',

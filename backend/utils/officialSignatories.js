@@ -267,6 +267,7 @@ async function resolveDocumentOfficialSignatories(doc, { docxBuffer = null } = {
       signatureUrl,
       signedAt: sig?.signedAt || sig?.signed_at || null,
       actionType: sig?.actionType || sig?.action_type || null,
+      placement: sig?.placement || null,
     });
   }
 

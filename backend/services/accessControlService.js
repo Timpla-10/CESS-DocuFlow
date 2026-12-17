@@ -2701,14 +2701,20 @@ const AccessControlService = {
       throw err;
     }
 
-    const sigInput = payload.signature || payload.signatureImage || payload.signatureData || payload;
+    const { signatureInput: resolvedSigInput, uploadedFile: resolvedSigFile } =
+      await resolveActionSignatureInput(user, {
+        ...payload,
+        _uploadedSignature: uploadedFile,
+      });
+    const sigInput = resolvedSigInput || payload.signature || payload.signatureImage || payload.signatureData || payload;
     const created = await SignatureModel.createSignature({
       documentId: doc.document_id,
       signer: user,
       actionType: payload.actionType || payload.action_type || 'Signed',
       revisionNo: Number(payload.revisionNo || payload.revision || doc.current_revision_no || 1),
       signatureInput: sigInput,
-      uploadedFile,
+      uploadedFile: resolvedSigFile || uploadedFile,
+      placement: payload.placement || null,
     });
 
     return {

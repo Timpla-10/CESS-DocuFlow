@@ -4,6 +4,8 @@ const DocumentModel = require('../models/documentModel');
 const FileStorageService = require('../services/fileStorageService');
 const { resolveFacultyPreparedBy } = require('../utils/facultySignatory');
 const { resolveDocumentOfficialSignatories } = require('../utils/officialSignatories');
+const { ALLOWED_OFFICIAL_SIGNATORY_ROLES } = require('../utils/officialSignatoryRules');
+const { embedSignatoriesIntoDocxBuffer } = require('../utils/docxBinarySigner');
 const { ROLES } = require('../utils/roles');
 
 async function resolveDocumentFacultyPreparedBy(doc) {
@@ -1404,8 +1406,27 @@ const DocumentController = {
           req.params.id,
           req.params.attachmentId
         );
+        let outputBuffer = file.buffer;
+        if (FileStorageService.isDocxFile(file.fileName, file.mimeType)) {
+          const [preparedBy, officialData] = await Promise.all([
+            resolveDocumentFacultyPreparedBy(file.document),
+            resolveDocumentOfficialSignatories(file.document, { docxBuffer: file.buffer }),
+          ]);
+          const hasSigned = Boolean(
+            preparedBy ||
+              (Array.isArray(officialData?.officialSignatories) &&
+                officialData.officialSignatories.some((s) => s.status === 'signed'))
+          );
+          if (hasSigned) {
+            outputBuffer = await embedSignatoriesIntoDocxBuffer(file.buffer, {
+              preparedBy,
+              officialSignatories: officialData.officialSignatories,
+            });
+            res.setHeader('Cache-Control', 'private, no-store');
+          }
+        }
         return FileStorageService.streamFileResponse(res, {
-          buffer: file.buffer,
+          buffer: outputBuffer,
           mimeType: file.mimeType,
           fileName: file.fileName,
           disposition: 'attachment',
@@ -1509,6 +1530,15 @@ const DocumentController = {
           docxBuffer: isDocx ? file.buffer : null,
         }),
       ]);
+      const callerRole = String(req.user?.role || '').trim().toLowerCase();
+      const requestedInteractive = String(req.query.interactiveSign || '').trim().toLowerCase();
+      const interactiveSignRole =
+        requestedInteractive &&
+        requestedInteractive === callerRole &&
+        ALLOWED_OFFICIAL_SIGNATORY_ROLES.includes(callerRole)
+          ? callerRole
+          : null;
+
       return FileStorageService.streamPreviewResponse(res, {
         buffer: file.buffer,
         mimeType: file.mimeType,
@@ -1516,6 +1546,7 @@ const DocumentController = {
         raw: req.query.raw === 'true',
         preparedBy,
         officialSignatories: officialData.officialSignatories,
+        interactiveSignRole,
       });
     } catch (err) {
       next(err);

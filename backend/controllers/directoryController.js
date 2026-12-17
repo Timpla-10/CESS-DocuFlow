@@ -1,6 +1,7 @@
 const DirectoryModel = require('../models/directoryModel');
 const UserModel = require('../models/userModel');
 const FileStorageService = require('../services/fileStorageService');
+const { embedSignatoriesIntoDocxBuffer } = require('../utils/docxBinarySigner');
 const { UUID_RE, resolveFacultyPreparedBy } = require('../utils/facultySignatory');
 const {
   ROLES,
@@ -748,10 +749,20 @@ const DirectoryController = {
         });
       }
 
+      let outputBuffer = binary.buffer;
+      const targetName = binary.fileName || found.syllabus.fileName;
+      if (FileStorageService.isDocxFile(targetName, binary.mimeType)) {
+        const preparedBy = await resolveSyllabusPreparedBy(found.faculty);
+        if (preparedBy) {
+          outputBuffer = await embedSignatoriesIntoDocxBuffer(binary.buffer, { preparedBy });
+          res.setHeader('Cache-Control', 'private, no-store');
+        }
+      }
+
       return FileStorageService.streamFileResponse(res, {
-        buffer: binary.buffer,
+        buffer: outputBuffer,
         mimeType: binary.mimeType,
-        fileName: binary.fileName || found.syllabus.fileName,
+        fileName: targetName,
         disposition: 'attachment',
       });
     } catch (err) {
