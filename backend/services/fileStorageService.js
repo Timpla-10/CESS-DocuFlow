@@ -1093,9 +1093,15 @@ const FileStorageService = {
    * - `.docx` -> converts to sanitized read-only HTML via `mammoth` so browsers & iframes display it directly
    * - PDF / PNG / JPG / WEBP / DOC (or `?raw=true`) -> streams inline binary directly
    */
-  async streamPreviewResponse(res, { buffer, mimeType, fileName, raw = false, preparedBy = null }) {
+  async streamPreviewResponse(
+    res,
+    { buffer, mimeType, fileName, raw = false, preparedBy = null, officialSignatories = null }
+  ) {
     if (!raw && this.isDocxFile(fileName, mimeType)) {
-      const html = await this.convertDocxBufferToSafeHtml(buffer, fileName, { preparedBy });
+      const html = await this.convertDocxBufferToSafeHtml(buffer, fileName, {
+        preparedBy,
+        officialSignatories,
+      });
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Content-Disposition', 'inline');
       res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -1103,7 +1109,12 @@ const FileStorageService = {
         'Content-Security-Policy',
         "default-src 'none'; style-src 'unsafe-inline'; img-src data:;"
       );
-      res.setHeader('Cache-Control', preparedBy ? 'private, no-store' : 'private, max-age=60');
+      const hasPersonalizedSignatories = Boolean(
+        preparedBy ||
+          (Array.isArray(officialSignatories) &&
+            officialSignatories.some((s) => s && s.status === 'signed'))
+      );
+      res.setHeader('Cache-Control', hasPersonalizedSignatories ? 'private, no-store' : 'private, max-age=60');
       return res.status(200).send(html);
     }
 

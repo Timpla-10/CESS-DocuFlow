@@ -1,4 +1,16 @@
 const path = require('path');
+const {
+  ALLOWED_OFFICIAL_SIGNATORY_ROLES,
+  OFFICE_LABELS,
+  BLANK_LINE_PLACEHOLDER_RE: OFFICIAL_BLANK_LINE_RE,
+  PREPARED_BY_HEADING_RE,
+  DATE_SIGNED_LINE_RE,
+  sanitizeSignatureDataUrl,
+  isOfficialHeadingLine,
+  isOfficialRoleLine,
+  classifyOfficialRoleFromLines,
+  formatSignatoryDate,
+} = require('./officialSignatoryRules');
 
 let JSZip = null;
 let DOMParser = null;
@@ -113,6 +125,174 @@ function injectPreparedByIntoParts(parts, preparedBy, { labelRe = PREPARED_BY_LA
   const block = buildPreparedBySignatoryHtml(preparedBy, { includeName: true });
   if (block) nextParts.splice(labelIdx + 1, 0, block);
   return { injected: true, parts: nextParts };
+}
+
+function sanitizeOfficialSignatories(officialSignatories) {
+  const byRole = new Map();
+  if (!Array.isArray(officialSignatories)) return byRole;
+  for (const item of officialSignatories) {
+    if (!item || typeof item !== 'object') continue;
+    const role = String(item.role || '').trim().toLowerCase();
+    if (!ALLOWED_OFFICIAL_SIGNATORY_ROLES.includes(role)) continue;
+    if (item.status && item.status !== 'signed') continue;
+    const name = String(item.signerName || item.name || '').trim().slice(0, 160);
+    const signatureUrl = sanitizeSignatureDataUrl(item.signatureUrl || item.image);
+    const signedAt = item.signedAt || item.signed_at || null;
+    if (!name && !signatureUrl) continue;
+    byRole.set(role, {
+      role,
+      officeLabel: item.officeLabel || OFFICE_LABELS[role] || role,
+      name,
+      signatureUrl,
+      signedAt,
+    });
+  }
+  return byRole;
+}
+
+function fillDateSignedPart(partHtml, formattedDate) {
+  if (!formattedDate) return partHtml;
+  const plain = htmlToPlainText(partHtml);
+  if (!DATE_SIGNED_LINE_RE.test(plain)) return partHtml;
+  // Only replace when the Date Signed line is blank or ends with an underline placeholder
+  if (!/date(?:\s+signed)?\s*:\s*[_\-\u2013\u2014.\s]*$/i.test(plain)) return partHtml;
+  const prefix = plain.match(/^(date(?:\s+signed)?\s*:)/i)?.[1] || 'Date Signed:';
+  return `<p class="doc-official-date">${escapeHtml(prefix)} <span class="doc-official-date-val">${escapeHtml(formattedDate)}</span></p>`;
+}
+
+function injectOfficialSignatoryIntoCellParts(cellParts, signedOfficialsByRole, injectedRoles) {
+  if (!signedOfficialsByRole || signedOfficialsByRole.size === 0 || !Array.isArray(cellParts) || cellParts.length === 0) {
+    return { injected: false, parts: cellParts };
+  }
+  const plains = cellParts.map(htmlToPlainText);
+  const role = classifyOfficialRoleFromLines(plains);
+  if (!role || injectedRoles.has(role) || !signedOfficialsByRole.has(role)) {
+    return { injected: false, parts: cellParts };
+  }
+
+  const official = signedOfficialsByRole.get(role);
+  const nextParts = [...cellParts];
+  const formattedDate = formatSignatoryDate(official.signedAt);
+
+  // Locate heading index (if present), blank underline placeholder, pre-typed name, and role/date lines
+  const headingIdx = plains.findIndex((txt) => isOfficialHeadingLine(txt));
+  const searchStart = headingIdx !== -1 ? headingIdx + 1 : 0;
+
+  let placeholderIdx = -1;
+  let existingNameIdx = -1;
+  let roleLineIdx = -1;
+
+  for (let i = searchStart; i < plains.length; i += 1) {
+    const txt = plains[i];
+    if (!txt) continue;
+    if (isOfficialRoleLine(txt)) {
+      if (roleLineIdx === -1) roleLineIdx = i;
+      continue;
+    }
+    if (OFFICIAL_BLANK_LINE_RE.test(txt)) {
+      if (placeholderIdx === -1) placeholderIdx = i;
+      break;
+    }
+    if (existingNameIdx === -1) {
+      existingNameIdx = i;
+      break;
+    }
+  }
+
+  // Fill blank Date Signed line if present in this cell
+  if (formattedDate) {
+    for (let i = 0; i < nextParts.length; i += 1) {
+      if (DATE_SIGNED_LINE_RE.test(plains[i])) {
+        nextParts[i] = fillDateSignedPart(nextParts[i], formattedDate);
+      }
+    }
+  }
+
+  if (placeholderIdx !== -1) {
+    const block = buildPreparedBySignatoryHtml(official, { includeName: true });
+    if (block) nextParts.splice(placeholderIdx, 1, block);
+    injectedRoles.add(role);
+    return { injected: true, role, parts: nextParts };
+  }
+
+  if (existingNameIdx !== -1) {
+    // Official's name is already pre-typed in the Word cell (e.g. "EMMYLOU A. EMPERADOR, PhD"):
+    // place their e-signature directly above their printed name without duplicating the name!
+    const sigOnly = buildPreparedBySignatoryHtml(official, { includeName: false });
+    if (sigOnly) nextParts.splice(existingNameIdx, 0, sigOnly);
+    injectedRoles.add(role);
+    return { injected: true, role, parts: nextParts };
+  }
+
+  const insertAt = headingIdx !== -1 ? headingIdx + 1 : roleLineIdx !== -1 ? roleLineIdx : nextParts.length;
+  const block = buildPreparedBySignatoryHtml(official, { includeName: true });
+  if (block) nextParts.splice(insertAt, 0, block);
+  injectedRoles.add(role);
+  return { injected: true, role, parts: nextParts };
+}
+
+function injectOfficialSignatoriesIntoBodyParts(bodyParts, signedOfficialsByRole, injectedRoles) {
+  if (!signedOfficialsByRole || signedOfficialsByRole.size === 0 || !Array.isArray(bodyParts) || bodyParts.length === 0) {
+    return bodyParts;
+  }
+
+  let nextParts = [...bodyParts];
+
+  // Iterate through remaining uninjected signed officials and match standalone paragraph blocks
+  for (const [role, official] of signedOfficialsByRole.entries()) {
+    if (injectedRoles.has(role)) continue;
+
+    const plains = nextParts.map((part) => {
+      if (/<div class="table-scroll">|<table\b/i.test(part)) return '__TABLE__';
+      return htmlToPlainText(part);
+    });
+
+    for (let i = 0; i < plains.length; i += 1) {
+      const txt = plains[i];
+      if (!txt || txt === '__TABLE__') continue;
+      if (!isOfficialHeadingLine(txt) && !isOfficialRoleLine(txt)) continue;
+
+      // Gather a contiguous window of up to 5 non-empty paragraphs (stopping at tables or other headings)
+      const windowIndices = [i];
+      if (isOfficialHeadingLine(txt)) {
+        for (let j = i + 1; j < plains.length && windowIndices.length < 5; j += 1) {
+          const nxt = plains[j];
+          if (!nxt) continue;
+          if (nxt === '__TABLE__' || isOfficialHeadingLine(nxt) || PREPARED_BY_HEADING_RE.test(nxt)) break;
+          windowIndices.push(j);
+        }
+      } else {
+        // Encountered role line directly — inspect up to 2 preceding non-empty paragraphs
+        const prevIndices = [];
+        for (let j = i - 1; j >= 0 && prevIndices.length < 2; j -= 1) {
+          const prev = plains[j];
+          if (!prev) continue;
+          if (prev === '__TABLE__' || PREPARED_BY_HEADING_RE.test(prev)) break;
+          prevIndices.unshift(j);
+          if (isOfficialHeadingLine(prev)) break;
+        }
+        windowIndices.unshift(...prevIndices);
+      }
+
+      const windowTexts = windowIndices.map((idx) => plains[idx]);
+      if (classifyOfficialRoleFromLines(windowTexts) !== role) continue;
+
+      const sliceStart = windowIndices[0];
+      const sliceEnd = windowIndices[windowIndices.length - 1];
+      const subParts = nextParts.slice(sliceStart, sliceEnd + 1);
+      const res = injectOfficialSignatoryIntoCellParts(subParts, signedOfficialsByRole, injectedRoles);
+      if (res.injected) {
+        nextParts = [
+          ...nextParts.slice(0, sliceStart),
+          ...res.parts,
+          ...nextParts.slice(sliceEnd + 1),
+        ];
+        break;
+      }
+    }
+  }
+
+  return nextParts;
 }
 
 function injectPreparedByIntoCellParts(cellParts, preparedBy, labelRe = PREPARED_BY_LABEL_RE) {
@@ -877,6 +1057,7 @@ async function renderTable(tblEl, ctx) {
       }
 
       let finalCellParts = cellParts;
+      let cellWasPreparedBy = false;
       if (ctx.preparedBy && !ctx.nestedTable && !ctx.preparedByInjected) {
         const result = injectPreparedByIntoCellParts(
           cellParts,
@@ -885,7 +1066,18 @@ async function renderTable(tblEl, ctx) {
         );
         if (result.injected) {
           ctx.preparedByInjected = true;
+          cellWasPreparedBy = true;
           finalCellParts = result.parts;
+        }
+      }
+      if (!cellWasPreparedBy && !ctx.nestedTable && ctx.signedOfficialsByRole?.size > 0) {
+        const officialRes = injectOfficialSignatoryIntoCellParts(
+          finalCellParts,
+          ctx.signedOfficialsByRole,
+          ctx.injectedOfficialRoles
+        );
+        if (officialRes.injected) {
+          finalCellParts = officialRes.parts;
         }
       }
 
@@ -968,6 +1160,7 @@ async function renderDocxBufferToFaithfulHtml(buffer, fileName = 'document.docx'
     : Math.min(Math.max(Math.round(pgW / 15), 820), 920);
 
   const preparedBy = sanitizePreparedBy(options?.preparedBy);
+  const signedOfficialsByRole = sanitizeOfficialSignatories(options?.officialSignatories);
   const bodyText = body.textContent || '';
   const preparedByLabelRe = /prepared\s+by/i.test(bodyText)
     ? PREPARED_BY_LABEL_RE
@@ -985,6 +1178,8 @@ async function renderDocxBufferToFaithfulHtml(buffer, fileName = 'document.docx'
     preparedBy,
     preparedByLabelRe,
     preparedByInjected: false,
+    signedOfficialsByRole,
+    injectedOfficialRoles: new Set(),
   };
 
   // Resolve active default header & footer referenced by <w:sectPr>
@@ -1053,6 +1248,14 @@ async function renderDocxBufferToFaithfulHtml(buffer, fileName = 'document.docx'
     }
   }
 
+  if (ctx.signedOfficialsByRole?.size > 0) {
+    finalBodyParts = injectOfficialSignatoriesIntoBodyParts(
+      finalBodyParts,
+      ctx.signedOfficialsByRole,
+      ctx.injectedOfficialRoles
+    );
+  }
+
   if (preparedBy && !ctx.preparedByInjected) {
     const fallbackSig = buildPreparedBySignatoryHtml(preparedBy, { includeName: true });
     if (fallbackSig) {
@@ -1064,6 +1267,39 @@ async function renderDocxBufferToFaithfulHtml(buffer, fileName = 'document.docx'
           `</section>`
       );
     }
+  }
+
+  // Any signed CESS official (Sec / Dept Chair / Dean) whose slot wasn't present in the Word layout
+  // gets rendered cleanly in a compact official e-signature bar at the bottom of the document.
+  const remainingOfficials = ALLOWED_OFFICIAL_SIGNATORY_ROLES.filter(
+    (role) => ctx.signedOfficialsByRole.has(role) && !ctx.injectedOfficialRoles.has(role)
+  ).map((role) => ctx.signedOfficialsByRole.get(role));
+
+  if (remainingOfficials.length > 0) {
+    const cardsHtml = remainingOfficials
+      .map((official) => {
+        const heading =
+          official.role === 'dean'
+            ? 'Approved by:'
+            : official.role === 'chairperson'
+            ? 'Reviewed / Endorsed by:'
+            : 'Verified by:';
+        const sigHtml = buildPreparedBySignatoryHtml(official, { includeName: true });
+        const dateStr = formatSignatoryDate(official.signedAt);
+        const dateHtml = dateStr
+          ? `<p class="doc-official-date">Date Signed: <span class="doc-official-date-val">${escapeHtml(dateStr)}</span></p>`
+          : '';
+        return (
+          `<div class="doc-official-fallback-card">` +
+          `<p class="doc-prepared-fallback-label">${heading}</p>` +
+          sigHtml +
+          `<p class="doc-prepared-fallback-role">${escapeHtml(official.officeLabel)}</p>` +
+          dateHtml +
+          `</div>`
+        );
+      })
+      .join('');
+    finalBodyParts.push(`<section class="doc-official-fallback-grid">${cardsHtml}</section>`);
   }
 
   const bodyHtml = finalBodyParts.join('\n').trim();
@@ -1285,6 +1521,27 @@ async function renderDocxBufferToFaithfulHtml(buffer, fileName = 'document.docx'
     .sheet-body p.doc-prepared-fallback-role {
       margin: 2px 0 0;
       font-size: 12px;
+    }
+    .sheet-body p.doc-official-date {
+      margin: 3px 0 0;
+      font-size: 11.5px;
+      color: #1f2937;
+    }
+    .doc-official-date-val {
+      border-bottom: 1px solid #334155;
+      padding: 0 4px 1px;
+      font-weight: 600;
+    }
+    .doc-official-fallback-grid {
+      margin-top: 18px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+    }
+    .doc-official-fallback-card {
+      padding: 12px 14px;
+      border: 1px solid #334155;
+      background: #ffffff;
     }
   </style>
 </head>

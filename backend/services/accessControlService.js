@@ -3,6 +3,29 @@ const DocumentModel = require('../models/documentModel');
 const DocumentTypeModel = require('../models/documentTypeModel');
 const NotificationModel = require('../models/notificationModel');
 const SignatureModel = require('../models/signatureModel');
+const { ALLOWED_OFFICIAL_SIGNATORY_ROLES } = require('../utils/officialSignatoryRules');
+
+async function resolveActionSignatureInput(user, payload = {}) {
+  const direct = payload.signature || payload.signatureImage || payload.signatureData || null;
+  if (direct || payload._uploadedSignature) {
+    return { signatureInput: direct, uploadedFile: payload._uploadedSignature || null };
+  }
+  const method = String(payload.signatureMethod || payload.signature_method || '').trim().toLowerCase();
+  const wantsElectronic = method === 'electronic' || payload.useSavedSignature === true;
+  if (!wantsElectronic || !ALLOWED_OFFICIAL_SIGNATORY_ROLES.includes(user?.role)) {
+    return { signatureInput: null, uploadedFile: null };
+  }
+  let savedSig = user?.signatureUrl || user?.signature_url || null;
+  if (!savedSig && user?.id) {
+    try {
+      const freshUser = await UserModel.findById(user.id);
+      savedSig = freshUser?.signatureUrl || freshUser?.signature_url || null;
+    } catch {
+      savedSig = null;
+    }
+  }
+  return { signatureInput: savedSig || null, uploadedFile: null };
+}
 const UserModel = require('../models/userModel');
 const EmailService = require('./emailService');
 const FileStorageService = require('./fileStorageService');
@@ -1306,15 +1329,17 @@ const AccessControlService = {
         : cleanRemarks || 'Requirements verified complete and routed.',
     });
 
-    const sigInput = payload.signature || payload.signatureImage || payload.signatureData || null;
-    if (sigInput || payload._uploadedSignature) {
+    const { signatureInput: sigInput, uploadedFile: sigFile } = isTerminalOrReturn
+      ? { signatureInput: null, uploadedFile: null }
+      : await resolveActionSignatureInput(user, payload);
+    if (sigInput || sigFile) {
       await SignatureModel.createSignature({
         documentId: docId,
         signer: user,
         actionType: isReject ? 'Rejected' : isReturn ? 'Returned' : 'Routed',
         revisionNo: doc.current_revision_no,
         signatureInput: sigInput,
-        uploadedFile: payload._uploadedSignature || null,
+        uploadedFile: sigFile,
       });
     }
 
@@ -1385,7 +1410,8 @@ const AccessControlService = {
     }
 
     const updatedDoc = await DocumentModel.findById(docId);
-    return notification ? { ...updatedDoc, notification } : updatedDoc;
+    const signatures = await SignatureModel.listByDocument(docId).catch(() => []);
+    return notification ? { ...updatedDoc, signatures, notification } : { ...updatedDoc, signatures };
   },
 
   /**
@@ -1756,15 +1782,19 @@ const AccessControlService = {
     }
 
     let recordedSignature = null;
-    const reviewSigInput = payload.signature || payload.signatureImage || payload.signatureData || null;
-    if (reviewSigInput || payload._uploadedSignature) {
+    const isNegativeReviewAction = ['Returned', 'Rejected', 'Deferred'].includes(dbAction);
+    const { signatureInput: reviewSigInput, uploadedFile: reviewSigFile } =
+      isNegativeReviewAction
+        ? { signatureInput: null, uploadedFile: null }
+        : await resolveActionSignatureInput(user, payload);
+    if (reviewSigInput || reviewSigFile) {
       recordedSignature = await SignatureModel.createSignature({
         documentId: docId,
         signer: user,
         actionType: dbAction,
         revisionNo: doc.current_revision_no,
         signatureInput: reviewSigInput,
-        uploadedFile: payload._uploadedSignature || null,
+        uploadedFile: reviewSigFile,
       });
     }
 
@@ -1986,15 +2016,16 @@ const AccessControlService = {
     }
 
     let recordedSignature = null;
-    const readySigInput = payload.signature || payload.signatureImage || payload.signatureData || null;
-    if (readySigInput || payload._uploadedSignature) {
+    const { signatureInput: readySigInput, uploadedFile: readySigFile } =
+      await resolveActionSignatureInput(user, payload);
+    if (readySigInput || readySigFile) {
       recordedSignature = await SignatureModel.createSignature({
         documentId: docId,
         signer: user,
         actionType: 'Ready_for_Release',
         revisionNo: doc.current_revision_no,
         signatureInput: readySigInput,
-        uploadedFile: payload._uploadedSignature || null,
+        uploadedFile: readySigFile,
       });
     }
 
@@ -2084,15 +2115,16 @@ const AccessControlService = {
       action_remarks: releaseRemarks,
     });
 
-    const releaseSigInput = payload.signature || payload.signatureImage || payload.signatureData || null;
-    if (releaseSigInput || payload._uploadedSignature) {
+    const { signatureInput: releaseSigInput, uploadedFile: releaseSigFile } =
+      await resolveActionSignatureInput(user, payload);
+    if (releaseSigInput || releaseSigFile) {
       await SignatureModel.createSignature({
         documentId: docId,
         signer: user,
         actionType: 'Released',
         revisionNo: doc.current_revision_no,
         signatureInput: releaseSigInput,
-        uploadedFile: payload._uploadedSignature || null,
+        uploadedFile: releaseSigFile,
       });
     }
 
@@ -2122,8 +2154,10 @@ const AccessControlService = {
     }
 
     const updatedDoc = await DocumentModel.findById(docId);
+    const signatures = await SignatureModel.listByDocument(docId).catch(() => []);
     return {
       ...updatedDoc,
+      signatures,
       releaseInfo: {
         receivedBy,
         releasedAt: historyEntry.action_timestamp,

@@ -3,6 +3,7 @@ const DocumentTypeModel = require('../models/documentTypeModel');
 const DocumentModel = require('../models/documentModel');
 const FileStorageService = require('../services/fileStorageService');
 const { resolveFacultyPreparedBy } = require('../utils/facultySignatory');
+const { resolveDocumentOfficialSignatories } = require('../utils/officialSignatories');
 const { ROLES } = require('../utils/roles');
 
 async function resolveDocumentFacultyPreparedBy(doc) {
@@ -1424,16 +1425,62 @@ const DocumentController = {
 
   /**
    * GET /api/documents/:id/signatory
-   * Returns the owning Faculty requester's printed name and Account Settings signature image
-   * for display in the "Prepared by" section of faculty document previews.
-   * Returns `{ preparedBy: null }` for non-faculty (e.g. student) requests.
+   * Returns:
+   *  - `preparedBy`: owning Faculty requester's name & Account Settings signature (or null for non-faculty)
+   *  - `detectedSignatories`: which of `{ secretary, chairperson, dean }` have signatory slots detected
+   *    in the submitted document (`.docx` scan with route fallback, strictly capped at Sec / Dept Chair / Dean)
+   *  - `officialSignatories`: live signed/pending status + e-signature images for `{ secretary, chairperson, dean }`
    */
   async getDocumentSignatory(req, res, next) {
     try {
       const doc = await AccessControlService.getDocumentByIdForUser(req.user, req.params.id);
       const preparedBy = await resolveDocumentFacultyPreparedBy(doc);
+
+      // Inspect the latest `.docx` attachment (if present & stored) to detect exact in-document signatory slots
+      let docxBuffer = null;
+      const attachments = Array.isArray(doc?.attachments)
+        ? doc.attachments
+        : Array.isArray(doc?.document_attachment)
+        ? doc.document_attachment
+        : [];
+      const currentRev = Number(doc?.current_revision_no || doc?.revision || 1);
+      const docxAtt =
+        attachments.find(
+          (a) =>
+            Number(a?.revision_no || a?.revision || currentRev) === currentRev &&
+            FileStorageService.isDocxFile(a?.file_name || a?.name, a?.file_type || a?.mimeType) &&
+            (a?.storagePath || a?.storage_path)
+        ) ||
+        attachments.find(
+          (a) =>
+            FileStorageService.isDocxFile(a?.file_name || a?.name, a?.file_type || a?.mimeType) &&
+            (a?.storagePath || a?.storage_path)
+        );
+
+      if (docxAtt) {
+        try {
+          const downloaded = await FileStorageService.downloadFile(
+            docxAtt.storagePath || docxAtt.storage_path,
+            {
+              fallbackFileName: docxAtt.file_name || docxAtt.name,
+              fallbackMimeType: docxAtt.file_type || docxAtt.mimeType,
+            }
+          );
+          docxBuffer = downloaded?.buffer || null;
+        } catch {
+          docxBuffer = null;
+        }
+      }
+
+      const { detectedSignatories, officialSignatories } =
+        await resolveDocumentOfficialSignatories(doc, { docxBuffer });
+
       res.setHeader('Cache-Control', 'private, no-store');
-      res.json({ preparedBy: preparedBy || null });
+      res.json({
+        preparedBy: preparedBy || null,
+        detectedSignatories,
+        officialSignatories,
+      });
     } catch (err) {
       next(err);
     }
@@ -1442,8 +1489,11 @@ const DocumentController = {
   /**
    * GET /api/documents/:id/attachments/:attachmentId/preview
    * Authorized inline preview of uploaded PDF/DOC/DOCX/image document attachments (renders `.docx` as HTML).
-   * For Faculty-submitted documents, automatically injects the Faculty's Account Settings signature & printed name
-   * into the "Prepared by" section of rendered `.docx` previews.
+   * - For Faculty-submitted documents, automatically injects the Faculty's Account Settings signature & printed name
+   *   into the "Prepared by" section of rendered `.docx` previews.
+   * - For any submitted document signed by College Secretary, Department Chairperson, and/or College Dean
+   *   (strictly capped at these 3 offices), injects each signed official's e-signature, name & Date Signed into
+   *   their detected signatory slot.
    */
   async previewAttachment(req, res, next) {
     try {
@@ -1452,13 +1502,20 @@ const DocumentController = {
         req.params.id,
         req.params.attachmentId
       );
-      const preparedBy = await resolveDocumentFacultyPreparedBy(file.document);
+      const isDocx = FileStorageService.isDocxFile(file.fileName, file.mimeType);
+      const [preparedBy, officialData] = await Promise.all([
+        resolveDocumentFacultyPreparedBy(file.document),
+        resolveDocumentOfficialSignatories(file.document, {
+          docxBuffer: isDocx ? file.buffer : null,
+        }),
+      ]);
       return FileStorageService.streamPreviewResponse(res, {
         buffer: file.buffer,
         mimeType: file.mimeType,
         fileName: file.fileName,
         raw: req.query.raw === 'true',
         preparedBy,
+        officialSignatories: officialData.officialSignatories,
       });
     } catch (err) {
       next(err);

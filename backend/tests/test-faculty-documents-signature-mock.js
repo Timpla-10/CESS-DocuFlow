@@ -245,8 +245,9 @@ async function runTests() {
       }
     );
     assert.strictEqual(facSigRes.headers['cache-control'], 'private, no-store');
-    assert.deepStrictEqual(facSigRes.jsonBody, {
-      preparedBy: { name: facultyUser.name, signatureUrl: SAMPLE_SIG_PNG },
+    assert.deepStrictEqual(facSigRes.jsonBody.preparedBy, {
+      name: facultyUser.name,
+      signatureUrl: SAMPLE_SIG_PNG,
     });
 
     const stuSigRes = makeMockRes();
@@ -257,7 +258,7 @@ async function runTests() {
         throw err;
       }
     );
-    assert.deepStrictEqual(stuSigRes.jsonBody, { preparedBy: null });
+    assert.strictEqual(stuSigRes.jsonBody.preparedBy, null);
 
     // 8. DirectoryController.getFacultySignatory: Lookup by user UUID & directory ID; Student returns 404
     DirectoryModel.findFacultyById = async (id) => {
