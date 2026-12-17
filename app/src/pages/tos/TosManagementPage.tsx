@@ -41,6 +41,7 @@ import { api, useDb } from '../../data/store'
 import type { TosCognitiveLevels, TosRecord } from '../../data/types'
 import { fetchSupabaseTos } from '../../lib/supabase'
 import { formatDate } from '../../lib/time'
+import { useFacultySignatory } from '../../lib/useFacultySignatory'
 
 const ACADEMIC_YEARS = ['2026-2027', '2025-2026']
 const SEMESTERS = ['1st Semester', '2nd Semester', 'Summer Term']
@@ -92,6 +93,12 @@ export function TosManagementPage() {
   // Preview & Modal states
   const [previewItem, setPreviewItem] = useState<TosRecord | null>(null)
   const [isPreviewTemplateOpen, setIsPreviewTemplateOpen] = useState(false)
+  const tosPreparedBy = useFacultySignatory({
+    enabled: Boolean(previewItem),
+    facultyUserId: previewItem?.facultyUserId,
+    facultyId: previewItem?.facultyId,
+    facultyName: previewItem?.facultyName,
+  })
 
   // Upload/Edit Dialog state
   const [isUploadDialogOpen, setIsUploadDialogOpen] = useState(false)
@@ -1151,7 +1158,7 @@ export function TosManagementPage() {
           }
         >
           <div className="space-y-4">
-            <StoredFilePreview source={previewItem.fileUrl} fileName={previewItem.fileName} />
+            <StoredFilePreview source={previewItem.fileUrl} fileName={previewItem.fileName} preparedBy={tosPreparedBy} />
             <div className="rounded-xl bg-ink-50 p-4 border border-ink-200">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>

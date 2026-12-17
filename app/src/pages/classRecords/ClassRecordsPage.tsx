@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { ActualFilePreview } from '../../components/ActualFilePreview'
+import { useFacultySignatory } from '../../lib/useFacultySignatory'
 import { Field, Input, Select } from '../../components/form'
 import {
   FilterSearchInput,
@@ -244,6 +245,11 @@ function RecordDialog({ user, record, onClose }: { user: User; record: ClassReco
   const [previewError, setPreviewError] = useState('')
   const [downloadError, setDownloadError] = useState('')
   const [downloading, setDownloading] = useState(false)
+  const preparedBy = useFacultySignatory({
+    enabled: true,
+    facultyUserId: record.ownerId,
+    facultyName: record.ownerName,
+  })
 
   useEffect(() => {
     let active = true
@@ -297,7 +303,12 @@ function RecordDialog({ user, record, onClose }: { user: User; record: ClassReco
         </dl>
         {downloadError && <ErrorMessage message={downloadError} />}
         {previewError ? <ErrorMessage message={previewError} /> : !previewUrl ? <Spinner label="Loading file preview…" /> : (
-          <ActualFilePreview url={previewUrl} fileName={record.fileName} className="h-80 w-full rounded-lg border border-ink-200 bg-white" />
+          <ActualFilePreview
+            url={previewUrl}
+            fileName={record.fileName}
+            preparedBy={preparedBy}
+            className="h-80 w-full rounded-lg border border-ink-200 bg-white"
+          />
         )}
       </div>
     </Dialog>

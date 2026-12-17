@@ -37,6 +37,21 @@ import {
 import { useToast } from './Toast'
 import { SignatureList } from './DocumentSignatures'
 import { ActualFilePreview } from './ActualFilePreview'
+import { PreparedByBanner } from './PreparedByBanner'
+import { API_BASE_URL, apiFetch } from '../lib/authApi'
+import { useFacultySignatory } from '../lib/useFacultySignatory'
+
+function toDocAttachmentHtmlPreviewUrl(source?: string): string | undefined {
+  if (!source) return undefined
+  if (source.includes('/preview')) {
+    return source
+      .replace(/([?&])raw=true(&|$)/i, (_, p1, p2) => (p1 === '?' && p2 === '&' ? '?' : ''))
+      .replace(/\?$/, '')
+  }
+  const downloadMatch = source.match(/^(.*\/api\/documents\/[^/?#]+\/attachments\/[^/?#]+)\/download(?:[?#].*)?$/i)
+  if (downloadMatch) return `${downloadMatch[1]}/preview`
+  return undefined
+}
 
 export interface DocumentPreviewModalProps {
   open: boolean
@@ -106,24 +121,70 @@ export function DocumentPreviewModal({
   const iframeRef = useRef<HTMLIFrameElement>(null)
 
   const access = user ? checkDocumentAccess(user, doc) : { permitted: false, scope: 'denied' as const, scopeLabel: 'Restricted', reason: 'You must be signed in to access this document.' }
+  const isFacultyDocument = requester?.role === 'faculty' || doc.requesterRole === 'faculty'
+  const preparedBy = useFacultySignatory({
+    enabled: open && access.permitted && isFacultyDocument,
+    apiPath: API_BASE_URL ? `/api/documents/${encodeURIComponent(doc.id)}/signatory` : undefined,
+    facultyUserId: doc.requesterId,
+    facultyName: requester?.name || doc.requesterName || '',
+  })
   const activeAttachment = attachments.find((a) => a.id === activeTab)
-  const source = access.permitted ? activeAttachment?.fileUrl : undefined
-  const [preview, setPreview] = useState<{ source: string; url?: string }>()
+  const rawSource = access.permitted ? (activeAttachment?.previewUrl || activeAttachment?.fileUrl) : undefined
+  const isActiveDocx = Boolean(activeAttachment?.name && /\.docx$/i.test(activeAttachment.name))
+  const htmlPreviewUrl = isActiveDocx ? toDocAttachmentHtmlPreviewUrl(rawSource) : undefined
+  const docxSourceKey = `${open ? 'open' : 'closed'}:${activeAttachment?.id ?? ''}:${rawSource ?? ''}`
+  const [docxModeOverride, setDocxModeOverride] = useState<{ key: string; mode: 'html' | 'word' } | null>(null)
+  const docxMode: 'html' | 'word' =
+    docxModeOverride?.key === docxSourceKey
+      ? docxModeOverride.mode
+      : (htmlPreviewUrl ? 'html' : 'word')
+  const source = isActiveDocx && docxMode === 'html' && htmlPreviewUrl ? htmlPreviewUrl : rawSource
+  const [preview, setPreview] = useState<{ source: string; url?: string; html?: string }>()
   useEffect(() => {
     if (!open || !source) return
     let active = true
     let release: (() => void) | undefined
-    openStoredFile(source).then((file) => {
+    const isApiSource = source.startsWith('/api/') || Boolean(API_BASE_URL && source.startsWith(`${API_BASE_URL}/api/`))
+    const load = async () => {
+      if (isActiveDocx && docxMode === 'html' && isApiSource) {
+        const res = await apiFetch(source)
+        if (!res.ok) throw new Error('Unable to render document preview.')
+        const contentType = (res.headers.get('content-type') || '').toLowerCase()
+        if (contentType.includes('text/html')) {
+          const html = await res.text()
+          if (active) setPreview({ source, html })
+          return
+        }
+        const blob = await res.blob()
+        const url = URL.createObjectURL(blob)
+        if (active) {
+          release = () => URL.revokeObjectURL(url)
+          setPreview({ source, url })
+        } else {
+          URL.revokeObjectURL(url)
+        }
+        return
+      }
+      const file = await openStoredFile(source)
       if (active) {
         release = file.release
         setPreview({ source, url: file.url })
       } else {
         file.release()
       }
-    }).catch(() => { if (active) setPreview({ source }) })
+    }
+    void load().catch(() => {
+      if (!active) return
+      if (isActiveDocx && docxMode === 'html' && rawSource && rawSource !== source) {
+        setDocxModeOverride({ key: docxSourceKey, mode: 'word' })
+        return
+      }
+      setPreview({ source })
+    })
     return () => { active = false; release?.() }
-  }, [open, source])
+  }, [open, source, isActiveDocx, docxMode, rawSource, docxSourceKey])
   const blobUrl = preview?.source === source ? preview?.url : undefined
+  const previewHtml = preview?.source === source ? preview?.html : undefined
 
   if (!open) return null
   if (!access.permitted) {
@@ -389,21 +450,62 @@ export function DocumentPreviewModal({
           }}
           className="document-print-zoom relative my-auto w-full max-w-[794px]"
         >
-          {/* Real uploaded blob rendering (if session contains active uploaded file) */}
-          {blobUrl && activeAttachment ? (
+          {/* Real uploaded blob or HTML preview rendering */}
+          {(blobUrl || previewHtml) && activeAttachment ? (
             <div className="document-print-sheet w-full lg:w-[794px] print:w-[794px] min-h-[65vh] sm:min-h-[860px] bg-white rounded-sm shadow-2xl p-3 sm:p-6 text-slate-900 select-text">
               <div className="mb-3 sm:mb-4 flex flex-wrap items-center justify-between gap-2 border-b pb-3 text-xs text-ink-500 print:hidden">
                 <span className="font-semibold text-ink-900 break-all">{activeAttachment.name}</span>
-                <span>Uploaded by {activeAttachment.uploadedBy}</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {isActiveDocx && htmlPreviewUrl && rawSource && (
+                    <div className="inline-flex rounded-lg border border-ink-200 bg-ink-50 p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setDocxModeOverride({ key: docxSourceKey, mode: 'html' })}
+                        className={`rounded-md px-2 py-0.5 font-medium transition ${
+                          docxMode === 'html' ? 'bg-white text-ink-900 shadow-xs' : 'text-ink-600 hover:text-ink-900'
+                        }`}
+                      >
+                        Clean Reader
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDocxModeOverride({ key: docxSourceKey, mode: 'word' })}
+                        className={`rounded-md px-2 py-0.5 font-medium transition ${
+                          docxMode === 'word' ? 'bg-white text-ink-900 shadow-xs' : 'text-ink-600 hover:text-ink-900'
+                        }`}
+                      >
+                        Word Layout
+                      </button>
+                    </div>
+                  )}
+                  <span>Uploaded by {activeAttachment.uploadedBy}</span>
+                </div>
               </div>
-              {activeAttachment.name.match(/\.pdf$/i) ? (
+              {previewHtml ? (
                 <iframe
-                  ref={iframeRef}
-                  src={`${blobUrl}#toolbar=0`}
+                  srcDoc={previewHtml}
                   title={activeAttachment.name}
-                  className="size-full min-h-[65vh] sm:min-h-[820px] w-full rounded border-0"
+                  sandbox=""
+                  className="size-full min-h-[65vh] sm:min-h-[820px] w-full rounded border-0 bg-white"
                 />
-              ) : <ActualFilePreview url={blobUrl} fileName={activeAttachment.name} className="min-h-[65vh] sm:min-h-[820px] w-full rounded border-0 bg-white" />}
+              ) : activeAttachment.name.match(/\.pdf$/i) && blobUrl ? (
+                <div className="space-y-3">
+                  <iframe
+                    ref={iframeRef}
+                    src={`${blobUrl}#toolbar=0`}
+                    title={activeAttachment.name}
+                    className="size-full min-h-[65vh] sm:min-h-[820px] w-full rounded border-0"
+                  />
+                  <PreparedByBanner preparedBy={preparedBy} />
+                </div>
+              ) : blobUrl ? (
+                <ActualFilePreview
+                  url={blobUrl}
+                  fileName={activeAttachment.name}
+                  preparedBy={preparedBy}
+                  className="min-h-[65vh] sm:min-h-[820px] w-full rounded border-0 bg-white"
+                />
+              ) : null}
             </div>
           ) : activeAttachment ? (
             <p role="status" className="rounded-lg bg-white p-6 text-sm text-ink-700">{source && preview?.source !== source ? 'Loading attachment…' : 'The original attachment is unavailable for preview.'}</p>
@@ -566,6 +668,12 @@ export function DocumentPreviewModal({
                   </ul>
                 ) : <p className="mt-2 text-xs text-slate-600">No routing activity recorded.</p>}
               </section>
+
+              {isFacultyDocument && preparedBy && (
+                <section className="mt-8 font-sans" aria-label="Prepared by faculty">
+                  <PreparedByBanner preparedBy={preparedBy} />
+                </section>
+              )}
 
               {signatures.length > 0 && (
                 <section className="relative mt-10 font-serif" aria-label="Document signatories">

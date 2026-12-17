@@ -1,17 +1,23 @@
 import { Download } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Dialog } from '../../components/Dialog'
+import { PreparedByBanner } from '../../components/PreparedByBanner'
 import { Button, Spinner, buttonClass } from '../../components/ui'
 import { FriendlyError } from '../../content/language'
 import { retrieveFacultyCredential, type Credential } from '../../data/facultyProfiles'
 import type { User } from '../../data/types'
 import { formatDate } from '../../lib/time'
+import { useFacultySignatory } from '../../lib/useFacultySignatory'
 
 export function CredentialPreview({ user, ownerId, credential, onClose }: {
   user: User; ownerId: string; credential: Credential; onClose: () => void
 }) {
   const [url, setUrl] = useState('')
   const [error, setError] = useState('')
+  const preparedBy = useFacultySignatory({
+    enabled: true,
+    facultyUserId: ownerId,
+  })
 
   useEffect(() => {
     let mounted = true
@@ -36,11 +42,14 @@ export function CredentialPreview({ user, ownerId, credential, onClose }: {
       </>
     )}>
       {error ? <p role="alert" className="rounded-lg bg-danger-50 p-3 text-sm text-danger-800">{error}</p> : !url ? <Spinner label="Loading credential…" /> : (
-        credential.format === 'application/pdf' ? (
-          <object data={url} type="application/pdf" aria-label={`${credential.title} PDF preview`} className="h-96 w-full rounded-lg border border-ink-200">
-            <p className="p-3 text-sm text-ink-600">Download the file to open it in a PDF reader.</p>
-          </object>
-        ) : <img src={url} alt={credential.title} className="mx-auto max-h-96 max-w-full rounded-lg object-contain" />
+        <div className="space-y-3">
+          {credential.format === 'application/pdf' ? (
+            <object data={url} type="application/pdf" aria-label={`${credential.title} PDF preview`} className="h-96 w-full rounded-lg border border-ink-200">
+              <p className="p-3 text-sm text-ink-600">Download the file to open it in a PDF reader.</p>
+            </object>
+          ) : <img src={url} alt={credential.title} className="mx-auto max-h-96 max-w-full rounded-lg object-contain" />}
+          <PreparedByBanner preparedBy={preparedBy} />
+        </div>
       )}
     </Dialog>
   )

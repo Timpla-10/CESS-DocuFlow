@@ -1,12 +1,14 @@
 import { unzipSync, strFromU8 } from 'fflate'
 import { useEffect, useState } from 'react'
-import { DocxViewer } from './DocxViewer'
+import { DocxViewer, type DocxPreparedBy } from './DocxViewer'
+import { PreparedByBanner } from './PreparedByBanner'
 import { openStoredFile } from '../lib/storedFiles'
 
 interface ActualFilePreviewProps {
   url: string
   fileName: string
   className?: string
+  preparedBy?: DocxPreparedBy | null
 }
 
 type Grid = string[][]
@@ -68,7 +70,7 @@ function parseXlsx(bytes: Uint8Array): Grid {
   return grid
 }
 
-export function ActualFilePreview({ url, fileName, className }: ActualFilePreviewProps) {
+export function ActualFilePreview({ url, fileName, className, preparedBy }: ActualFilePreviewProps) {
   const ext = fileName.split('.').pop()?.toLowerCase() ?? ''
   const [grid, setGrid] = useState<Grid>()
   const [error, setError] = useState('')
@@ -88,18 +90,57 @@ export function ActualFilePreview({ url, fileName, className }: ActualFilePrevie
   }, [url, ext])
 
   const frameClass = className ?? 'h-[65vh] w-full rounded border border-ink-200 bg-white'
-  if (ext === 'pdf') return <iframe src={url} title={fileName} className={frameClass} />
-  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'].includes(ext)) return <div className="max-h-[65vh] overflow-auto bg-ink-100 p-3 text-center"><img src={url} alt={fileName} className="mx-auto max-h-[62vh] object-contain" /></div>
-  if (ext === 'docx') return <DocxViewer url={url} />
+  if (ext === 'pdf') {
+    return (
+      <div className="space-y-3">
+        <iframe src={url} title={fileName} className={frameClass} />
+        <PreparedByBanner preparedBy={preparedBy} />
+      </div>
+    )
+  }
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'].includes(ext)) {
+    return (
+      <div className="space-y-3">
+        <div className="max-h-[65vh] overflow-auto bg-ink-100 p-3 text-center">
+          <img src={url} alt={fileName} className="mx-auto max-h-[62vh] object-contain" />
+        </div>
+        <PreparedByBanner preparedBy={preparedBy} />
+      </div>
+    )
+  }
+  if (ext === 'docx') return <DocxViewer url={url} preparedBy={preparedBy} />
   if (ext === 'csv' || ext === 'xlsx') {
     if (loading) return <p role="status" className="p-6 text-center text-sm text-ink-600">Loading file preview…</p>
     if (error) return <p role="status" className="p-6 text-sm text-ink-600">{error}</p>
-    return <div className="max-h-[65vh] overflow-auto rounded border border-ink-200 bg-white"><table className="min-w-full border-collapse text-xs"><tbody>{grid?.map((row, rowIndex) => <tr key={rowIndex} className={rowIndex === 0 ? 'bg-ink-100 font-semibold' : 'odd:bg-white even:bg-ink-50'}>{row.map((cell, cellIndex) => <td key={cellIndex} className="max-w-xs whitespace-pre-wrap break-words border border-ink-200 px-2 py-1.5">{cell}</td>)}</tr>)}</tbody></table>{!grid?.length && <p className="p-4 text-sm text-ink-600">The workbook contains no visible rows.</p>}</div>
+    return (
+      <div className="space-y-3">
+        <div className="max-h-[65vh] overflow-auto rounded border border-ink-200 bg-white">
+          <table className="min-w-full border-collapse text-xs">
+            <tbody>
+              {grid?.map((row, rowIndex) => (
+                <tr key={rowIndex} className={rowIndex === 0 ? 'bg-ink-100 font-semibold' : 'odd:bg-white even:bg-ink-50'}>
+                  {row.map((cell, cellIndex) => (
+                    <td key={cellIndex} className="max-w-xs whitespace-pre-wrap break-words border border-ink-200 px-2 py-1.5">{cell}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!grid?.length && <p className="p-4 text-sm text-ink-600">The workbook contains no visible rows.</p>}
+        </div>
+        <PreparedByBanner preparedBy={preparedBy} />
+      </div>
+    )
   }
-  return <p role="status" className="p-6 text-sm text-ink-600">An in app preview is unavailable for this file format. Download the original file to view it.</p>
+  return (
+    <div className="space-y-3">
+      <p role="status" className="p-6 text-sm text-ink-600">An in app preview is unavailable for this file format. Download the original file to view it.</p>
+      <PreparedByBanner preparedBy={preparedBy} />
+    </div>
+  )
 }
 
-export function StoredFilePreview({ source, fileName }: { source?: string; fileName: string }) {
+export function StoredFilePreview({ source, fileName, preparedBy }: { source?: string; fileName: string; preparedBy?: DocxPreparedBy | null }) {
   const [url, setUrl] = useState<string>()
   const [error, setError] = useState('')
   useEffect(() => {
@@ -118,5 +159,5 @@ export function StoredFilePreview({ source, fileName }: { source?: string; fileN
   }, [source])
   if (error) return <p role="status" className="p-6 text-sm text-ink-600">{error}</p>
   if (!url) return <p role="status" className="p-6 text-center text-sm text-ink-600">Loading original file…</p>
-  return <ActualFilePreview url={url} fileName={fileName} />
+  return <ActualFilePreview url={url} fileName={fileName} preparedBy={preparedBy} />
 }
