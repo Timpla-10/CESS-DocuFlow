@@ -1,5 +1,6 @@
 import { renderAsync } from 'docx-preview'
 import { useEffect, useRef, useState } from 'react'
+import type { OfficialSignatoryItem, OfficialSignatoryRole } from '../lib/useDocumentSignatories'
 import './DocxViewer.css'
 
 export interface DocxPreparedBy {
@@ -12,6 +13,7 @@ interface DocxViewerProps {
   className?: string
   onRenderError?: (message: string) => void
   preparedBy?: DocxPreparedBy | null
+  officialSignatories?: OfficialSignatoryItem[] | null
 }
 
 const SAFE_DATA_IMAGE_RE = /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/i
@@ -22,6 +24,72 @@ const OTHER_SIGNATORY_RE =
 const ROLE_OR_DATE_RE =
   /^(?:faculty|instructor|professor|teacher|requester|proponent|date(?:\s+signed)?\s*:)/i
 const BLANK_PLACEHOLDER_RE = /^[_\-\u2013\u2014.\s]{4,}$/
+
+// Strictly capped at College Secretary, Department Chairperson, and College Dean ONLY
+const EXCLUDED_OFFICIAL_RE =
+  /\b(?:chancellor|vice\s+chancellor|ovcaa|ovcaf|vcaf|ovcsas|registrar|ids\s+principal|principal|president|accounting|budget\s+office|hr\s+office|human\s+resource|cashier|student|printed\s+name\s+and\s+signature)\b/i
+const SECRETARY_ROLE_RE =
+  /\b(?:college\s+secretary|cess\s+secretary|office\s+of\s+the\s+college\s+secretary|col\.?\s*sec\.?)\b/i
+const CHAIRPERSON_ROLE_RE =
+  /\b(?:department\s+chairperson|dept\.?\s*chairperson|dept\.?\s*chair|department\s+chair|program\s+chair|chairperson)\b/i
+const DEAN_ROLE_RE = /\b(?:college\s+dean|cess\s+dean|office\s+of\s+the\s+dean|dean)\b/i
+const SECRETARY_HEADING_RE = /^(?:checked|verified|attested|certified|recorded)\s+by\s*:?/i
+const CHAIRPERSON_HEADING_RE = /^(?:reviewed|endorsed|recommended)\s+by\s*:?/i
+const DEAN_HEADING_RE = /^approved\s+by\s*:?/i
+const RECOMMENDING_APPROVAL_RE = /^recommending\s+approval\s*:?/i
+const NOTED_BY_RE = /^noted\s+by\s*:?/i
+const DATE_SIGNED_RE = /^date(?:\s+signed)?\s*:/i
+
+function isOfficialHeading(txt: string): boolean {
+  return (
+    SECRETARY_HEADING_RE.test(txt) ||
+    CHAIRPERSON_HEADING_RE.test(txt) ||
+    DEAN_HEADING_RE.test(txt) ||
+    RECOMMENDING_APPROVAL_RE.test(txt) ||
+    NOTED_BY_RE.test(txt)
+  )
+}
+
+function isOfficialRoleOrDate(txt: string): boolean {
+  return (
+    SECRETARY_ROLE_RE.test(txt) ||
+    CHAIRPERSON_ROLE_RE.test(txt) ||
+    (DEAN_ROLE_RE.test(txt) && !/\bassociate\s+dean\b/i.test(txt)) ||
+    DATE_SIGNED_RE.test(txt)
+  )
+}
+
+function classifyOfficialRole(lines: string[]): OfficialSignatoryRole | null {
+  const cleaned = lines.map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean)
+  if (!cleaned.length) return null
+  const first = cleaned[0]
+  const joined = cleaned.join(' | ')
+  if (PREPARED_LABEL_RE.test(first) || ALT_SIGNATORY_LABEL_RE.test(first)) return null
+  if (EXCLUDED_OFFICIAL_RE.test(joined)) return null
+  if (SECRETARY_ROLE_RE.test(joined)) return 'secretary'
+  if (CHAIRPERSON_ROLE_RE.test(joined)) return 'chairperson'
+  if (DEAN_ROLE_RE.test(joined) && !/\bassociate\s+dean\b/i.test(joined)) return 'dean'
+
+  const hasCue =
+    cleaned.length <= 6 &&
+    (cleaned.some((l) => BLANK_PLACEHOLDER_RE.test(l)) ||
+      cleaned.some((l) => DATE_SIGNED_RE.test(l)) ||
+      cleaned.length >= 2)
+  if (!hasCue) return null
+  if (SECRETARY_HEADING_RE.test(first)) return 'secretary'
+  if (CHAIRPERSON_HEADING_RE.test(first)) return 'chairperson'
+  if (DEAN_HEADING_RE.test(first)) return 'dean'
+  if (RECOMMENDING_APPROVAL_RE.test(first)) return 'chairperson'
+  if (NOTED_BY_RE.test(first)) return 'secretary'
+  return null
+}
+
+function formatSignatoryDate(iso?: string | null): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+}
 
 function buildSignatoryNode(name: string, signatureUrl: string | null, includeName: boolean): HTMLDivElement {
   const wrap = document.createElement('div')
@@ -146,7 +214,192 @@ function injectPreparedByDom(root: HTMLElement, preparedBy?: DocxPreparedBy | nu
   host.appendChild(fallback)
 }
 
-export function DocxViewer({ url, className, onRenderError, preparedBy }: DocxViewerProps) {
+function injectOfficialSignatoriesDom(
+  root: HTMLElement,
+  officialSignatories?: OfficialSignatoryItem[] | null,
+) {
+  if (!Array.isArray(officialSignatories) || officialSignatories.length === 0) return
+
+  const signedByRole = new Map<
+    OfficialSignatoryRole,
+    { role: OfficialSignatoryRole; officeLabel: string; name: string; signatureUrl: string | null; signedAt?: string | null }
+  >()
+  for (const item of officialSignatories) {
+    if (!item || item.status !== 'signed') continue
+    if (item.role !== 'secretary' && item.role !== 'chairperson' && item.role !== 'dean') continue
+    const name = (item.signerName ?? '').trim()
+    const rawSig = (item.signatureUrl ?? '').trim().replace(/\s+/g, '')
+    const signatureUrl = rawSig && SAFE_DATA_IMAGE_RE.test(rawSig) ? rawSig : null
+    if (!name && !signatureUrl) continue
+    signedByRole.set(item.role, {
+      role: item.role,
+      officeLabel: item.officeLabel,
+      name,
+      signatureUrl,
+      signedAt: item.signedAt,
+    })
+  }
+  if (signedByRole.size === 0) return
+
+  const injectedRoles = new Set<OfficialSignatoryRole>()
+
+  const applyToParagraphGroup = (
+    paragraphs: HTMLParagraphElement[],
+    official: { role: OfficialSignatoryRole; name: string; signatureUrl: string | null; signedAt?: string | null },
+  ): boolean => {
+    const texts = paragraphs.map((p) => (p.textContent ?? '').replace(/\s+/g, ' ').trim())
+    const headingIdx = texts.findIndex((t) => isOfficialHeading(t))
+    const searchStart = headingIdx !== -1 ? headingIdx + 1 : 0
+
+    let placeholderP: HTMLParagraphElement | null = null
+    let existingNameP: HTMLParagraphElement | null = null
+    let roleLineP: HTMLParagraphElement | null = null
+
+    for (let i = searchStart; i < paragraphs.length; i += 1) {
+      const txt = texts[i]
+      if (!txt) continue
+      if (isOfficialRoleOrDate(txt)) {
+        if (!roleLineP) roleLineP = paragraphs[i]
+        continue
+      }
+      if (BLANK_PLACEHOLDER_RE.test(txt)) {
+        placeholderP = paragraphs[i]
+        break
+      }
+      existingNameP = paragraphs[i]
+      break
+    }
+
+    const wrap = buildSignatoryNode(official.name, official.signatureUrl, !existingNameP)
+    if (!wrap.childNodes.length) return false
+
+    if (placeholderP) {
+      placeholderP.replaceWith(wrap)
+    } else if (existingNameP) {
+      existingNameP.before(wrap)
+    } else if (headingIdx !== -1) {
+      paragraphs[headingIdx].after(wrap)
+    } else if (roleLineP) {
+      roleLineP.before(wrap)
+    } else {
+      return false
+    }
+
+    const formattedDate = formatSignatoryDate(official.signedAt)
+    if (formattedDate) {
+      for (const p of paragraphs) {
+        const plain = (p.textContent ?? '').replace(/\s+/g, ' ').trim()
+        if (DATE_SIGNED_RE.test(plain) && /date(?:\s+signed)?\s*:\s*[_\-\u2013\u2014.\s]*$/i.test(plain)) {
+          const prefix = plain.match(/^(date(?:\s+signed)?\s*:)/i)?.[1] ?? 'Date Signed:'
+          p.textContent = `${prefix} ${formattedDate}`
+          p.style.fontWeight = '600'
+        }
+      }
+    }
+
+    injectedRoles.add(official.role)
+    return true
+  }
+
+  // Priority 1: Table cells matching College Secretary / Department Chairperson / College Dean
+  for (const td of Array.from(root.querySelectorAll('td'))) {
+    const paragraphs = Array.from(td.querySelectorAll('p'))
+    const role = classifyOfficialRole(paragraphs.map((p) => p.textContent ?? ''))
+    if (!role || injectedRoles.has(role) || !signedByRole.has(role)) continue
+    applyToParagraphGroup(paragraphs, signedByRole.get(role)!)
+  }
+
+  // Priority 2: Non-table body paragraphs
+  const bodyParagraphs = Array.from(root.querySelectorAll('p')).filter((p) => !p.closest('td'))
+  for (const [role, official] of signedByRole.entries()) {
+    if (injectedRoles.has(role)) continue
+    for (let i = 0; i < bodyParagraphs.length; i += 1) {
+      const txt = (bodyParagraphs[i].textContent ?? '').replace(/\s+/g, ' ').trim()
+      if (!txt || (!isOfficialHeading(txt) && !isOfficialRoleOrDate(txt))) continue
+      const group: HTMLParagraphElement[] = [bodyParagraphs[i]]
+      if (isOfficialHeading(txt)) {
+        for (let j = i + 1; j < Math.min(bodyParagraphs.length, i + 5); j += 1) {
+          const nxt = (bodyParagraphs[j].textContent ?? '').replace(/\s+/g, ' ').trim()
+          if (!nxt) continue
+          if (isOfficialHeading(nxt) || PREPARED_LABEL_RE.test(nxt) || ALT_SIGNATORY_LABEL_RE.test(nxt)) break
+          group.push(bodyParagraphs[j])
+        }
+      } else {
+        for (let j = i - 1; j >= Math.max(0, i - 2); j -= 1) {
+          const prev = (bodyParagraphs[j].textContent ?? '').replace(/\s+/g, ' ').trim()
+          if (!prev) continue
+          if (PREPARED_LABEL_RE.test(prev) || ALT_SIGNATORY_LABEL_RE.test(prev)) break
+          group.unshift(bodyParagraphs[j])
+          if (isOfficialHeading(prev)) break
+        }
+      }
+      if (classifyOfficialRole(group.map((p) => p.textContent ?? '')) === role) {
+        if (applyToParagraphGroup(group, official)) break
+      }
+    }
+  }
+
+  // Priority 3: Compact fallback grid for any signed CESS official without an inline Word slot
+  const remaining = (['secretary', 'chairperson', 'dean'] as OfficialSignatoryRole[])
+    .filter((r) => signedByRole.has(r) && !injectedRoles.has(r))
+    .map((r) => signedByRole.get(r)!)
+
+  if (remaining.length > 0) {
+    const host = root.querySelector<HTMLElement>('section.syllabus-docx:last-of-type') ?? root
+    const grid = document.createElement('section')
+    grid.style.marginTop = '18px'
+    grid.style.display = 'grid'
+    grid.style.gridTemplateColumns = 'repeat(auto-fit, minmax(220px, 1fr))'
+    grid.style.gap = '12px'
+
+    for (const official of remaining) {
+      const card = document.createElement('div')
+      card.style.padding = '12px 14px'
+      card.style.border = '1px solid #334155'
+      card.style.background = '#ffffff'
+
+      const labelP = document.createElement('p')
+      labelP.textContent =
+        official.role === 'dean'
+          ? 'Approved by:'
+          : official.role === 'chairperson'
+          ? 'Reviewed / Endorsed by:'
+          : 'Verified by:'
+      labelP.style.margin = '0 0 4px'
+      labelP.style.fontSize = '12px'
+      card.appendChild(labelP)
+
+      card.appendChild(buildSignatoryNode(official.name, official.signatureUrl, true))
+
+      const roleP = document.createElement('p')
+      roleP.textContent = official.officeLabel
+      roleP.style.margin = '2px 0 0'
+      roleP.style.fontSize = '12px'
+      card.appendChild(roleP)
+
+      const dateStr = formatSignatoryDate(official.signedAt)
+      if (dateStr) {
+        const dateP = document.createElement('p')
+        dateP.textContent = `Date Signed: ${dateStr}`
+        dateP.style.margin = '3px 0 0'
+        dateP.style.fontSize = '11.5px'
+        card.appendChild(dateP)
+      }
+
+      grid.appendChild(card)
+    }
+
+    host.appendChild(grid)
+  }
+}
+
+export function DocxViewer({
+  url,
+  className,
+  onRenderError,
+  preparedBy,
+  officialSignatories,
+}: DocxViewerProps) {
   const container = useRef<HTMLDivElement>(null)
   const [state, setState] = useState<{ url: string; loading: boolean; error?: string }>({ url, loading: true })
 
@@ -179,6 +432,7 @@ export function DocxViewer({ url, className, onRenderError, preparedBy }: DocxVi
         })
         if (active) {
           injectPreparedByDom(target, preparedBy)
+          injectOfficialSignatoriesDom(target, officialSignatories)
           setState({ url, loading: false })
         }
       })
@@ -199,7 +453,7 @@ export function DocxViewer({ url, className, onRenderError, preparedBy }: DocxVi
       active = false
       target.replaceChildren()
     }
-  }, [url, onRenderError, preparedBy])
+  }, [url, onRenderError, preparedBy, officialSignatories])
 
   const loading = state.url !== url || state.loading
 

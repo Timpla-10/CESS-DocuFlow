@@ -760,7 +760,13 @@ export const api = {
   checkRequirements: async (
     user: User,
     docId: string,
-    input: { decision?: 'complete' | 'return' | 'reject'; missing: string[]; reasons: string },
+    input: {
+      decision?: 'complete' | 'return' | 'reject'
+      missing: string[]
+      reasons: string
+      signatureMethod?: 'wet' | 'electronic'
+      signatureImage?: string
+    },
   ) => {
     invalidateSupabaseDocumentsCache()
     if (API_BASE_URL) {
@@ -773,6 +779,8 @@ export const api = {
             decision: input.decision ?? 'complete',
             remarks: input.reasons,
             missing: input.missing,
+            signatureMethod: input.signatureMethod,
+            signatureImage: input.signatureImage,
           }),
         },
       )
@@ -921,12 +929,23 @@ export const api = {
     return mutate((d, at) => engine.recordExternalReturn(d, user, docId, input, at))
   },
 
-  markReady: async (user: User, docId: string) => {
+  markReady: async (
+    user: User,
+    docId: string,
+    input?: { signatureMethod?: 'wet' | 'electronic'; signatureImage?: string },
+  ) => {
     invalidateSupabaseDocumentsCache()
     if (API_BASE_URL) {
       const payload = await requestJson<{ document?: SupabaseDocumentRequest }>(
         `/api/documents/${encodeURIComponent(docId)}/ready`,
-        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) },
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            signatureMethod: input?.signatureMethod,
+            signatureImage: input?.signatureImage,
+          }),
+        },
       )
       if (payload.document?.document_id) {
         const mapped = mapSupabaseToDocRecord(payload.document)
@@ -941,7 +960,16 @@ export const api = {
     return mutate((d, at) => engine.markReady(d, user, docId, at))
   },
 
-  recordRelease: async (user: User, docId: string, input: { receivedBy: string; signedFile?: engine.NewFile }) => {
+  recordRelease: async (
+    user: User,
+    docId: string,
+    input: {
+      receivedBy: string
+      signedFile?: engine.NewFile
+      signatureMethod?: 'wet' | 'electronic'
+      signatureImage?: string
+    },
+  ) => {
     invalidateSupabaseDocumentsCache()
     if (API_BASE_URL) {
       const payload = await requestJson<{ document?: SupabaseDocumentRequest }>(
@@ -949,7 +977,11 @@ export const api = {
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ receivedBy: input.receivedBy }),
+          body: JSON.stringify({
+            receivedBy: input.receivedBy,
+            signatureMethod: input.signatureMethod,
+            signatureImage: input.signatureImage,
+          }),
         },
       )
       if (payload.document?.document_id) {

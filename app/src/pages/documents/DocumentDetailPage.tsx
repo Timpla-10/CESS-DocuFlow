@@ -28,6 +28,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { DocumentNumberField } from '../../components/DocumentNumberField'
+import { OfficialSignatoriesStrip } from '../../components/OfficialSignatoriesStrip'
 import { SignDocumentDialog, SignatureList, SignatureMethodSelector } from '../../components/DocumentSignatures'
 import {
   AttachmentList,
@@ -71,6 +72,7 @@ import { api, useDb } from '../../data/store'
 import { EXTERNAL_RETURN_OUTCOMES, type ExternalOfficeId, type ExternalReturnOutcome, type OfficeId } from '../../data/types'
 import { formatDate, formatDateTime, plural } from '../../lib/time'
 import { checkDocumentAccess, downloadPermittedDocument, verifyNonPublicSecureToken } from '../../lib/documentSecurity'
+import { ALLOWED_OFFICIAL_SIGNATORY_ROLES, OFFICIAL_OFFICE_LABELS, useDocumentSignatories, type OfficialSignatoryRole } from '../../lib/useDocumentSignatories'
 
 export function DocumentDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -82,6 +84,19 @@ export function DocumentDetailPage() {
   const navigate = useNavigate()
 
   const doc = db.documents.find((d) => d.id === id)
+  const { officialSignatories, detectedSignatories } = useDocumentSignatories(doc, {
+    enabled: Boolean(doc),
+  })
+  const currentUserOfficialRole: OfficialSignatoryRole | null = ALLOWED_OFFICIAL_SIGNATORY_ROLES.includes(
+    user.role as OfficialSignatoryRole,
+  )
+    ? (user.role as OfficialSignatoryRole)
+    : null
+  const isCurrentOfficeSignatoryDetected = Boolean(
+    currentUserOfficialRole &&
+      (detectedSignatories.some((d) => d.role === currentUserOfficialRole) ||
+        officialSignatories.some((s) => s.role === currentUserOfficialRole)),
+  )
   const [loadingDoc, setLoadingDoc] = useState(() => !doc && Boolean(id))
 
   useEffect(() => {
@@ -124,9 +139,10 @@ export function DocumentDetailPage() {
   // Secretary Content Verification form state (REQ-REQT-4, REQ-REQT-5)
   const [checkDecision, setCheckDecision] = useState<'complete' | 'return' | 'reject'>('complete')
   const [flaggedReqIds, setFlaggedReqIds] = useState<string[]>([])
+  const [checkSignatureMethod, setCheckSignatureMethod] = useState<'wet' | 'electronic'>('electronic')
   const [checkReasons, setCheckReasons] = useState('')
   const [checkBusy, setCheckBusy] = useState(false)
-  const [checkErrors, setCheckErrors] = useState<{ reasons?: string }>({})
+  const [checkErrors, setCheckErrors] = useState<{ reasons?: string; signature?: string }>({})
 
   // Review Office form state
   const [reviewKind, setReviewKind] = useState<ReviewKind>('endorse')
@@ -359,6 +375,7 @@ export function DocumentDetailPage() {
   const handleOpenCheck = () => {
     setCheckDecision('complete')
     setFlaggedReqIds([])
+    setCheckSignatureMethod(user.signatureImage || isCurrentOfficeSignatoryDetected ? 'electronic' : 'wet')
     setCheckReasons('')
     setCheckErrors({})
     setIsCheckOpen(true)
@@ -374,7 +391,7 @@ export function DocumentDetailPage() {
     setReviewTargetOffice(
       higherOpt?.next && ['vcaf', 'ovcsas', 'ovcaa'].includes(higherOpt.next) ? higherOpt.next : 'vcaf',
     )
-    setReviewSignatureMethod(user.signatureImage ? 'electronic' : 'wet')
+    setReviewSignatureMethod(user.signatureImage || isCurrentOfficeSignatoryDetected ? 'electronic' : 'wet')
     setReviewRemarks('')
     setReviewErrors({})
     setIsReviewOpen(true)
@@ -383,7 +400,7 @@ export function DocumentDetailPage() {
   const handleOpenApprove = () => {
     if (!canApproveDefer) return
     setApproveTargetOffice('')
-    setApproveSignatureMethod(user.signatureImage ? 'electronic' : 'wet')
+    setApproveSignatureMethod(user.signatureImage || isCurrentOfficeSignatoryDetected ? 'electronic' : 'wet')
     setApproveRemarks('')
     setApproveErrors({})
     setIsApproveDialogOpen(true)
@@ -586,12 +603,22 @@ export function DocumentDetailPage() {
       toast.error('Rejection Reason Required', 'Please provide feedback explaining why the document is disapproved.')
       return
     }
+    if (checkDecision === 'complete' && checkSignatureMethod === 'electronic' && !user.signatureImage) {
+      setCheckErrors({ signature: 'Please upload your e-signature above or switch to Wet Signature.' })
+      toast.error('E-Signature Required', 'Upload your electronic signature before verifying with e-signature.')
+      return
+    }
     setCheckBusy(true)
     try {
       await api.checkRequirements(user, doc.id, {
         decision: checkDecision,
         missing: checkDecision === 'return' ? flaggedReqIds : [],
         reasons: checkReasons,
+        signatureMethod: checkDecision === 'complete' ? checkSignatureMethod : undefined,
+        signatureImage:
+          checkDecision === 'complete' && checkSignatureMethod === 'electronic'
+            ? user.signatureImage
+            : undefined,
       })
       toast.success(
         checkDecision === 'return'
@@ -713,7 +740,16 @@ export function DocumentDetailPage() {
 
   const handleMarkReady = async () => {
     try {
-      await api.markReady(user, doc.id)
+      const secretaryAlreadySigned = officialSignatories.some(
+        (s) => s.role === 'secretary' && s.status === 'signed',
+      )
+      await api.markReady(
+        user,
+        doc.id,
+        !secretaryAlreadySigned && user.signatureImage
+          ? { signatureMethod: 'electronic', signatureImage: user.signatureImage }
+          : undefined,
+      )
       toast.success(
         'Marked Ready for Release',
         'Requester has been notified that their signed document is ready for collection.',
@@ -1342,6 +1378,11 @@ export function DocumentDetailPage() {
                 </div>
               )}
             </div>
+          )}
+
+          {/* Detected CESS Official Signatories Tracker (College Secretary · Dept. Chairperson · College Dean) */}
+          {officialSignatories.length > 0 && (
+            <OfficialSignatoriesStrip signatories={officialSignatories} className="mt-6" />
           )}
 
           {/* Action Toolbar for Authorized Roles */}
@@ -2017,6 +2058,28 @@ export function DocumentDetailPage() {
             </div>
           )}
 
+          {checkDecision === 'complete' && (
+            <div className="space-y-3">
+              {isCurrentOfficeSignatoryDetected && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-900">
+                  <p className="font-bold">Signatory slot detected for College Secretary</p>
+                  <p className="mt-0.5 text-[11px] text-emerald-800">
+                    Choosing Electronic Signature will automatically stamp your saved e-signature and date onto the document.
+                  </p>
+                </div>
+              )}
+              <SignatureMethodSelector
+                user={user}
+                method={checkSignatureMethod}
+                onMethodChange={(next) => {
+                  setCheckSignatureMethod(next)
+                  if (checkErrors.signature) setCheckErrors((prev) => ({ ...prev, signature: undefined }))
+                }}
+                error={checkErrors.signature}
+              />
+            </div>
+          )}
+
           <Field
             label={
               checkDecision === 'return'
@@ -2122,6 +2185,17 @@ export function DocumentDetailPage() {
                 <option value="chancellor">Office of the Chancellor (OC)</option>
               </Select>
             </Field>
+          )}
+
+          {isCurrentOfficeSignatoryDetected && currentUserOfficialRole && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-900">
+              <p className="font-bold">
+                Signatory slot detected for {OFFICIAL_OFFICE_LABELS[currentUserOfficialRole]}
+              </p>
+              <p className="mt-0.5 text-[11px] text-emerald-800">
+                Approving with Electronic Signature will automatically stamp your saved e-signature and date directly onto the document.
+              </p>
+            </div>
           )}
 
           <SignatureMethodSelector
@@ -2372,15 +2446,27 @@ export function DocumentDetailPage() {
           )}
 
           {(reviewKind === 'approve' || reviewKind === 'endorse' || reviewKind === 'endorse_higher') && (
-            <SignatureMethodSelector
-              user={user}
-              method={reviewSignatureMethod}
-              onMethodChange={(next) => {
-                setReviewSignatureMethod(next)
-                if (reviewErrors.signature) setReviewErrors((prev) => ({ ...prev, signature: undefined }))
-              }}
-              error={reviewErrors.signature}
-            />
+            <div className="space-y-3">
+              {isCurrentOfficeSignatoryDetected && currentUserOfficialRole && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-900">
+                  <p className="font-bold">
+                    Signatory slot detected for {OFFICIAL_OFFICE_LABELS[currentUserOfficialRole]}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-emerald-800">
+                    Choosing Electronic Signature will automatically stamp your saved e-signature and date directly onto the document.
+                  </p>
+                </div>
+              )}
+              <SignatureMethodSelector
+                user={user}
+                method={reviewSignatureMethod}
+                onMethodChange={(next) => {
+                  setReviewSignatureMethod(next)
+                  if (reviewErrors.signature) setReviewErrors((prev) => ({ ...prev, signature: undefined }))
+                }}
+                error={reviewErrors.signature}
+              />
+            </div>
           )}
 
           <Field

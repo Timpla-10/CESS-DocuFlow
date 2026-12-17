@@ -37,9 +37,10 @@ import {
 import { useToast } from './Toast'
 import { SignatureList } from './DocumentSignatures'
 import { ActualFilePreview } from './ActualFilePreview'
+import { OfficialSignatoriesStrip } from './OfficialSignatoriesStrip'
 import { PreparedByBanner } from './PreparedByBanner'
 import { API_BASE_URL, apiFetch } from '../lib/authApi'
-import { useFacultySignatory } from '../lib/useFacultySignatory'
+import { useDocumentSignatories } from '../lib/useDocumentSignatories'
 
 function toDocAttachmentHtmlPreviewUrl(source?: string): string | undefined {
   if (!source) return undefined
@@ -122,11 +123,8 @@ export function DocumentPreviewModal({
 
   const access = user ? checkDocumentAccess(user, doc) : { permitted: false, scope: 'denied' as const, scopeLabel: 'Restricted', reason: 'You must be signed in to access this document.' }
   const isFacultyDocument = requester?.role === 'faculty' || doc.requesterRole === 'faculty'
-  const preparedBy = useFacultySignatory({
-    enabled: open && access.permitted && isFacultyDocument,
-    apiPath: API_BASE_URL ? `/api/documents/${encodeURIComponent(doc.id)}/signatory` : undefined,
-    facultyUserId: doc.requesterId,
-    facultyName: requester?.name || doc.requesterName || '',
+  const { preparedBy, officialSignatories } = useDocumentSignatories(doc, {
+    enabled: open && access.permitted,
   })
   const activeAttachment = attachments.find((a) => a.id === activeTab)
   const rawSource = access.permitted ? (activeAttachment?.previewUrl || activeAttachment?.fileUrl) : undefined
@@ -482,12 +480,15 @@ export function DocumentPreviewModal({
                 </div>
               </div>
               {previewHtml ? (
-                <iframe
-                  srcDoc={previewHtml}
-                  title={activeAttachment.name}
-                  sandbox=""
-                  className="size-full min-h-[65vh] sm:min-h-[820px] w-full rounded border-0 bg-white"
-                />
+                <div className="space-y-3">
+                  <iframe
+                    srcDoc={previewHtml}
+                    title={activeAttachment.name}
+                    sandbox=""
+                    className="size-full min-h-[65vh] sm:min-h-[820px] w-full rounded border-0 bg-white"
+                  />
+                  <OfficialSignatoriesStrip signatories={officialSignatories} compact className="print:hidden" />
+                </div>
               ) : activeAttachment.name.match(/\.pdf$/i) && blobUrl ? (
                 <div className="space-y-3">
                   <iframe
@@ -497,12 +498,14 @@ export function DocumentPreviewModal({
                     className="size-full min-h-[65vh] sm:min-h-[820px] w-full rounded border-0"
                   />
                   <PreparedByBanner preparedBy={preparedBy} />
+                  <OfficialSignatoriesStrip signatories={officialSignatories} compact />
                 </div>
               ) : blobUrl ? (
                 <ActualFilePreview
                   url={blobUrl}
                   fileName={activeAttachment.name}
                   preparedBy={preparedBy}
+                  officialSignatories={officialSignatories}
                   className="min-h-[65vh] sm:min-h-[820px] w-full rounded border-0 bg-white"
                 />
               ) : null}

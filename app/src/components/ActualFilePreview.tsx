@@ -1,14 +1,17 @@
 import { unzipSync, strFromU8 } from 'fflate'
 import { useEffect, useState } from 'react'
 import { DocxViewer, type DocxPreparedBy } from './DocxViewer'
+import { OfficialSignatoriesStrip } from './OfficialSignatoriesStrip'
 import { PreparedByBanner } from './PreparedByBanner'
 import { openStoredFile } from '../lib/storedFiles'
+import type { OfficialSignatoryItem } from '../lib/useDocumentSignatories'
 
 interface ActualFilePreviewProps {
   url: string
   fileName: string
   className?: string
   preparedBy?: DocxPreparedBy | null
+  officialSignatories?: OfficialSignatoryItem[] | null
 }
 
 type Grid = string[][]
@@ -70,7 +73,13 @@ function parseXlsx(bytes: Uint8Array): Grid {
   return grid
 }
 
-export function ActualFilePreview({ url, fileName, className, preparedBy }: ActualFilePreviewProps) {
+export function ActualFilePreview({
+  url,
+  fileName,
+  className,
+  preparedBy,
+  officialSignatories,
+}: ActualFilePreviewProps) {
   const ext = fileName.split('.').pop()?.toLowerCase() ?? ''
   const [grid, setGrid] = useState<Grid>()
   const [error, setError] = useState('')
@@ -95,6 +104,7 @@ export function ActualFilePreview({ url, fileName, className, preparedBy }: Actu
       <div className="space-y-3">
         <iframe src={url} title={fileName} className={frameClass} />
         <PreparedByBanner preparedBy={preparedBy} />
+        <OfficialSignatoriesStrip signatories={officialSignatories} compact />
       </div>
     )
   }
@@ -105,10 +115,19 @@ export function ActualFilePreview({ url, fileName, className, preparedBy }: Actu
           <img src={url} alt={fileName} className="mx-auto max-h-[62vh] object-contain" />
         </div>
         <PreparedByBanner preparedBy={preparedBy} />
+        <OfficialSignatoriesStrip signatories={officialSignatories} compact />
       </div>
     )
   }
-  if (ext === 'docx') return <DocxViewer url={url} preparedBy={preparedBy} />
+  if (ext === 'docx') {
+    return (
+      <DocxViewer
+        url={url}
+        preparedBy={preparedBy}
+        officialSignatories={officialSignatories}
+      />
+    )
+  }
   if (ext === 'csv' || ext === 'xlsx') {
     if (loading) return <p role="status" className="p-6 text-center text-sm text-ink-600">Loading file preview…</p>
     if (error) return <p role="status" className="p-6 text-sm text-ink-600">{error}</p>
@@ -129,6 +148,7 @@ export function ActualFilePreview({ url, fileName, className, preparedBy }: Actu
           {!grid?.length && <p className="p-4 text-sm text-ink-600">The workbook contains no visible rows.</p>}
         </div>
         <PreparedByBanner preparedBy={preparedBy} />
+        <OfficialSignatoriesStrip signatories={officialSignatories} compact />
       </div>
     )
   }
@@ -136,11 +156,22 @@ export function ActualFilePreview({ url, fileName, className, preparedBy }: Actu
     <div className="space-y-3">
       <p role="status" className="p-6 text-sm text-ink-600">An in app preview is unavailable for this file format. Download the original file to view it.</p>
       <PreparedByBanner preparedBy={preparedBy} />
+      <OfficialSignatoriesStrip signatories={officialSignatories} compact />
     </div>
   )
 }
 
-export function StoredFilePreview({ source, fileName, preparedBy }: { source?: string; fileName: string; preparedBy?: DocxPreparedBy | null }) {
+export function StoredFilePreview({
+  source,
+  fileName,
+  preparedBy,
+  officialSignatories,
+}: {
+  source?: string
+  fileName: string
+  preparedBy?: DocxPreparedBy | null
+  officialSignatories?: OfficialSignatoryItem[] | null
+}) {
   const [url, setUrl] = useState<string>()
   const [error, setError] = useState('')
   useEffect(() => {
@@ -159,5 +190,12 @@ export function StoredFilePreview({ source, fileName, preparedBy }: { source?: s
   }, [source])
   if (error) return <p role="status" className="p-6 text-sm text-ink-600">{error}</p>
   if (!url) return <p role="status" className="p-6 text-center text-sm text-ink-600">Loading original file…</p>
-  return <ActualFilePreview url={url} fileName={fileName} preparedBy={preparedBy} />
+  return (
+    <ActualFilePreview
+      url={url}
+      fileName={fileName}
+      preparedBy={preparedBy}
+      officialSignatories={officialSignatories}
+    />
+  )
 }

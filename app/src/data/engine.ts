@@ -428,7 +428,13 @@ export function checkRequirements(
   db: Database,
   actor: User,
   docId: string,
-  input: { decision?: 'complete' | 'return' | 'reject'; missing: string[]; reasons: string },
+  input: {
+    decision?: 'complete' | 'return' | 'reject'
+    missing: string[]
+    reasons: string
+    signatureMethod?: 'wet' | 'electronic'
+    signatureImage?: string
+  },
   at: string,
 ): DocRecord {
   if (actor.role !== 'secretary') throw new FriendlyError('Only the College Secretary can check requirements.')
@@ -512,9 +518,26 @@ export function checkRequirements(
       actorName: actor.name,
       action: 'checked_complete',
       remarks: input.reasons.trim() || undefined,
+      signatureMethod: input.signatureMethod,
     },
     db,
   )
+  if (input.signatureMethod === 'electronic' && input.signatureImage) {
+    doc.signatures = [
+      ...(doc.signatures ?? []).filter(
+        (s) => !(s.office === 'secretary' && s.revision === doc.revision),
+      ),
+      {
+        id: `sig-${doc.id}-sec-${Date.now()}`,
+        signerId: actor.id,
+        signerName: actor.name,
+        office: 'secretary',
+        signedAt: at,
+        revision: doc.revision,
+        image: input.signatureImage,
+      },
+    ]
+  }
   const requester = db.users.find((u) => u.id === doc.requesterId)
   doc.route = buildRoute(doc.origin, type, requester?.role)
   moveTo(doc, 1, at)

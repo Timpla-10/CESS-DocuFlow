@@ -101,7 +101,8 @@ export function ForReviewPage() {
     setActionTargetOffice(
       higherOpt?.next && ['vcaf', 'ovcsas', 'ovcaa'].includes(higherOpt.next) ? higherOpt.next : 'vcaf',
     )
-    setActionSignatureMethod(user.signatureImage ? 'electronic' : 'wet')
+    const isCessOfficial = user.role === 'chairperson' || user.role === 'dean'
+    setActionSignatureMethod(user.signatureImage || isCessOfficial ? 'electronic' : 'wet')
     setActionRemarks('')
     setActionErrors({})
   }
@@ -718,15 +719,27 @@ export function ForReviewPage() {
 
             {/* Wet Signature vs Electronic Signature Choice */}
             {(actionKind === 'approve' || actionKind === 'endorse' || actionKind === 'endorse_higher') && (
-              <SignatureMethodSelector
-                user={user}
-                method={actionSignatureMethod}
-                onMethodChange={(next) => {
-                  setActionSignatureMethod(next)
-                  if (actionErrors.signature) setActionErrors((prev) => ({ ...prev, signature: undefined }))
-                }}
-                error={actionErrors.signature}
-              />
+              <div className="space-y-3">
+                {(user.role === 'chairperson' || user.role === 'dean') && (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-900">
+                    <p className="font-bold">
+                      CESS Official E-Signature ({user.role === 'dean' ? 'College Dean' : 'Department Chairperson'})
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-emerald-800">
+                      Approving with Electronic Signature will automatically stamp your saved e-signature and date into your signatory slot on the document.
+                    </p>
+                  </div>
+                )}
+                <SignatureMethodSelector
+                  user={user}
+                  method={actionSignatureMethod}
+                  onMethodChange={(next) => {
+                    setActionSignatureMethod(next)
+                    if (actionErrors.signature) setActionErrors((prev) => ({ ...prev, signature: undefined }))
+                  }}
+                  error={actionErrors.signature}
+                />
+              </div>
             )}
 
             {/* Remarks Field */}
