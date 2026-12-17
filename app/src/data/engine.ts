@@ -377,7 +377,7 @@ export function signDocument(
   db: Database,
   user: User,
   documentId: string,
-  input: { revision: number; image: string },
+  input: { revision: number; image: string; placement?: DocumentSignature['placement'] },
   at: string,
 ): DocumentSignature {
   const actor = getUser(db, user.id)
@@ -396,6 +396,7 @@ export function signDocument(
     signedAt: at,
     revision: doc.revision,
     image: input.image,
+    placement: input.placement ?? null,
   }
   const signatures = (doc.signatures ??= [])
   signatures.push(signature)

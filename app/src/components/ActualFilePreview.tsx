@@ -1,10 +1,9 @@
 import { unzipSync, strFromU8 } from 'fflate'
 import { useEffect, useState } from 'react'
 import { DocxViewer, type DocxPreparedBy } from './DocxViewer'
-import { OfficialSignatoriesStrip } from './OfficialSignatoriesStrip'
 import { PreparedByBanner } from './PreparedByBanner'
 import { openStoredFile } from '../lib/storedFiles'
-import type { OfficialSignatoryItem } from '../lib/useDocumentSignatories'
+import type { OfficialSignatoryItem, OfficialSignatoryRole } from '../lib/useDocumentSignatories'
 
 interface ActualFilePreviewProps {
   url: string
@@ -12,6 +11,8 @@ interface ActualFilePreviewProps {
   className?: string
   preparedBy?: DocxPreparedBy | null
   officialSignatories?: OfficialSignatoryItem[] | null
+  interactiveSignRole?: OfficialSignatoryRole | null
+  onClickSignSlot?: (role: OfficialSignatoryRole) => void
 }
 
 type Grid = string[][]
@@ -79,6 +80,8 @@ export function ActualFilePreview({
   className,
   preparedBy,
   officialSignatories,
+  interactiveSignRole,
+  onClickSignSlot,
 }: ActualFilePreviewProps) {
   const ext = fileName.split('.').pop()?.toLowerCase() ?? ''
   const [grid, setGrid] = useState<Grid>()
@@ -104,7 +107,6 @@ export function ActualFilePreview({
       <div className="space-y-3">
         <iframe src={url} title={fileName} className={frameClass} />
         <PreparedByBanner preparedBy={preparedBy} />
-        <OfficialSignatoriesStrip signatories={officialSignatories} compact />
       </div>
     )
   }
@@ -115,7 +117,6 @@ export function ActualFilePreview({
           <img src={url} alt={fileName} className="mx-auto max-h-[62vh] object-contain" />
         </div>
         <PreparedByBanner preparedBy={preparedBy} />
-        <OfficialSignatoriesStrip signatories={officialSignatories} compact />
       </div>
     )
   }
@@ -125,6 +126,8 @@ export function ActualFilePreview({
         url={url}
         preparedBy={preparedBy}
         officialSignatories={officialSignatories}
+        interactiveSignRole={interactiveSignRole}
+        onClickSignSlot={onClickSignSlot}
       />
     )
   }
@@ -148,7 +151,6 @@ export function ActualFilePreview({
           {!grid?.length && <p className="p-4 text-sm text-ink-600">The workbook contains no visible rows.</p>}
         </div>
         <PreparedByBanner preparedBy={preparedBy} />
-        <OfficialSignatoriesStrip signatories={officialSignatories} compact />
       </div>
     )
   }
@@ -156,7 +158,6 @@ export function ActualFilePreview({
     <div className="space-y-3">
       <p role="status" className="p-6 text-sm text-ink-600">An in app preview is unavailable for this file format. Download the original file to view it.</p>
       <PreparedByBanner preparedBy={preparedBy} />
-      <OfficialSignatoriesStrip signatories={officialSignatories} compact />
     </div>
   )
 }

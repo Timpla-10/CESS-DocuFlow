@@ -741,7 +741,10 @@ export const api = {
       await requestJson(`/api/documents/${encodeURIComponent(documentId)}/signatures`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ signature: input.image }),
+        body: JSON.stringify({
+          signature: input.image,
+          placement: input.placement ?? undefined,
+        }),
       })
       const refreshed = await fetchDocumentById(documentId).catch(() => null)
       if (refreshed) {

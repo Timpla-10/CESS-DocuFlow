@@ -5,6 +5,7 @@ import {
   FileCheck2,
   FileText,
   Link2,
+  PenLine,
   Printer,
   RotateCcw,
   ShieldAlert,
@@ -22,8 +23,10 @@ import {
   locationLabelForStaff,
   revisionLabel,
 } from '../content/language'
-import type { Database, DocRecord } from '../data/types'
+import type { Database, DocRecord, SignaturePlacement } from '../data/types'
+import { canSignDocument } from '../data/documentSignatures'
 import { typeOf } from '../data/selectors'
+import { api } from '../data/store'
 import { formatDateTime } from '../lib/time'
 import { openStoredFile } from '../lib/storedFiles'
 import { cn } from './ui'
@@ -35,12 +38,17 @@ import {
   generateNonPublicSecureLink,
 } from '../lib/documentSecurity'
 import { useToast } from './Toast'
-import { SignatureList } from './DocumentSignatures'
+import { SignDocumentDialog, SignatureList } from './DocumentSignatures'
 import { ActualFilePreview } from './ActualFilePreview'
-import { OfficialSignatoriesStrip } from './OfficialSignatoriesStrip'
+import { InDocumentSignOverlay } from './InDocumentSignOverlay'
 import { PreparedByBanner } from './PreparedByBanner'
 import { API_BASE_URL, apiFetch } from '../lib/authApi'
-import { useDocumentSignatories } from '../lib/useDocumentSignatories'
+import {
+  ALLOWED_OFFICIAL_SIGNATORY_ROLES,
+  OFFICIAL_OFFICE_LABELS,
+  useDocumentSignatories,
+  type OfficialSignatoryRole,
+} from '../lib/useDocumentSignatories'
 
 function toDocAttachmentHtmlPreviewUrl(source?: string): string | undefined {
   if (!source) return undefined
@@ -129,7 +137,41 @@ export function DocumentPreviewModal({
   const activeAttachment = attachments.find((a) => a.id === activeTab)
   const rawSource = access.permitted ? (activeAttachment?.previewUrl || activeAttachment?.fileUrl) : undefined
   const isActiveDocx = Boolean(activeAttachment?.name && /\.docx$/i.test(activeAttachment.name))
-  const htmlPreviewUrl = isActiveDocx ? toDocAttachmentHtmlPreviewUrl(rawSource) : undefined
+  const isActivePdf = Boolean(activeAttachment?.name && /\.pdf$/i.test(activeAttachment.name))
+  const isActiveImage = Boolean(activeAttachment?.name && /\.(png|jpe?g|gif|webp|bmp)$/i.test(activeAttachment.name))
+
+  // Interactive in-document signing strictly for College Secretary, Dept. Chairperson, and College Dean
+  const userOfficialRole: OfficialSignatoryRole | null =
+    user && ALLOWED_OFFICIAL_SIGNATORY_ROLES.includes(user.role as OfficialSignatoryRole)
+      ? (user.role as OfficialSignatoryRole)
+      : null
+  const alreadySignedByRole = Boolean(
+    userOfficialRole &&
+      officialSignatories.some((s) => s.role === userOfficialRole && s.status === 'signed'),
+  )
+  const canSignInsideDocument = Boolean(
+    user &&
+      userOfficialRole &&
+      !alreadySignedByRole &&
+      canSignDocument(user, doc) &&
+      activeAttachment,
+  )
+  const interactiveSignRole: OfficialSignatoryRole | null = canSignInsideDocument ? userOfficialRole : null
+
+  const [quickSignOpen, setQuickSignOpen] = useState(false)
+  const [drawSignOpen, setDrawSignOpen] = useState(false)
+  const [placingOnPage, setPlacingOnPage] = useState(false)
+  const [stampingBusy, setStampingBusy] = useState(false)
+  const [signRefreshNonce, setSignRefreshNonce] = useState(0)
+
+  const baseHtmlPreviewUrl = isActiveDocx ? toDocAttachmentHtmlPreviewUrl(rawSource) : undefined
+  const htmlPreviewUrl = baseHtmlPreviewUrl
+    ? interactiveSignRole
+      ? `${baseHtmlPreviewUrl}${baseHtmlPreviewUrl.includes('?') ? '&' : '?'}interactiveSign=${encodeURIComponent(interactiveSignRole)}`
+      : baseHtmlPreviewUrl
+    : undefined
+
+  const signatureVersion = `${signatures.map((s) => s.id).join(',')}:${signRefreshNonce}`
   const docxSourceKey = `${open ? 'open' : 'closed'}:${activeAttachment?.id ?? ''}:${rawSource ?? ''}`
   const [docxModeOverride, setDocxModeOverride] = useState<{ key: string; mode: 'html' | 'word' } | null>(null)
   const docxMode: 'html' | 'word' =
@@ -137,7 +179,8 @@ export function DocumentPreviewModal({
       ? docxModeOverride.mode
       : (htmlPreviewUrl ? 'html' : 'word')
   const source = isActiveDocx && docxMode === 'html' && htmlPreviewUrl ? htmlPreviewUrl : rawSource
-  const [preview, setPreview] = useState<{ source: string; url?: string; html?: string }>()
+  const previewCacheKey = `${source ?? ''}::${signatureVersion}`
+  const [preview, setPreview] = useState<{ key: string; url?: string; html?: string }>()
   useEffect(() => {
     if (!open || !source) return
     let active = true
@@ -150,14 +193,14 @@ export function DocumentPreviewModal({
         const contentType = (res.headers.get('content-type') || '').toLowerCase()
         if (contentType.includes('text/html')) {
           const html = await res.text()
-          if (active) setPreview({ source, html })
+          if (active) setPreview({ key: previewCacheKey, html })
           return
         }
         const blob = await res.blob()
         const url = URL.createObjectURL(blob)
         if (active) {
           release = () => URL.revokeObjectURL(url)
-          setPreview({ source, url })
+          setPreview({ key: previewCacheKey, url })
         } else {
           URL.revokeObjectURL(url)
         }
@@ -166,7 +209,7 @@ export function DocumentPreviewModal({
       const file = await openStoredFile(source)
       if (active) {
         release = file.release
-        setPreview({ source, url: file.url })
+        setPreview({ key: previewCacheKey, url: file.url })
       } else {
         file.release()
       }
@@ -177,12 +220,73 @@ export function DocumentPreviewModal({
         setDocxModeOverride({ key: docxSourceKey, mode: 'word' })
         return
       }
-      setPreview({ source })
+      setPreview({ key: previewCacheKey })
     })
     return () => { active = false; release?.() }
-  }, [open, source, isActiveDocx, docxMode, rawSource, docxSourceKey])
-  const blobUrl = preview?.source === source ? preview?.url : undefined
-  const previewHtml = preview?.source === source ? preview?.html : undefined
+  }, [open, source, previewCacheKey, isActiveDocx, docxMode, rawSource, docxSourceKey])
+  const blobUrl = preview?.key === previewCacheKey ? preview?.url : undefined
+  const previewHtml = preview?.key === previewCacheKey ? preview?.html : undefined
+
+  const triggerInDocumentSign = (_role?: OfficialSignatoryRole) => {
+    if (!user || !canSignInsideDocument) return
+    if (isActivePdf || isActiveImage) {
+      if (user.signatureImage) {
+        setPlacingOnPage(true)
+      } else {
+        setDrawSignOpen(true)
+      }
+      return
+    }
+    if (user.signatureImage) {
+      setQuickSignOpen(true)
+    } else {
+      setDrawSignOpen(true)
+    }
+  }
+
+  // Listen for clicks on the interactive "Click to Sign Here" button inside the Clean Reader iframe
+  useEffect(() => {
+    if (!open || !interactiveSignRole) return
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; role?: string } | null
+      if (data?.type === 'docuflow:sign-slot' && data.role === interactiveSignRole) {
+        if (!user || !canSignInsideDocument) return
+        if (isActivePdf || isActiveImage) {
+          if (user.signatureImage) setPlacingOnPage(true)
+          else setDrawSignOpen(true)
+        } else if (user.signatureImage) {
+          setQuickSignOpen(true)
+        } else {
+          setDrawSignOpen(true)
+        }
+      }
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [open, interactiveSignRole, user, canSignInsideDocument, isActivePdf, isActiveImage])
+
+  const handleStampSignature = async (placement?: SignaturePlacement) => {
+    if (!user || !user.signatureImage || stampingBusy) return
+    setStampingBusy(true)
+    try {
+      await api.signDocument(user, doc.id, {
+        revision: doc.revision,
+        image: user.signatureImage,
+        placement,
+      })
+      toast.success(
+        'E-Signature Stamped Inside Document',
+        `Your ${userOfficialRole ? OFFICIAL_OFFICE_LABELS[userOfficialRole] : 'official'} signature has been embedded in the document.`,
+      )
+      setQuickSignOpen(false)
+      setPlacingOnPage(false)
+      setSignRefreshNonce((n) => n + 1)
+    } catch (err: unknown) {
+      toast.error('Unable to Sign Document', err instanceof Error ? err.message : 'Please try again.')
+    } finally {
+      setStampingBusy(false)
+    }
+  }
 
   if (!open) return null
   if (!access.permitted) {
@@ -332,6 +436,17 @@ export function DocumentPreviewModal({
 
         {/* Right Action Buttons */}
         <div className="flex items-center gap-2">
+          {canSignInsideDocument && (
+            <button
+              type="button"
+              onClick={() => triggerInDocumentSign(interactiveSignRole ?? undefined)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm ring-1 ring-emerald-400/50 hover:bg-emerald-500 transition active:scale-95"
+              title="Stamp your electronic signature directly inside this document"
+            >
+              <PenLine className="size-3.5" />
+              <span>Sign Inside Document</span>
+            </button>
+          )}
           {user && user.role !== 'student' && <button
             type="button"
             onClick={handleCopySecureLink}
@@ -480,38 +595,75 @@ export function DocumentPreviewModal({
                 </div>
               </div>
               {previewHtml ? (
-                <div className="space-y-3">
-                  <iframe
-                    srcDoc={previewHtml}
-                    title={activeAttachment.name}
-                    sandbox=""
-                    className="size-full min-h-[65vh] sm:min-h-[820px] w-full rounded border-0 bg-white"
-                  />
-                  <OfficialSignatoriesStrip signatories={officialSignatories} compact className="print:hidden" />
-                </div>
-              ) : activeAttachment.name.match(/\.pdf$/i) && blobUrl ? (
-                <div className="space-y-3">
+                <iframe
+                  srcDoc={previewHtml}
+                  title={activeAttachment.name}
+                  sandbox={interactiveSignRole ? 'allow-scripts' : ''}
+                  className="size-full min-h-[65vh] sm:min-h-[820px] w-full rounded border-0 bg-white"
+                />
+              ) : isActivePdf && blobUrl ? (
+                <InDocumentSignOverlay
+                  attachmentId={activeAttachment.id}
+                  officialSignatories={officialSignatories}
+                  placingMode={
+                    placingOnPage && user && userOfficialRole && user.signatureImage
+                      ? {
+                          role: userOfficialRole,
+                          signerName: user.name,
+                          signatureImage: user.signatureImage,
+                          busy: stampingBusy,
+                        }
+                      : null
+                  }
+                  onConfirmPlacement={(placement) => void handleStampSignature(placement)}
+                  onCancelPlacement={() => setPlacingOnPage(false)}
+                >
                   <iframe
                     ref={iframeRef}
                     src={`${blobUrl}#toolbar=0`}
                     title={activeAttachment.name}
                     className="size-full min-h-[65vh] sm:min-h-[820px] w-full rounded border-0"
                   />
-                  <PreparedByBanner preparedBy={preparedBy} />
-                  <OfficialSignatoriesStrip signatories={officialSignatories} compact />
-                </div>
+                </InDocumentSignOverlay>
+              ) : isActiveImage && blobUrl ? (
+                <InDocumentSignOverlay
+                  attachmentId={activeAttachment.id}
+                  officialSignatories={officialSignatories}
+                  placingMode={
+                    placingOnPage && user && userOfficialRole && user.signatureImage
+                      ? {
+                          role: userOfficialRole,
+                          signerName: user.name,
+                          signatureImage: user.signatureImage,
+                          busy: stampingBusy,
+                        }
+                      : null
+                  }
+                  onConfirmPlacement={(placement) => void handleStampSignature(placement)}
+                  onCancelPlacement={() => setPlacingOnPage(false)}
+                >
+                  <div className="max-h-[75vh] overflow-auto bg-ink-100 p-2 text-center">
+                    <img
+                      src={blobUrl}
+                      alt={activeAttachment.name}
+                      className="mx-auto max-h-[72vh] w-auto object-contain"
+                    />
+                  </div>
+                </InDocumentSignOverlay>
               ) : blobUrl ? (
                 <ActualFilePreview
                   url={blobUrl}
                   fileName={activeAttachment.name}
                   preparedBy={preparedBy}
                   officialSignatories={officialSignatories}
+                  interactiveSignRole={interactiveSignRole}
+                  onClickSignSlot={(role) => triggerInDocumentSign(role)}
                   className="min-h-[65vh] sm:min-h-[820px] w-full rounded border-0 bg-white"
                 />
               ) : null}
             </div>
           ) : activeAttachment ? (
-            <p role="status" className="rounded-lg bg-white p-6 text-sm text-ink-700">{source && preview?.source !== source ? 'Loading attachment…' : 'The original attachment is unavailable for preview.'}</p>
+            <p role="status" className="rounded-lg bg-white p-6 text-sm text-ink-700">{source && preview?.key !== previewCacheKey ? 'Loading attachment…' : 'The original attachment is unavailable for preview.'}</p>
           ) : (
             /* Routing summary */
             <div className="document-print-sheet relative min-h-[75vh] sm:min-h-[1123px] w-full lg:w-[794px] print:w-[794px] select-text rounded-sm bg-white p-5 sm:p-10 md:p-12 font-serif text-slate-900 shadow-2xl">
@@ -697,6 +849,97 @@ export function DocumentPreviewModal({
           )}
         </div>
       </div>
+
+      {/* Quick In-Document E-Sign Confirmation Popover (for .docx signatory box clicks) */}
+      {quickSignOpen && user && userOfficialRole && user.signatureImage && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/60 p-4 text-ink-900"
+          onClick={() => !stampingBusy && setQuickSignOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-ink-950">
+                  Stamp E-Signature Inside Document
+                </h3>
+                <p className="mt-0.5 text-xs text-ink-600">
+                  Signing as <strong>{OFFICIAL_OFFICE_LABELS[userOfficialRole]}</strong> ({user.name})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuickSignOpen(false)}
+                disabled={stampingBusy}
+                className="rounded-lg p-1 text-ink-500 hover:bg-ink-100 hover:text-ink-900"
+                aria-label="Close"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-ink-200 bg-ink-50/80 p-4 text-center">
+              <img
+                src={user.signatureImage}
+                alt={`Saved signature of ${user.name}`}
+                className="mx-auto max-h-20 max-w-[240px] object-contain mix-blend-multiply"
+              />
+              <p className="mt-2 text-xs font-bold uppercase tracking-wide text-ink-950 underline underline-offset-2">
+                {user.name}
+              </p>
+              <p className="text-[11px] text-ink-600">{OFFICIAL_OFFICE_LABELS[userOfficialRole]}</p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                disabled={stampingBusy}
+                onClick={() => {
+                  setQuickSignOpen(false)
+                  setDrawSignOpen(true)
+                }}
+                className="text-xs font-semibold text-brand-700 hover:underline"
+              >
+                Draw or upload a different signature
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={stampingBusy}
+                  onClick={() => setQuickSignOpen(false)}
+                  className="rounded-lg border border-ink-200 px-3 py-1.5 text-xs font-semibold text-ink-700 hover:bg-ink-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={stampingBusy}
+                  onClick={() => void handleStampSignature()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+                >
+                  <Check className="size-3.5" />
+                  {stampingBusy ? 'Stamping…' : 'Stamp Inside Document'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Draw / Upload Signature Modal when official has no saved Account Settings signature yet */}
+      {drawSignOpen && user && (
+        <SignDocumentDialog
+          doc={doc}
+          user={user}
+          zIndexClass="z-[120]"
+          onClose={() => {
+            setDrawSignOpen(false)
+            setSignRefreshNonce((n) => n + 1)
+          }}
+        />
+      )}
     </div>,
     document.body,
   )

@@ -153,6 +153,13 @@ export interface SupabaseDocumentRequest {
     image?: string
     signatureUrl?: string
     previewUrl?: string
+    placement?: {
+      attachmentId?: string | null
+      page: number
+      xPct: number
+      yPct: number
+      widthPct: number
+    } | null
   }>
 }
 
@@ -445,6 +452,7 @@ export function mapSupabaseToDocRecord(
           signedAt: s.signedAt ?? s.signed_at ?? raw.last_updated_at ?? raw.submitted_at,
           revision: Number(s.revision ?? s.revision_no ?? raw.current_revision_no ?? 1),
           image: s.image ?? s.signatureUrl ?? s.previewUrl ?? '',
+          placement: s.placement ?? null,
         }))
     : undefined
 

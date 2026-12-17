@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { DocxPreparedBy } from '../components/DocxViewer'
 import { useDb } from '../data/store'
-import type { DocRecord } from '../data/types'
+import type { DocRecord, SignaturePlacement } from '../data/types'
 import { API_BASE_URL, apiFetch } from './authApi'
 
 export type OfficialSignatoryRole = 'secretary' | 'chairperson' | 'dean'
@@ -36,6 +36,7 @@ export interface OfficialSignatoryItem {
   signatureUrl?: string | null
   signedAt?: string | null
   actionType?: string | null
+  placement?: SignaturePlacement | null
 }
 
 interface DocumentSignatoriesPayload {
@@ -119,6 +120,7 @@ export function useDocumentSignatories(
           signatureUrl: sig?.image || signerUser?.signatureImage || null,
           signedAt: sig?.signedAt ?? null,
           actionType: null,
+          placement: sig?.placement ?? null,
         }
       })
 
@@ -179,6 +181,7 @@ export function useDocumentSignatories(
               ...item,
               signatureUrl: item.signatureUrl ?? fallbackItem?.signatureUrl ?? null,
               signerName: item.signerName || fallbackItem?.signerName || '',
+              placement: item.placement ?? fallbackItem?.placement ?? null,
             }
           })
       : fallback.officialSignatories

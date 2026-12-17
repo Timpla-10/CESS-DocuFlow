@@ -16,6 +16,7 @@ export function Dialog({
   footer,
   busy,
   size = 'md',
+  zIndexClass = 'z-50',
 }: {
   open: boolean
   onClose: () => void
@@ -25,6 +26,7 @@ export function Dialog({
   footer?: ReactNode
   busy?: boolean
   size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl'
+  zIndexClass?: string
 }) {
   const titleId = useId()
   const descId = useId()
@@ -77,7 +79,7 @@ export function Dialog({
 
   if (!open) return null
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-6">
+    <div className={cn('fixed inset-0 flex items-end justify-center p-0 sm:items-center sm:p-6', zIndexClass)}>
       <div className="absolute inset-0 animate-fade-in bg-brand-950/45 backdrop-blur-[3px]" onClick={() => !busy && onClose()} aria-hidden />
       <div
         ref={panel}

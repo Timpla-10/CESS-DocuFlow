@@ -28,7 +28,6 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useUser } from '../../app/session'
 import { Dialog } from '../../components/Dialog'
 import { DocumentNumberField } from '../../components/DocumentNumberField'
-import { OfficialSignatoriesStrip } from '../../components/OfficialSignatoriesStrip'
 import { SignDocumentDialog, SignatureList, SignatureMethodSelector } from '../../components/DocumentSignatures'
 import {
   AttachmentList,
@@ -1378,11 +1377,6 @@ export function DocumentDetailPage() {
                 </div>
               )}
             </div>
-          )}
-
-          {/* Detected CESS Official Signatories Tracker (College Secretary · Dept. Chairperson · College Dean) */}
-          {officialSignatories.length > 0 && (
-            <OfficialSignatoriesStrip signatories={officialSignatories} className="mt-6" />
           )}
 
           {/* Action Toolbar for Authorized Roles */}

@@ -139,7 +139,17 @@ export function SignatureList({
   )
 }
 
-export function SignDocumentDialog({ doc, user, onClose }: { doc: DocRecord; user: User; onClose: () => void }) {
+export function SignDocumentDialog({
+  doc,
+  user,
+  onClose,
+  zIndexClass,
+}: {
+  doc: DocRecord
+  user: User
+  onClose: () => void
+  zIndexClass?: string
+}) {
   const toast = useToast()
   const [target] = useState(() => ({ id: doc.id, revision: doc.revision, control: controlNumber(doc) }))
   const [mode, setMode] = useState<'saved' | 'draw' | 'upload'>(user.signatureImage ? 'saved' : 'draw')
@@ -238,7 +248,7 @@ export function SignDocumentDialog({ doc, user, onClose }: { doc: DocRecord; use
   }
 
   return (
-    <Dialog open onClose={onClose} busy={locked} title="Apply electronic signature" description={`Sign ${target.control} as ${user.name}. The system records your name, office, and time of signing.`} footer={(
+    <Dialog open onClose={onClose} busy={locked} zIndexClass={zIndexClass} title="Apply electronic signature" description={`Sign ${target.control} as ${user.name}. The system records your name, office, and time of signing.`} footer={(
       <>
         <Button onClick={onClose} disabled={locked} variant="secondary">Cancel</Button>
         <Button type="submit" form="apply-document-signature" icon={PenLine} loading={busy} loadingText="Applying signature…" disabled={reading}>Apply signature</Button>

@@ -264,6 +264,14 @@ export interface DocRecord {
   archivedBy?: string
 }
 
+export interface SignaturePlacement {
+  attachmentId?: string | null
+  page: number
+  xPct: number
+  yPct: number
+  widthPct: number
+}
+
 export interface DocumentSignature {
   id: string
   signerId: string
@@ -272,6 +280,7 @@ export interface DocumentSignature {
   signedAt: string
   revision: number
   image: string
+  placement?: SignaturePlacement | null
 }
 
 export type NotificationKind = 'returned' | 'ready' | 'reminder' | 'update' | 'notice' | 'submitted' | 'rejected'
