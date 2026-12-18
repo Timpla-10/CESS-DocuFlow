@@ -127,6 +127,16 @@ Mindanao State University at Naawan
           },
           remarks: { type: 'string', example: 'All required clearance forms and signatures verified.' },
           nextOfficeName: { type: 'string', example: 'Department Chairperson' },
+          signatureMethod: {
+            type: 'string',
+            enum: ['wet', 'electronic'],
+            example: 'electronic',
+            description: 'Optional signature mode; when \'electronic\', records the Secretary\'s signature (auto-falling back to Account Settings signature_url if signatureImage is omitted).',
+          },
+          signatureImage: {
+            type: 'string',
+            description: 'Optional PNG/JPEG/WEBP data URL for inline College Secretary e-signature.',
+          },
         },
       },
       ReviewDecisionRequest: {
@@ -135,12 +145,83 @@ Mindanao State University at Naawan
         properties: {
           action: {
             type: 'string',
-            enum: ['endorse', 'approve', 'return', 'reject'],
+            enum: ['endorse', 'approve', 'defer', 'return', 'reject'],
             example: 'endorse',
-            description: '\'endorse\' passes to next office; \'approve\' provides final approval; \'return\' sends back with remarks; \'reject\' disapproves.',
+            description: '\'endorse\' passes to next office; \'approve\' provides approval; \'defer\' places on hold; \'return\' sends back with remarks; \'reject\' disapproves.',
           },
           remarks: { type: 'string', example: 'Recommending approval. Academic requirements satisfied.' },
           nextOfficeName: { type: 'string', example: 'College Dean' },
+          signatureMethod: {
+            type: 'string',
+            enum: ['wet', 'electronic'],
+            example: 'electronic',
+            description: 'Optional signature mode; for Chairperson/Dean, \'electronic\' records their e-signature (auto-falling back to Account Settings signature_url).',
+          },
+          signatureImage: {
+            type: 'string',
+            description: 'Optional PNG/JPEG/WEBP data URL for inline official e-signature.',
+          },
+        },
+      },
+      SignaturePlacement: {
+        type: 'object',
+        description: 'Optional percentage placement coordinates for stamping an e-signature directly inside a PDF or image attachment.',
+        properties: {
+          attachmentId: { type: 'string', nullable: true, example: 'att-uuid' },
+          page: { type: 'integer', minimum: 1, example: 1 },
+          xPct: { type: 'number', minimum: 0, maximum: 95, example: 48.5 },
+          yPct: { type: 'number', minimum: 0, maximum: 95, example: 76.2 },
+          widthPct: { type: 'number', minimum: 10, maximum: 60, example: 24 },
+        },
+      },
+      PreparedBySignatory: {
+        type: 'object',
+        nullable: true,
+        description: 'Owning Faculty member\'s printed name and Account Settings e-signature for automatic "Prepared by" display.',
+        properties: {
+          name: { type: 'string', example: 'Hannah Lou S. Onganiza' },
+          signatureUrl: { type: 'string', nullable: true, description: 'Data image URL (PNG/JPEG/WEBP) from Account Settings.' },
+        },
+      },
+      DetectedSignatory: {
+        type: 'object',
+        description: 'Signatory slot detected inside the submitted document (strictly scoped to College Secretary, Department Chairperson, and College Dean).',
+        properties: {
+          role: { type: 'string', enum: ['secretary', 'chairperson', 'dean'] },
+          officeLabel: { type: 'string', example: 'Department Chairperson' },
+          matchedText: { type: 'string', example: 'Reviewed by: · Department Chairperson' },
+          source: { type: 'string', enum: ['docx', 'route'] },
+        },
+      },
+      OfficialSignatory: {
+        type: 'object',
+        description: 'Live approval-gated e-signature state for a CESS official signatory (Secretary, Dept. Chairperson, or College Dean).',
+        properties: {
+          role: { type: 'string', enum: ['secretary', 'chairperson', 'dean'] },
+          officeLabel: { type: 'string', example: 'College Dean' },
+          detected: { type: 'boolean', example: true },
+          source: { type: 'string', enum: ['docx', 'route', 'signature'] },
+          status: { type: 'string', enum: ['signed', 'pending'], example: 'signed' },
+          signerId: { type: 'string', format: 'uuid', nullable: true },
+          signerName: { type: 'string', example: 'Emmylou A. Emperador, PhD' },
+          signatureUrl: { type: 'string', nullable: true, description: 'Safe inline data:image/* URL when signed.' },
+          signedAt: { type: 'string', format: 'date-time', nullable: true },
+          actionType: { type: 'string', nullable: true, example: 'Approved' },
+          placement: { $ref: '#/components/schemas/SignaturePlacement', nullable: true },
+        },
+      },
+      DocumentSignatoryResponse: {
+        type: 'object',
+        properties: {
+          preparedBy: { $ref: '#/components/schemas/PreparedBySignatory' },
+          detectedSignatories: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/DetectedSignatory' },
+          },
+          officialSignatories: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/OfficialSignatory' },
+          },
         },
       },
       ReturnRequest: {
@@ -732,6 +813,15 @@ Mindanao State University at Naawan
           403: { description: 'Forbidden: Document cannot be edited while in routing' },
         },
       },
+      delete: {
+        summary: 'Soft-delete / archive guard (PB-48 AC 3: document records and audit history are never hard-deleted)',
+        tags: ['Documents'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: {
+          403: { description: 'Forbidden: Hard-deletion of official document records is disabled; archive instead' },
+        },
+      },
     },
     '/api/documents/{id}/actions': {
       get: {
@@ -775,6 +865,50 @@ Mindanao State University at Naawan
         responses: {
           200: { description: 'List of attachments for this document' },
           403: { description: 'Forbidden: Caller not authorized to view attachments' },
+        },
+      },
+      post: {
+        summary: 'Attach a file to an existing document (multipart/form-data, base64 JSON, or storagePath; max 20 MB)',
+        tags: ['Documents'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: {
+          201: { description: 'Attachment uploaded and linked to document revision' },
+          400: { description: 'Invalid file format or size limit exceeded' },
+          403: { description: 'Forbidden: Only document owner or College Secretary may attach files' },
+        },
+      },
+    },
+    '/api/documents/{id}/attachments/{attachmentId}': {
+      get: {
+        summary: 'Get metadata and download/preview URLs for a single document attachment',
+        tags: ['Documents'],
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'attachmentId', in: 'path', required: true, schema: { type: 'string' } },
+        ],
+        responses: {
+          200: { description: 'Attachment metadata and authorized URLs' },
+          403: { description: 'Forbidden' },
+          404: { description: 'Attachment not found' },
+        },
+      },
+    },
+    '/api/documents/{id}/attachments/{attachmentId}/download': {
+      get: {
+        summary: 'Download document attachment (permanently embeds Faculty + signed Sec./Dept. Chair./Dean e-signatures into .docx downloads)',
+        tags: ['Documents'],
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'attachmentId', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'stream', in: 'query', schema: { type: 'boolean' }, description: 'Set stream=true to stream binary bytes directly with Content-Disposition: attachment.' },
+        ],
+        responses: {
+          200: { description: 'Signed binary attachment stream (when stream=true) or signed download metadata JSON' },
+          403: { description: 'Forbidden' },
+          404: { description: 'Attachment not found' },
         },
       },
     },
@@ -1742,6 +1876,33 @@ Mindanao State University at Naawan
           409: { description: 'Duplicate email conflict prevented' },
         },
       },
+      patch: {
+        summary: 'Partially update user profile, role, unit, or status with audit trail (PB-43)',
+        tags: ['User & Role Management'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: {
+          200: { description: 'User updated' },
+          403: { description: 'Forbidden: Secretary only' },
+          409: { description: 'Duplicate email conflict prevented' },
+        },
+      },
+      delete: {
+        summary: 'Permanently remove an unused/mistaken user account (Secretary only; blocks with 409 if user owns documents unless forceDeactivate=true)',
+        tags: ['User & Role Management'],
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'forceDeactivate', in: 'query', schema: { type: 'boolean' } },
+        ],
+        responses: {
+          200: { description: 'Account hard-deleted (or soft-deactivated when forceDeactivate=true)' },
+          400: { description: 'Cannot delete own Secretary account' },
+          403: { description: 'Forbidden: Secretary role required' },
+          404: { description: 'User account not found' },
+          409: { description: 'User has existing submitted documents in audit trail' },
+        },
+      },
     },
     '/api/auth/users/{id}/role': {
       patch: {
@@ -1821,6 +1982,17 @@ Mindanao State University at Naawan
           { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100 } },
         ],
         responses: { 200: { description: 'Filtered user list (newest first by default) with total and optional pagination metadata' }, 403: { description: 'Forbidden' } },
+      },
+      post: {
+        summary: 'Create a new verified user account directly (College Secretary only; auto-provisions Supabase Auth credentials)',
+        tags: ['User & Role Management'],
+        security: [{ bearerAuth: [] }],
+        responses: {
+          201: { description: 'User account created and activated' },
+          400: { description: 'Validation error' },
+          403: { description: 'Forbidden: Secretary only' },
+          409: { description: 'Email already registered' },
+        },
       },
     },
     '/api/auth/audit-logs': {
@@ -2038,21 +2210,57 @@ Mindanao State University at Naawan
         },
       },
     },
-    '/api/documents/{id}/signatures': {
+    '/api/documents/{id}/signatory': {
       get: {
-        summary: 'List verified e-signatures attached to a document',
-        tags: ['Documents'],
-        security: [{ bearerAuth: [] }],
-        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
-        responses: { 200: { description: 'Array of DocumentSignature records with SHA-256 hashes and preview URLs' } },
-      },
-      post: {
-        summary: 'Upload or apply an official e-signature image (PNG/JPG/WEBP, <=5MB) onto a document (Secretary/Reviewer)',
+        summary: 'Get Faculty Prepared-By signatory and detected/signed CESS official signatories (Sec. · Dept. Chair · Dean only)',
+        description: 'Enforces full document RBAC. Scans submitted .docx attachments (or falls back to route steps) strictly for College Secretary, Department Chairperson, and College Dean slots, returning live signed/pending states, e-signature images, and PDF/image placement coordinates. Sets Cache-Control: private, no-store.',
         tags: ['Documents'],
         security: [{ bearerAuth: [] }],
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
         responses: {
-          201: { description: 'E-signature validated, stored, and recorded' },
+          200: {
+            description: 'Faculty preparedBy and CESS official signatory detection & e-signature state',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/DocumentSignatoryResponse' },
+              },
+            },
+          },
+          403: { description: 'Forbidden: Caller not authorized to access this document' },
+          404: { description: 'Document not found' },
+        },
+      },
+    },
+    '/api/documents/{id}/signatures': {
+      get: {
+        summary: 'List verified e-signatures attached to a document (including optional in-document placement coordinates)',
+        tags: ['Documents'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: { description: 'Array of DocumentSignature records with SHA-256 hashes, preview URLs, and optional placement coordinates' } },
+      },
+      post: {
+        summary: 'Apply or stamp an official e-signature (PNG/JPG/WEBP, <=5MB, or Account Settings saved signature) onto a document (Secretary/Reviewer)',
+        tags: ['Documents'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        requestBody: {
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  signature: { type: 'string', description: 'Base64 data:image/* string (PNG/JPEG/WEBP).' },
+                  useSavedSignature: { type: 'boolean', description: 'When true, automatically uses the official\'s Account Settings signature_url.' },
+                  actionType: { type: 'string', example: 'Signed' },
+                  placement: { $ref: '#/components/schemas/SignaturePlacement' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          201: { description: 'E-signature validated, stored, and recorded (with optional placement coordinates)' },
           400: { description: 'Invalid image signature or unsupported format' },
           403: { description: 'Forbidden: Only authorized Secretary or Reviewer may sign' },
         },
@@ -2072,15 +2280,27 @@ Mindanao State University at Naawan
     },
     '/api/documents/{id}/attachments/{attachmentId}/preview': {
       get: {
-        summary: 'Stream authorized inline preview of uploaded PDF/DOC/DOCX/image document attachment',
+        summary: 'Stream authorized inline preview of document attachment (injects Faculty Prepared-By & signed Sec./Dept. Chair./Dean e-signatures into .docx previews)',
         tags: ['Documents'],
         security: [{ bearerAuth: [] }],
         parameters: [
           { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
           { name: 'attachmentId', in: 'path', required: true, schema: { type: 'string' } },
+          {
+            name: 'raw',
+            in: 'query',
+            schema: { type: 'boolean' },
+            description: 'Set raw=true to stream binary .docx bytes with signatures permanently embedded in OOXML (used by Original Word Layout).',
+          },
+          {
+            name: 'interactiveSign',
+            in: 'query',
+            schema: { type: 'string', enum: ['secretary', 'chairperson', 'dean'] },
+            description: 'When matching the authenticated caller\'s permitted CESS official role, renders an interactive "Click to Sign Here" button inside their unsigned signatory cell in Clean Reader HTML.',
+          },
         ],
         responses: {
-          200: { description: 'Inline binary file stream (Content-Disposition: inline)' },
+          200: { description: 'Clean Reader HTML (for .docx) or binary stream with Cache-Control: private, no-store when personalized' },
           403: { description: 'Forbidden: Caller not authorized to access this document' },
           404: { description: 'Attachment or stored binary file not found' },
         },
@@ -2259,24 +2479,6 @@ Mindanao State University at Naawan
         responses: { 200: { description: 'Inline binary or HTML preview stream' } },
       },
     },
-    '/api/auth/users/{id}': {
-      delete: {
-        summary: 'Permanently remove an unused/mistaken user account (Secretary only; blocks with 409 if user owns documents unless forceDeactivate=true)',
-        tags: ['Auth & RBAC'],
-        security: [{ bearerAuth: [] }],
-        parameters: [
-          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
-          { name: 'forceDeactivate', in: 'query', schema: { type: 'boolean' } },
-        ],
-        responses: {
-          200: { description: 'Account hard-deleted (or soft-deactivated when forceDeactivate=true)' },
-          400: { description: 'Cannot delete own Secretary account' },
-          403: { description: 'Forbidden: Secretary role required' },
-          404: { description: 'User account not found' },
-          409: { description: 'User has existing submitted documents in audit trail' },
-        },
-      },
-    },
     '/api/document-types/files': {
       post: {
         summary: 'Upload a folder template, syllabus template, or required form file to Supabase Storage (Vercel-safe, max 20 MB)',
@@ -2319,22 +2521,71 @@ Mindanao State University at Naawan
         responses: { 200: { description: 'Rendered HTML preview (for .docx) or inline binary stream' } },
       },
     },
-    '/api/directory/syllabi/{syllabusId}/download': {
+    '/api/directory/faculty/{id}/signatory': {
       get: {
-        summary: 'Download a faculty course syllabus binary file with role/unit syllabus RBAC',
+        summary: 'Get a Faculty member\'s Account Settings signature & printed name for Prepared-By display (TOS, Class Records, Credentials, local Syllabi)',
+        tags: ['Directory'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' }, description: 'Directory faculty ID or Faculty user UUID' }],
+        responses: {
+          200: {
+            description: 'Faculty preparedBy signatory metadata (Cache-Control: private, no-store)',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: { preparedBy: { $ref: '#/components/schemas/PreparedBySignatory' } },
+                },
+              },
+            },
+          },
+          403: { description: 'Forbidden: Unit access restricted' },
+          404: { description: 'Faculty member not found' },
+        },
+      },
+    },
+    '/api/directory/syllabi/{syllabusId}/signatory': {
+      get: {
+        summary: 'Get the owning Faculty member\'s Account Settings signature & printed name for a specific course syllabus',
         tags: ['Directory'],
         security: [{ bearerAuth: [] }],
         parameters: [{ name: 'syllabusId', in: 'path', required: true, schema: { type: 'string' } }],
-        responses: { 200: { description: 'Binary syllabus attachment stream' }, 403: { description: 'Forbidden' }, 404: { description: 'Not found' } },
+        responses: {
+          200: {
+            description: 'Owning faculty preparedBy signatory metadata (Cache-Control: private, no-store)',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: { preparedBy: { $ref: '#/components/schemas/PreparedBySignatory' } },
+                },
+              },
+            },
+          },
+          403: { description: 'Forbidden: Syllabus RBAC denied' },
+          404: { description: 'Syllabus not found' },
+        },
+      },
+    },
+    '/api/directory/syllabi/{syllabusId}/download': {
+      get: {
+        summary: 'Download a faculty course syllabus binary file (embeds Faculty Prepared-By signature into .docx downloads; enforces syllabus RBAC)',
+        tags: ['Directory'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'syllabusId', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: { description: 'Binary syllabus attachment stream (with embedded Prepared-By signature for .docx)' }, 403: { description: 'Forbidden' }, 404: { description: 'Not found' } },
       },
     },
     '/api/directory/syllabi/{syllabusId}/preview': {
       get: {
-        summary: 'Preview a faculty course syllabus inline (renders .docx as sanitized HTML; enforces syllabus RBAC)',
+        summary: 'Preview a faculty course syllabus inline (injects Faculty Prepared-By signature into .docx Clean Reader HTML or ?raw=true binary; enforces syllabus RBAC)',
         tags: ['Directory'],
         security: [{ bearerAuth: [] }],
-        parameters: [{ name: 'syllabusId', in: 'path', required: true, schema: { type: 'string' } }],
-        responses: { 200: { description: 'Inline HTML or binary preview stream' }, 403: { description: 'Forbidden' }, 404: { description: 'Not found' } },
+        parameters: [
+          { name: 'syllabusId', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'raw', in: 'query', schema: { type: 'boolean' }, description: 'Set raw=true to stream binary-signed .docx bytes.' },
+        ],
+        responses: { 200: { description: 'Inline HTML or binary preview stream (Cache-Control: private, no-store)' }, 403: { description: 'Forbidden' }, 404: { description: 'Not found' } },
       },
     },
 
@@ -2575,6 +2826,7 @@ Mindanao State University at Naawan
                 type: 'object',
                 properties: {
                   avatar_url: { type: 'string', nullable: true, description: 'Data image URL (PNG/JPEG/WEBP/GIF), HTTP(S) URL, /api/ path, or null to clear.' },
+                  expectedUserId: { type: 'string', format: 'uuid', description: 'Optional multi-tab session guard; returns 409 ACCOUNT_SESSION_MISMATCH if mismatched.' },
                 },
               },
             },
@@ -2583,7 +2835,14 @@ Mindanao State University at Naawan
         responses: {
           200: { description: 'Updated profile photo and user snapshot' },
           400: { description: 'Invalid media URL or payload exceeds size limit' },
+          409: { description: 'Session changed to another account (ACCOUNT_SESSION_MISMATCH)' },
         },
+      },
+      put: {
+        summary: 'Alias for PATCH /api/auth/me/avatar',
+        tags: ['Auth'],
+        security: [{ bearerAuth: [] }],
+        responses: { 200: { description: 'Updated profile photo and user snapshot' } },
       },
     },
     '/api/auth/me/signature': {
@@ -2599,6 +2858,7 @@ Mindanao State University at Naawan
                 type: 'object',
                 properties: {
                   signature_url: { type: 'string', nullable: true, description: 'Data image URL (PNG/JPEG/WEBP/GIF), HTTP(S) URL, /api/ path, or null to clear.' },
+                  expectedUserId: { type: 'string', format: 'uuid', description: 'Optional multi-tab session guard; returns 409 ACCOUNT_SESSION_MISMATCH if mismatched.' },
                 },
               },
             },
@@ -2607,7 +2867,14 @@ Mindanao State University at Naawan
         responses: {
           200: { description: 'Updated e-signature and user snapshot' },
           400: { description: 'Invalid media URL or payload exceeds size limit' },
+          409: { description: 'Session changed to another account (ACCOUNT_SESSION_MISMATCH)' },
         },
+      },
+      put: {
+        summary: 'Alias for PATCH /api/auth/me/signature',
+        tags: ['Auth'],
+        security: [{ bearerAuth: [] }],
+        responses: { 200: { description: 'Updated e-signature and user snapshot' } },
       },
     },
     '/api/documents/archive-folder': {
@@ -2638,6 +2905,199 @@ Mindanao State University at Naawan
           400: { description: 'Missing typeIds/folderIds or invalid origin' },
           403: { description: 'Forbidden: Only College Secretary or College Dean may archive folders' },
         },
+      },
+    },
+    '/api/documents/{id}/approve': {
+      post: {
+        summary: 'Approve a document assigned to the caller\'s reviewing office (Dept. Chairperson, College Dean, OVCAF, OVCSAS, Chancellor; supports inline or saved Account Settings e-signature)',
+        tags: ['Reviewers'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        requestBody: {
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  remarks: { type: 'string' },
+                  targetOffice: { type: 'string', description: 'Optional next office when routing to higher approval.' },
+                  signatureMethod: { type: 'string', enum: ['wet', 'electronic'] },
+                  signatureImage: { type: 'string', description: 'Optional base64 data:image/* e-signature.' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'Approval recorded with updated document and signatures list' },
+          403: { description: 'Forbidden: Not currently assigned to caller\'s office' },
+        },
+      },
+    },
+    '/api/documents/{id}/defer': {
+      post: {
+        summary: 'Defer a document with required reason (assigned reviewing office)',
+        tags: ['Reviewers'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['reason'],
+                properties: { reason: { type: 'string' }, remarks: { type: 'string' } },
+              },
+            },
+          },
+        },
+        responses: { 200: { description: 'Document deferred' }, 400: { description: 'Reason required' }, 403: { description: 'Forbidden' } },
+      },
+    },
+    '/api/documents/{id}/reopen': {
+      post: {
+        summary: 'Reopen a rejected document through the approved reopen path (College Secretary or College Dean)',
+        tags: ['Documents'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: { description: 'Document reopened' }, 403: { description: 'Forbidden' } },
+      },
+    },
+    '/api/documents/{id}/ready': {
+      post: {
+        summary: 'Mark an approved document ready for release (College Secretary only; supports optional e-signature)',
+        tags: ['Secretary Workstation'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        requestBody: {
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  remarks: { type: 'string' },
+                  signatureMethod: { type: 'string', enum: ['wet', 'electronic'] },
+                  signatureImage: { type: 'string' },
+                },
+              },
+            },
+          },
+        },
+        responses: { 200: { description: 'Document marked Ready for Release with updated signatures' }, 403: { description: 'Forbidden: Secretary only' } },
+      },
+    },
+    '/api/documents/{id}/release': {
+      post: {
+        summary: 'Record final document release to requester (College Secretary only; supports optional e-signature)',
+        tags: ['Secretary Workstation'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['receivedBy'],
+                properties: {
+                  receivedBy: { type: 'string', example: 'Juan Dela Cruz' },
+                  signatureMethod: { type: 'string', enum: ['wet', 'electronic'] },
+                  signatureImage: { type: 'string' },
+                },
+              },
+            },
+          },
+        },
+        responses: { 200: { description: 'Document released with updated signatures and releaseInfo' }, 403: { description: 'Forbidden: Secretary only' } },
+      },
+    },
+    '/api/auth/registration-options': {
+      get: {
+        summary: 'Get allowed roles, origins, and department options for account registration (Public)',
+        tags: ['Auth & RBAC'],
+        responses: { 200: { description: 'Registration catalog of roles, units, and departments' } },
+      },
+    },
+    '/api/auth/forgot-password': {
+      post: {
+        summary: 'Request a password reset email token (Public; alias: /api/auth/password-reset/request)',
+        tags: ['Auth & RBAC'],
+        responses: { 200: { description: 'Reset link sent if account exists' } },
+      },
+    },
+    '/api/auth/reset-password': {
+      post: {
+        summary: 'Confirm password reset using reset token (Public; alias: /api/auth/password-reset/confirm)',
+        tags: ['Auth & RBAC'],
+        responses: { 200: { description: 'Password updated' }, 400: { description: 'Invalid or expired token' } },
+      },
+    },
+    '/api/auth/change-password': {
+      post: {
+        summary: 'Change authenticated user\'s password (alias: PUT /api/auth/password)',
+        tags: ['Auth & RBAC'],
+        security: [{ bearerAuth: [] }],
+        responses: { 200: { description: 'Password changed' }, 400: { description: 'Invalid current password or policy violation' } },
+      },
+    },
+    '/api/auth/directory': {
+      get: {
+        summary: 'List non-sensitive active user directory profiles for authenticated UI lookups',
+        tags: ['Auth & RBAC'],
+        security: [{ bearerAuth: [] }],
+        responses: { 200: { description: 'Active user directory profiles' } },
+      },
+    },
+    '/api/auth/security-logs': {
+      get: {
+        summary: 'Inspect authentication and security audit logs (College Secretary only)',
+        tags: ['User & Role Management'],
+        security: [{ bearerAuth: [] }],
+        responses: { 200: { description: 'Security audit logs' }, 403: { description: 'Forbidden: Secretary only' } },
+      },
+    },
+    '/api/auth/pending/{id}/approve': {
+      post: {
+        summary: 'Approve and activate a pending registration request (College Secretary only)',
+        tags: ['User & Role Management'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: { description: 'Registration approved and account activated' }, 403: { description: 'Forbidden' }, 404: { description: 'Pending request not found' } },
+      },
+    },
+    '/api/auth/pending/{id}/reject': {
+      post: {
+        summary: 'Reject a pending registration request with reason (College Secretary only)',
+        tags: ['User & Role Management'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: { description: 'Registration rejected' }, 403: { description: 'Forbidden' }, 404: { description: 'Pending request not found' } },
+      },
+    },
+    '/api/auth/whitelist/import': {
+      post: {
+        summary: 'Bulk-import official institutional whitelist entries (College Secretary only; alias: /api/auth/masterlist/import)',
+        tags: ['User & Role Management'],
+        security: [{ bearerAuth: [] }],
+        responses: { 200: { description: 'Import summary with added/updated/skipped counts' }, 403: { description: 'Forbidden' } },
+      },
+    },
+    '/api/auth/whitelist/{id}': {
+      delete: {
+        summary: 'Remove a whitelist entry (College Secretary only; alias: /api/auth/masterlist/{id})',
+        tags: ['User & Role Management'],
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: { description: 'Whitelist entry deleted' }, 403: { description: 'Forbidden' }, 404: { description: 'Not found' } },
+      },
+    },
+    '/api/notifications/readiness': {
+      get: {
+        summary: 'Check email/in-system notification channel readiness status (College Secretary only)',
+        tags: ['Notifications'],
+        security: [{ bearerAuth: [] }],
+        responses: { 200: { description: 'Notification transport readiness summary' }, 403: { description: 'Forbidden' } },
       },
     },
   },
