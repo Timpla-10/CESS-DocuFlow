@@ -29,6 +29,14 @@ Mindanao State University at Naawan
   },
   servers: [
     {
+      url: '/',
+      description: 'Current Server (Same Origin)',
+    },
+    {
+      url: 'https://cess-docuflow-backend-git-backend-timpla-10.vercel.app',
+      description: 'Vercel Backend Preview',
+    },
+    {
       url: 'http://localhost:5000',
       description: 'Local Development Server',
     },
